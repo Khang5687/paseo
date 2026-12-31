@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 import type pino from "pino";
 
 import { decodePcm16AudioInput } from "../../audio.js";
-import { LOCAL_STT_AUTO_COMMIT_SECONDS } from "./config.js";
+import { LIVE_STT_PIECE_MAX_SECONDS, LOCAL_STT_AUTO_COMMIT_SECONDS } from "./config.js";
 import type {
   SpeechStreamResult,
+  SpeechSynthesisOptions,
   SpeechToTextProvider,
   StreamingTranscriptionSession,
   TextToSpeechProvider,
@@ -97,6 +98,7 @@ interface ActiveRequest {
 
 interface WorkerSessionState {
   readonly emitter: EventEmitter;
+  readonly kind: LocalSpeechSessionKind;
   sampleRate: number;
   bufferedBytes: number;
 }
@@ -193,6 +195,8 @@ function getRequestSessionId(input: NonAppendWorkerRequestInput): string | null 
     case "session.clear":
     case "session.flush":
     case "session.reset":
+    case "session.confirm":
+    case "session.smart_end":
     case "session.close":
       return input.sessionId;
     case "stt.transcribe":
@@ -213,6 +217,8 @@ function isPurgeableSessionRequest(entry: QueuedRequest, sessionId: string): boo
     case "session.clear":
     case "session.flush":
     case "session.reset":
+    case "session.confirm":
+    case "session.smart_end":
       return true;
     case "session.create":
     case "session.close":
@@ -244,6 +250,8 @@ function summarizeWorkerRequest(message: LocalSpeechWorkerRequest): Record<strin
     case "session.clear":
     case "session.flush":
     case "session.reset":
+    case "session.confirm":
+    case "session.smart_end":
     case "session.close":
       return { sessionId: message.sessionId };
     case "stt.transcribe":
@@ -321,11 +329,15 @@ export class LocalSpeechWorkerClient {
     this.forkWorker = options.forkWorker ?? (() => forkLocalSpeechWorker());
   }
 
-  async synthesizeSpeech(text: string): Promise<SpeechStreamResult> {
+  async synthesizeSpeech(
+    text: string,
+    options?: SpeechSynthesisOptions,
+  ): Promise<SpeechStreamResult> {
     const result = await this.enqueueRequest<LocalSpeechTtsResult>({
       type: "tts.synthesize",
       config: this.config,
       text,
+      ...(options?.speed !== undefined ? { speed: options.speed } : {}),
     });
     return {
       stream: Readable.from([workerBytesToBuffer(result.audio)]),
@@ -350,6 +362,7 @@ export class LocalSpeechWorkerClient {
     const sessionId = randomUUID();
     this.sessions.set(sessionId, {
       emitter,
+      kind,
       sampleRate: DEFAULT_LOCAL_SAMPLE_RATE,
       bufferedBytes: 0,
     });
@@ -379,25 +392,31 @@ export class LocalSpeechWorkerClient {
   }
 
   commitSession(sessionId: string): void {
-    void this.enqueueRequest({ type: "session.commit", sessionId }).catch((err) => {
-      this.emitSessionError(sessionId, err);
-    });
+    this.sendSessionRequest(sessionId, { type: "session.commit", sessionId });
   }
 
   clearSession(sessionId: string): void {
-    void this.enqueueRequest({ type: "session.clear", sessionId }).catch((err) => {
-      this.emitSessionError(sessionId, err);
-    });
+    this.sendSessionRequest(sessionId, { type: "session.clear", sessionId });
   }
 
   flushSession(sessionId: string): void {
-    void this.enqueueRequest({ type: "session.flush", sessionId }).catch((err) => {
-      this.emitSessionError(sessionId, err);
-    });
+    this.sendSessionRequest(sessionId, { type: "session.flush", sessionId });
   }
 
   resetSession(sessionId: string): void {
-    void this.enqueueRequest({ type: "session.reset", sessionId }).catch((err) => {
+    this.sendSessionRequest(sessionId, { type: "session.reset", sessionId });
+  }
+
+  setSessionSpeechConfirmMs(sessionId: string, confirmMs: number | null): void {
+    this.sendSessionRequest(sessionId, { type: "session.confirm", sessionId, confirmMs });
+  }
+
+  setSessionSmartEnd(sessionId: string, enabled: boolean): void {
+    this.sendSessionRequest(sessionId, { type: "session.smart_end", sessionId, enabled });
+  }
+
+  private sendSessionRequest(sessionId: string, input: NonAppendWorkerRequestInput): void {
+    void this.enqueueRequest(input).catch((err) => {
       this.emitSessionError(sessionId, err);
     });
   }
@@ -576,11 +595,27 @@ export class LocalSpeechWorkerClient {
       case "session.append":
       case "session.clear":
       case "session.close":
+      case "session.confirm":
       case "session.flush":
       case "session.reset":
+      case "session.smart_end":
       case "tts.synthesize":
-        return this.requestTimeoutMs;
+        return this.requestTimeoutMs + this.liveDecodeTimeoutMs();
     }
+  }
+
+  /**
+   * A live voice session decodes after its request was answered, so whichever request comes next
+   * waits for that piece. Without this time a slow decode looks like a stuck worker, and killing
+   * the worker loses the turn.
+   */
+  private liveDecodeTimeoutMs(): number {
+    for (const session of this.sessions.values()) {
+      if (session.kind === "voiceStt") {
+        return LIVE_STT_PIECE_MAX_SECONDS * AUDIO_TIMEOUT_MS_PER_SECOND;
+      }
+    }
+    return 0;
   }
 
   private recordDispatchedSessionAudio(message: LocalSpeechWorkerRequest): void {
@@ -603,9 +638,11 @@ export class LocalSpeechWorkerClient {
       case "session.close":
         this.sessions.delete(message.sessionId);
         return;
+      case "session.confirm":
       case "session.create":
       case "session.flush":
       case "session.reset":
+      case "session.smart_end":
       case "stt.transcribe":
       case "tts.synthesize":
         return;
@@ -788,6 +825,9 @@ export class LocalSpeechWorkerClient {
         return;
       case "session.speech_stopped":
         emitter.emit("speech_stopped");
+        return;
+      case "session.smart_end_verdict":
+        emitter.emit("smart_end_verdict", message.verdict);
         return;
       case "session.error":
         emitter.emit("error", new Error(message.error));
@@ -984,8 +1024,8 @@ export class WorkerBackedTextToSpeechProvider implements TextToSpeechProvider {
 
   constructor(private readonly client: LocalSpeechWorkerClient) {}
 
-  synthesizeSpeech(text: string): Promise<SpeechStreamResult> {
-    return this.client.synthesizeSpeech(text);
+  synthesizeSpeech(text: string, options?: SpeechSynthesisOptions): Promise<SpeechStreamResult> {
+    return this.client.synthesizeSpeech(text, options);
   }
 }
 
@@ -1141,6 +1181,20 @@ class WorkerBackedTurnDetectionSession extends EventEmitter implements TurnDetec
     const sessionId = this.connectedSessionId;
     if (sessionId) {
       this.client.resetSession(sessionId);
+    }
+  }
+
+  setSpeechConfirmMs(ms: number | null): void {
+    const sessionId = this.connectedSessionId;
+    if (sessionId) {
+      this.client.setSessionSpeechConfirmMs(sessionId, ms);
+    }
+  }
+
+  setSmartEnd(enabled: boolean): void {
+    const sessionId = this.connectedSessionId;
+    if (sessionId) {
+      this.client.setSessionSmartEnd(sessionId, enabled);
     }
   }
 

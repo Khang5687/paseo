@@ -4,6 +4,7 @@ import Brain from "lucide-react-native/icons/brain";
 import Eye from "lucide-react-native/icons/eye";
 import MicVocal from "lucide-react-native/icons/mic-vocal";
 import Pencil from "lucide-react-native/icons/pencil";
+import Plug from "lucide-react-native/icons/plug";
 import Search from "lucide-react-native/icons/search";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import SquareTerminal from "lucide-react-native/icons/square-terminal";
@@ -25,6 +26,7 @@ const ICON_COMPONENTS: Record<ToolCallIcon, ToolCallIconComponent> = {
   brain: Brain,
   mic_vocal: MicVocal,
   paseo: PaseoLogo,
+  plug: Plug,
 };
 
 export function componentForToolCallIcon(name: ToolCallIcon): ToolCallIconComponent {

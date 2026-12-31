@@ -1,0 +1,21 @@
+{
+  "pr": 542,
+  "title": "test: every old bug of the build scripts and the update card is a rule",
+  "tests": [
+    "packages/app/app.config.test.ts",
+    "packages/app/src/fork-updates/model.test.ts",
+    "packages/app/src/fork-updates/store.test.ts",
+    "packages/desktop/src/daemon/desktop-packaging.test.ts",
+    "scripts/fork-android-r8.test.mjs",
+    "scripts/fork-build-lib.test.mjs",
+    "scripts/fork-check-github.test.mjs",
+    "scripts/fork-ios-publish.test.mjs",
+    "scripts/fork-lib.test.mjs",
+    "scripts/fork-mac-signing.test.mjs",
+    "scripts/fork-release-lib.test.mjs",
+    "scripts/fork-remote-daemon.test.mjs",
+    "scripts/fork-sync.test.mjs",
+    "scripts/fork-update-checkout.test.mjs",
+    "scripts/fork-updates-feed.test.mjs"
+  ]
+}

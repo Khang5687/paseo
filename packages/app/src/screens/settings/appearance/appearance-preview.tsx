@@ -1,12 +1,17 @@
 import { AppearanceText as Text } from "@/appearance/text";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { View, type TextStyle } from "react-native";
+import { ScrollView, View, type TextStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useComfortPart } from "@/appearance/comfort";
 import { isWeb } from "@/constants/platform";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { syntaxTokenStyleFor } from "@/styles/syntax-token-styles";
-import { DEFAULT_MONO_FONT_STACK } from "@/styles/theme";
+import {
+  COMFORT_CONTENT_LINE_RATIO,
+  CONTENT_LINE_RATIO,
+  DEFAULT_MONO_FONT_STACK,
+} from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { buildPreviewRows, type PreviewRowType } from "./preview-rows";
 
@@ -55,10 +60,13 @@ function buildCodeOverride(overrides: PreviewOverrides | undefined): TextStyle {
   return inlineUnistylesStyle(style);
 }
 
-function buildContentOverride(overrides: PreviewOverrides | undefined): TextStyle {
+function buildContentOverride(
+  overrides: PreviewOverrides | undefined,
+  lineRatio: number,
+): TextStyle {
   const fontSize = resolveSizeOverride(overrides?.contentFontSize);
   if (fontSize === undefined) return {};
-  return inlineUnistylesStyle({ fontSize, lineHeight: Math.round(fontSize * 1.4) });
+  return inlineUnistylesStyle({ fontSize, lineHeight: Math.round(fontSize * lineRatio) });
 }
 
 const PREVIEW_ROWS = buildPreviewRows();
@@ -79,7 +87,11 @@ function markerStyle(type: PreviewRowType) {
 // inline styles for live-while-typing feedback on the code font.
 export function AppearancePreview({ overrides }: AppearancePreviewProps) {
   const { t } = useTranslation();
-  const contentOverride = useMemo(() => buildContentOverride(overrides), [overrides]);
+  const lineRatio = useComfortPart("lineSpace") ? COMFORT_CONTENT_LINE_RATIO : CONTENT_LINE_RATIO;
+  const contentOverride = useMemo(
+    () => buildContentOverride(overrides, lineRatio),
+    [overrides, lineRatio],
+  );
   const codeOverride = useMemo(() => buildCodeOverride(overrides), [overrides]);
   const contentStyle = useMemo(() => [styles.contentSample, contentOverride], [contentOverride]);
   const codeStyle = useMemo(() => [styles.codeLine, codeOverride], [codeOverride]);
@@ -100,21 +112,30 @@ export function AppearancePreview({ overrides }: AppearancePreviewProps) {
       style={styles.card}
     >
       <Text style={contentStyle}>{t("settings.appearance.syntax.previewContent")}</Text>
-      {PREVIEW_ROWS.map((row) => (
-        <View key={row.key} style={rowStyle(row.type)}>
-          <Text style={codeStyle}>
-            <Text style={markerStyle(row.type)}>{row.marker}</Text>
-            {row.tokens.map((token) => (
-              <Text
-                key={token.key}
-                style={token.style ? syntaxTokenStyleFor(token.style) : undefined}
-              >
-                {token.text}
+      {/* A line wider than the card scrolls sideways instead of being cut off at its edge. */}
+      <ScrollView
+        horizontal
+        contentContainerStyle={styles.codeScrollContent}
+        testID="appearance-preview-code"
+      >
+        <View style={styles.codeRows}>
+          {PREVIEW_ROWS.map((row) => (
+            <View key={row.key} style={rowStyle(row.type)}>
+              <Text style={codeStyle}>
+                <Text style={markerStyle(row.type)}>{row.marker}</Text>
+                {row.tokens.map((token) => (
+                  <Text
+                    key={token.key}
+                    style={token.style ? syntaxTokenStyleFor(token.style) : undefined}
+                  >
+                    {token.text}
+                  </Text>
+                ))}
               </Text>
-            ))}
-          </Text>
+            </View>
+          ))}
         </View>
-      ))}
+      </ScrollView>
     </View>
   );
 }
@@ -127,6 +148,13 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.border,
     overflow: "hidden",
     paddingVertical: theme.spacing[2],
+  },
+  // Rows tint the full width: the card's when every line fits, the widest line's when one does not.
+  codeScrollContent: {
+    minWidth: "100%",
+  },
+  codeRows: {
+    flexGrow: 1,
   },
   row: {
     paddingHorizontal: theme.spacing[3],
@@ -147,7 +175,7 @@ const styles = StyleSheet.create((theme) => ({
   contentSample: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.content,
-    lineHeight: Math.round(theme.fontSize.content * 1.4),
+    lineHeight: Math.round(theme.fontSize.content * theme.contentLineRatio),
     paddingHorizontal: theme.spacing[3],
     paddingBottom: theme.spacing[2],
   },

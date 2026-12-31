@@ -1,11 +1,13 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import type { PaseoSubagentRow, ProviderSubagentRow, SubagentRow } from "./select";
 import {
+  buildChildCountLabel,
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
   countFinishedSubagents,
   resolveRowLabel,
+  withoutParentName,
 } from "./track-presentation";
 
 function row(
@@ -114,6 +116,51 @@ describe("buildSubagentPillPresentation", () => {
       segments: [{ bucket: null, text: "0 subagents" }],
       accessibilityLabel: "0 subagents",
     });
+  });
+});
+
+describe("buildChildCountLabel", () => {
+  beforeAll(async () => {
+    if (!i18n.isInitialized) await i18n.init();
+  });
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  const works = (id: string) => row({ id, status: "running" });
+  const waits = (id: string) => row({ id, backgroundWork: { count: 1 } });
+  const failed = (id: string) => row({ id, status: "error" });
+  const done = (id: string) => row({ id });
+
+  it.each([
+    { rows: [], expected: null },
+    { rows: [done("a")], expected: "1 subagent" },
+    { rows: [done("a"), done("b")], expected: "2 subagents" },
+    { rows: [works("a")], expected: "1 subagent working" },
+    { rows: [works("a"), works("b")], expected: "2 subagents working" },
+    { rows: [works("a"), done("b"), done("c")], expected: "3 subagents, 1 working" },
+    { rows: [waits("a"), waits("b")], expected: "2 subagents waiting" },
+    { rows: [failed("a")], expected: "1 subagent failed" },
+  ])("says $expected", ({ rows, expected }) => {
+    expect(buildChildCountLabel(i18n.t, rows)).toBe(expected);
+  });
+
+  it("names the states with the words, numbers and order of the pill", () => {
+    const rows = [works("a"), waits("b"), failed("c"), failed("d"), done("e")];
+    const pill = buildSubagentPillPresentation(i18n.t, rows);
+    expect(buildChildCountLabel(i18n.t, rows)).toBe(`5 subagents, ${pill.accessibilityLabel}`);
+  });
+
+  it.each([
+    { language: "ru", count: 1, expected: "1 субагент" },
+    { language: "ru", count: 3, expected: "3 субагента" },
+    { language: "ru", count: 12, expected: "12 субагентов" },
+    { language: "ar", count: 2, expected: "وكيلان فرعيان" },
+    { language: "vi", count: 3, expected: "3 subagent" },
+  ])("uses the plural of $language for $count", async ({ language, count, expected }) => {
+    await i18n.changeLanguage(language);
+    const rows = Array.from({ length: count }, (_, index) => done(String(index)));
+    expect(buildChildCountLabel(i18n.t, rows)).toBe(expected);
   });
 });
 
@@ -353,4 +400,11 @@ describe("provider-owned row subtitles", () => {
       ).subtitle,
     ).toBe("");
   });
+});
+
+it("drops the parent's name from a subagent's, and nothing else", () => {
+  expect(withoutParentName("↳ Release: bug tests: find the leak")).toBe("bug tests: find the leak");
+  expect(withoutParentName("↳ find the leak")).toBe("find the leak");
+  expect(withoutParentName("fix: find the leak")).toBe("fix: find the leak");
+  expect(withoutParentName("↳ Release:")).toBe("Release:");
 });

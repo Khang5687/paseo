@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ViewStyle } from "react-native";
+import invariant from "tiny-invariant";
 import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overlay-scrollbar";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { InlineReviewAddButton, InlineReviewThread } from "@/review";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
-import { useWorkspaceScreenModel } from "@/workspace/context";
+import { useWorkspaceScreenModelIfAny } from "@/workspace/context";
 import { DocumentFileHeader } from "./document-file-header";
+import { diffStatusLabels } from "./status-labels";
 import {
   diffInteractionWindowTop,
   diffMaterializationWindow,
@@ -25,6 +27,8 @@ import {
   captureScrollAnchor,
   FILE_HEADER_HEIGHT,
   resolveRelayoutScrollTop,
+  resolveScrollTarget,
+  type DiffScrollTarget,
 } from "./model";
 import { paintWebFileHeader, paintWebViewport } from "./paint.web";
 import {
@@ -42,6 +46,7 @@ import {
   requiresShaping,
 } from "./text-measurement";
 import { maxDiffScrollTop, retainDiffViewport } from "./viewport";
+import { createDiffDocumentWorkspaceCache } from "./workspace-cache";
 import type {
   DiffCell,
   DiffCharacterPosition,
@@ -85,7 +90,11 @@ function emptyStickyHeaderCanvasSlot(): StickyHeaderCanvasSlot {
 
 export function DiffSurface(props: DiffSurfaceProps) {
   const { t } = useTranslation();
-  const workspaceCache = useWorkspaceScreenModel().diffDocuments;
+  const screenModel = useWorkspaceScreenModelIfAny();
+  // Outside a workspace screen (a chat open on the control board) the surface keeps its own.
+  const [ownCache] = useState(() => (screenModel ? null : createDiffDocumentWorkspaceCache()));
+  const workspaceCache = screenModel?.diffDocuments ?? ownCache;
+  invariant(workspaceCache, "A diff surface never leaves its workspace screen");
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stickyHeaderSlotsRef = useRef<[StickyHeaderCanvasSlot, StickyHeaderCanvasSlot]>([
@@ -97,7 +106,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const modelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
   const previousModelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
   const scrollTopRef = useRef(readInitialVerticalOffset(props.scrollStateRef));
-  const pendingScrollRestoreRef = useRef<number | null>(
+  const scrollTargetRef = useRef<DiffScrollTarget | null>(
     readPendingVerticalRestore(props.scrollStateRef),
   );
   const horizontalOffsetsRef = useRef(readInitialHorizontalOffsets(props.scrollStateRef));
@@ -190,6 +199,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     }
     const next = workspaceCache.buildModel({
       files: props.files,
+      hideFileHeaders: props.hideFileHeaders,
       collapsedFilePaths: props.collapsedFilePaths,
       layout: props.displayPreferences.layout,
       wrapLines: props.displayPreferences.wrapLines,
@@ -198,10 +208,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
       measureText: measurement,
       palette: props.palette,
       reviewActions,
-      labels: {
-        binary: t("workspace.git.diff.binaryFile"),
-        tooLarge: t("workspace.git.diff.tooLarge"),
-      },
+      labels: diffStatusLabels(t),
       materializationWindow: diffMaterializationWindow(fileWindowTop, viewport.height),
       materializationAnchor: previousModelRef.current
         ? captureScrollAnchor(previousModelRef.current, scrollTopRef.current)
@@ -215,6 +222,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     props.displayPreferences.layout,
     props.displayPreferences.wrapLines,
     props.files,
+    props.hideFileHeaders,
     props.palette,
     reviewActions,
     t,
@@ -234,7 +242,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
         viewportHeight: Math.max(1, viewport.height),
         overscan: 0,
       }).sticky?.file;
-      const pooledFiles = stickyFile
+      const pooledFiles = stickyFile?.headerHeight
         ? [stickyFile, currentModel.files[stickyFile.fileIndex + 1]].filter(
             (file): file is DiffFileSection => file !== undefined,
           )
@@ -367,12 +375,15 @@ export function DiffSurface(props: DiffSurfaceProps) {
       paintHeight,
     });
   }, [loadedTypography, measurement, props.headerTypography, props.palette, viewport.height]);
+  // A frame outlives the render that asked for it. It paints what the last render knows, or the
+  // lines whose font arrived in between stay off the screen until something else asks for a paint.
+  const paintLatest = useStableEvent(paint);
   const schedulePaint = useCallback(
     (force = true) => {
       if (force) forcePaintRef.current = true;
-      if (frameRef.current === null) frameRef.current = requestAnimationFrame(paint);
+      if (frameRef.current === null) frameRef.current = requestAnimationFrame(paintLatest);
     },
-    [paint],
+    [paintLatest],
   );
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -449,21 +460,26 @@ export function DiffSurface(props: DiffSurfaceProps) {
   useLayoutEffect(() => {
     const previous = previousModelRef.current;
     const scroll = scrollRef.current;
-    const pendingRestore = pendingScrollRestoreRef.current;
-    if (pendingRestore !== null && scroll && model.height > 0 && viewport.width > 0) {
-      const target = Math.min(
-        pendingRestore,
+    const target =
+      scrollTargetRef.current && model.height > 0 && viewport.width > 0
+        ? resolveScrollTarget(model, scrollTargetRef.current)
+        : null;
+    if (target && scroll) {
+      scroll.scrollTop = Math.min(
+        target.scrollTop,
         maxDiffScrollTop(model.height, viewport.height, contentInsetBottom),
       );
-      scroll.scrollTop = target;
       scrollTopRef.current = scroll.scrollTop;
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = scroll.scrollTop;
-      pendingScrollRestoreRef.current = null;
+      if (target.isSettled) scrollTargetRef.current = null;
     } else if (previous && scroll && previous !== model) {
       const nextScrollTop = resolveRelayoutScrollTop(previous, model, scroll.scrollTop);
       scrollTopRef.current = nextScrollTop;
       scroll.scrollTop = nextScrollTop;
-      if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = nextScrollTop;
+      // A saved offset still waiting for its files must outlive this view.
+      if (externalScrollStateRef && !scrollTargetRef.current) {
+        externalScrollStateRef.current.verticalOffset = nextScrollTop;
+      }
     }
     previousModelRef.current = model;
   }, [contentInsetBottom, externalScrollStateRef, model, viewport.height, viewport.width]);
@@ -510,10 +526,11 @@ export function DiffSurface(props: DiffSurfaceProps) {
     },
     [],
   );
+  const isArriving = props.files.some((file) => file.isArriving);
   const scrollToFile = useCallback(
     (file: DiffFileSection) => {
       if (!scrollRef.current) return false;
-      pendingScrollRestoreRef.current = null;
+      scrollTargetRef.current = isArriving ? { path: file.path } : null;
       scrollRef.current.scrollTop = file.top;
       scrollTopRef.current = scrollRef.current.scrollTop;
       if (externalScrollStateRef) {
@@ -521,7 +538,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
       }
       return true;
     },
-    [externalScrollStateRef],
+    [externalScrollStateRef, isArriving],
   );
   useDiffFocusRequest({
     mode: props.mode,
@@ -534,6 +551,8 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const handleVerticalScroll = useCallback(
     (scrollElement: HTMLDivElement) => {
       const scrollTop = scrollElement.scrollTop;
+      const isReaderScrolling = Math.abs(scrollTop - scrollTopRef.current) > 1;
+      if (isReaderScrolling) scrollTargetRef.current = null;
       scrollTopRef.current = scrollTop;
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = scrollTop;
       const clearedActiveHeader = activeHeaderPathRef.current !== null;
@@ -968,7 +987,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
           <canvas ref={canvasRef} data-testid="git-diff-canvas" style={canvasStyle} />
           <StickyHeaderCanvasSlotView slotsRef={stickyHeaderSlotsRef} slotIndex={0} />
           <StickyHeaderCanvasSlotView slotsRef={stickyHeaderSlotsRef} slotIndex={1} />
-          {interactionFiles.map((file) => (
+          {(props.hideFileHeaders ? [] : interactionFiles).map((file) => (
             <WebFileHeaderSection key={file.path} file={file}>
               <DocumentFileHeader
                 file={file}
@@ -1215,9 +1234,11 @@ function readInitialVerticalOffset(scrollStateRef?: { current: DiffScrollState }
   return scrollStateRef?.current.verticalOffset ?? 0;
 }
 
-function readPendingVerticalRestore(scrollStateRef?: { current: DiffScrollState }): number | null {
+function readPendingVerticalRestore(scrollStateRef?: {
+  current: DiffScrollState;
+}): DiffScrollTarget | null {
   const offset = scrollStateRef?.current.verticalOffset ?? 0;
-  return offset > 0 ? offset : null;
+  return offset > 0 ? { offset } : null;
 }
 
 function readInitialHorizontalOffsets(scrollStateRef?: {

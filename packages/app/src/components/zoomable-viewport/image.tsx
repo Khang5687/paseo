@@ -5,16 +5,20 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { ViewportFitOptions, ViewportSize } from "./geometry";
 import { measureImage } from "./image-size";
 import { ZoomableViewport } from "./index";
-import type { ZoomableViewportAction } from "./types";
+import type { ZoomableViewportAction, ZoomableViewportProps } from "./types";
 
 // Expo Image draws SVG as well as raster images; React Native's Image cannot draw SVG on native.
 const ViewportImage = withUnistyles(Image);
+
+/** How far a double tap zooms into a picture that is shown whole. */
+export const PICTURE_DOUBLE_TAP_SCALE = 2.5;
 
 interface ZoomableImageProps {
   uri: string;
   accessibilityLabel?: string;
   actions?: ZoomableViewportAction[];
   contentSize?: ViewportSize;
+  controls?: ZoomableViewportProps["controls"];
   fit?: ViewportFitOptions;
   maxScale?: number;
   minScale?: number;
@@ -30,6 +34,7 @@ export function ZoomableImage({
   accessibilityLabel,
   actions,
   contentSize,
+  controls,
   fit,
   maxScale,
   minScale = 1,
@@ -73,6 +78,8 @@ export function ZoomableImage({
       accessibilityLabel={accessibilityLabel}
       actions={actions}
       contentSize={resolvedSize}
+      controls={controls}
+      doubleTapScale={PICTURE_DOUBLE_TAP_SCALE}
       fit={fit}
       maxScale={maxScale}
       minScale={minScale}

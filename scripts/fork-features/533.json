@@ -1,0 +1,24 @@
+{
+  "pr": 533,
+  "title": "test: old host bugs as rules that random input cannot break",
+  "tests": [
+    "packages/app/src/devices/access/internal/invite-form-model.test.ts",
+    "packages/app/src/runtime/host-runtime.test.ts",
+    "packages/client/src/daemon-client.test.ts",
+    "packages/client/src/node/connector.test.ts",
+    "packages/desktop/src/daemon/daemon-manager.test.ts",
+    "packages/server/src/server/agent-draft/agent-draft-service.test.ts",
+    "packages/server/src/server/agent/agent-manager.rules.test.ts",
+    "packages/server/src/server/agent/agent-subscriptions/agent-subscriptions.test.ts",
+    "packages/server/src/server/agent/ask-agent.test.ts",
+    "packages/server/src/server/agent/prompt-image-files.test.ts",
+    "packages/server/src/server/directory-sync/index.test.ts",
+    "packages/server/src/server/file-upload/index.test.ts",
+    "packages/server/src/server/session/checkout/checkout-session.test.ts",
+    "packages/server/src/server/session/workspace-provisioning/workspace-provisioning-service.test.ts",
+    "packages/server/src/server/terminal-shutdown.test.ts",
+    "packages/server/src/server/websocket-server.relay-reconnect.test.ts",
+    "packages/server/src/server/workspace-reconciliation-observation.test.ts",
+    "packages/server/src/terminal/terminal-worker-pool.test.ts"
+  ]
+}

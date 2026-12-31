@@ -1,6 +1,6 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
-import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
+import type { HostReach } from "@/hosts/host-reach";
 
 export const schedulesQueryBaseKey = ["schedules"] as const;
 
@@ -34,12 +34,13 @@ export interface ScheduleHostWarning extends ScheduleHostInput {
 }
 
 export type AggregateLoadState<T> =
-  | { status: "connecting" }
   | { status: "loading" }
+  /** Every host is away, so there is nothing to say about what they hold. */
+  | { status: "away" }
   | { status: "loaded"; data: T[] };
 
 export interface HostScheduleList extends ScheduleHostInput {
-  connectionStatus: HostRuntimeConnectionStatus;
+  reach: HostReach;
   /** The host's last answer, kept while it is away. Undefined until it has answered once. */
   schedules: readonly ScheduleSummary[] | undefined;
   /** The last read of this host failed. */
@@ -54,12 +55,13 @@ export interface AggregatedScheduleList {
 }
 
 /**
- * Every host's schedules as one flat list. A host that is away still contributes its last answer.
- * A host that is connecting with no answer yet, or that failed to answer, is named in a warning.
+ * Every host's schedules as one flat list. A host that is away still contributes its last answer;
+ * the screen names it as away. A host on its first connection with no answer yet, or that failed to
+ * answer, is named in a warning.
  */
 export function aggregateSchedules(hosts: readonly HostScheduleList[]): AggregatedScheduleList {
-  const online = hosts.filter((host) => host.connectionStatus === "online");
-  const isError = online.length > 0 && online.every((host) => host.failed);
+  const here = hosts.filter((host) => host.reach === "here");
+  const isError = here.length > 0 && here.every((host) => host.failed);
   const loadState = resolveLoadState(hosts, isError);
   const hostWarnings = loadState.status === "loaded" ? hosts.flatMap(warningFor) : [];
   return { loadState, hostWarnings, isError };
@@ -74,29 +76,23 @@ function resolveLoadState(
   );
   if (data.length > 0) return { status: "loaded", data };
 
-  // An empty list is only the answer once no online host still owes one.
-  const online = hosts.filter((host) => host.connectionStatus === "online");
-  if (online.some((host) => host.schedules === undefined && !host.failed)) {
+  // An empty list is only the answer once no host that is here still owes one.
+  if (hosts.some((host) => host.reach === "here" && !host.schedules && !host.failed)) {
     return { status: "loading" };
   }
-  if (hosts.some((host) => host.schedules !== undefined)) return { status: "loaded", data };
-  if (online.length === 0 && hosts.some(isSettling)) return { status: "connecting" };
+  if (hosts.some((host) => host.schedules)) return { status: "loaded", data };
   // With nothing to show, the screen's full error takes over from the list.
-  if (isError) return { status: "loading" };
-  return { status: "loaded", data };
+  if (isError || hosts.some((host) => host.reach === "opening")) return { status: "loading" };
+  return hosts.length > 0 ? { status: "away" } : { status: "loaded", data };
 }
 
 function warningFor(host: HostScheduleList): ScheduleHostWarning[] {
   const { serverId, serverName } = host;
-  if (host.connectionStatus === "online" && host.failed) {
+  if (host.reach === "here" && host.failed) {
     return [{ serverId, serverName, reason: "request-failed" }];
   }
-  if (isSettling(host) && host.schedules === undefined) {
+  if (host.reach === "opening" && host.schedules === undefined) {
     return [{ serverId, serverName, reason: "connecting" }];
   }
   return [];
-}
-
-function isSettling(host: HostScheduleList): boolean {
-  return host.connectionStatus === "connecting" || host.connectionStatus === "idle";
 }

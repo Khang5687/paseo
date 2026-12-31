@@ -1,7 +1,8 @@
 import { shareCheckoutDiff } from "./diff-sharing";
 import { useSessionStore } from "@/stores/session-store";
 import { useMemo } from "react";
-import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useRetainedPanelActive, useRetainedPanelOpensNext } from "@/components/retained-panel";
+import { useFirstScreenAhead } from "./first-screen-ahead";
 import { skipToken } from "@tanstack/react-query";
 import { useHostQuery } from "@/data/host-query";
 import { checkoutDiffPushRoute } from "@/data/push-router";
@@ -63,7 +64,7 @@ export function useCheckoutDiffQuery({
   );
   const requiresUpdate = mode === "all" && !allSupported;
   const retainedPanelActive = useRetainedPanelActive();
-  const queryEnabled = enabled && retainedPanelActive;
+  const isShown = enabled && retainedPanelActive;
   const isConnected = useHostRuntimeIsConnected(serverId);
   const normalizedCompare = useMemo(
     () => normalizeCheckoutDiffCompare({ mode, baseRef, ignoreWhitespace }),
@@ -84,6 +85,12 @@ export function useCheckoutDiffQuery({
     return normalizedScope ? [...comparisonKey, "scope", normalizedScope] : comparisonKey;
   }, [serverId, cwd, compareMode, compareBaseRef, compareIgnoreWhitespace, queryScope]);
   const subscriptionId = useMemo(() => `checkoutDiff:${JSON.stringify(queryKey)}`, [queryKey]);
+  const canReadFirstFile = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.diffFirstScreenOnly === true,
+  );
+  const opensNext = useRetainedPanelOpensNext();
+  const isAhead = useFirstScreenAhead(enabled && opensNext && canReadFirstFile);
+  const queryEnabled = isShown || isAhead;
   const comparisonError =
     queryEnabled && isConnected ? checkoutDiffComparisonError(normalizedCompare) : null;
   const routeEnabled = Boolean(
@@ -109,6 +116,7 @@ export function useCheckoutDiffQuery({
         ...(compareBaseRef ? { baseRef: compareBaseRef } : {}),
         ignoreWhitespace: compareIgnoreWhitespace,
       },
+      firstScreenOnly: isAhead,
     }),
   });
 

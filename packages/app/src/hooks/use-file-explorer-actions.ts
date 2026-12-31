@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useSessionStore, type AgentFileExplorerState } from "@/stores/session-store";
 import {
+  reloadExplorerDirectory,
   type DirectoryListingResult,
   invalidateExplorerDirectoryListings,
 } from "@/file-explorer/directory-listings";
@@ -54,6 +55,19 @@ export function useFileExplorerActions({
       options?: { recordHistory?: boolean; setCurrentPath?: boolean },
     ): Promise<DirectoryListingResult> => listWorkspaceExplorerDirectory(tree, path, options),
     [tree],
+  );
+
+  const reloadDirectoryListing = useCallback(
+    (path: string): Promise<void> => {
+      if (!normalizedWorkspaceRoot || !client) return Promise.resolve();
+      return reloadExplorerDirectory({
+        readState: () =>
+          useSessionStore.getState().sessions[workspace.serverId]?.fileExplorer.get(workspace.key),
+        updateState: updateExplorerState,
+        listDirectory: () => client.listDirectory(normalizedWorkspaceRoot, path),
+      });
+    },
+    [client, normalizedWorkspaceRoot, updateExplorerState, workspace],
   );
 
   const selectExplorerEntry = useCallback(
@@ -171,6 +185,7 @@ export function useFileExplorerActions({
     revealEntry,
     requestDirectoryListing,
     invalidateDirectoryListings,
+    reloadDirectoryListing,
     reloadDirectoryBatch,
     createEntry,
     renameEntry,

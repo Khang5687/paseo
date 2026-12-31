@@ -16,6 +16,7 @@ import {
   createMeasuredAdvances,
   requiresShaping,
 } from "./text-measurement";
+import { testDiffLabels } from "./testing";
 import type { BuildDiffDocumentModelInput, TextMeasurer } from "./types";
 
 // The pure layout work the diff surface does when a diff opens or line wrap is
@@ -195,7 +196,7 @@ function input(
       statusWarning: "orange",
       syntax: {},
     },
-    labels: { binary: "Binary", tooLarge: "Too large" },
+    labels: testDiffLabels,
     // What the surfaces pass at scrollTop 0: five viewports tall.
     materializationWindow: { top: 0, height: options.viewport.height * 5 },
   };

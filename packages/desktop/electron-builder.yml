@@ -18,6 +18,11 @@ files:
   - "!node_modules/@getpaseo/**/*.spec.*"
   - "!node_modules/@getpaseo/server/dist/server/web-ui/**"
   - "!node_modules/@getpaseo/server/dist/server/builtin-plugins/**"
+  # Smart end-of-talk runs onnxruntime-web's plain wasm build only (ort.wasm.bundle.min.mjs,
+  # ort-wasm-simd-threaded.mjs and .wasm). The other builds are ~120 MB the app never loads.
+  - "!**/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{jsep,jspi,asyncify}.*"
+  - "!**/node_modules/onnxruntime-web/dist/ort.{all,webgl,webgpu,jspi}.*"
+  - "!**/node_modules/onnxruntime-web/dist/ort.{all,webgpu,jspi}.bundle.*"
   # Workspace packages are symlinked, so anything a dev generates inside them
   # lands in the asar. CI never has these; a local .debug run adds gigabytes.
   - "!node_modules/@getpaseo/*/.debug/**"

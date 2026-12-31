@@ -43,6 +43,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   private loading: Promise<void> | null = null;
   private mutationQueue: Promise<void> = Promise.resolve();
   private mutationsBlockedUntilRestart = false;
+  private readonly database: DaemonDatabase;
   private readonly mutationListeners = new Set<
     (mutation: WorkspaceMutation) => void | Promise<void>
   >();
@@ -56,6 +57,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
 
   /** `paseoHome` locates the JSON files imported on the first start with `paseo.db`. */
   constructor(options: { database: DaemonDatabase; paseoHome: string; logger: Logger }) {
+    this.database = options.database;
     this.table = new WorkspaceRegistryTable(options.database);
     this.legacyFiles = workspaceRegistryFiles(options.paseoHome);
     this.logger = options.logger.child({ module: "workspace-registry", component: "workspaces" });
@@ -93,6 +95,11 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   async listArchived(query: ArchivedWorkspaceQuery): Promise<ArchivedWorkspaceRecord[]> {
     await this.initialize();
     return this.table.readArchived(query);
+  }
+
+  async listProjectIds(workspaceIds: readonly string[]): Promise<Map<string, string | null>> {
+    await this.initialize();
+    return this.table.readProjectIds(workspaceIds);
   }
 
   async listUntrusted(): Promise<PersistedWorkspaceRecord[]> {
@@ -487,6 +494,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   // The database is authoritative from the import on, so a failure here only delays the cleanup.
   private async retireLegacyFiles(imported: LegacyImport): Promise<void> {
     try {
+      if (imported.legacyFiles !== "retired") this.database.flush();
       await retireLegacyWorkspaceRegistry(this.legacyFiles, imported.legacyFiles);
       if (imported.legacyFiles === "retired") return;
       this.table.markLegacyImport({ ...imported, legacyFiles: "retired" });

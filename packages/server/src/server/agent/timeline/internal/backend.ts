@@ -12,13 +12,23 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
-import type { ProjectedTimelineRow, TimelineRetirement } from "../../timeline-projection.js";
+import type {
+  ProjectedTimelineRow,
+  TimelineProjection,
+  TimelineRetirement,
+} from "../../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
+import type { ChatMessage } from "../../assistant-message.js";
 
 /** Root history uses `agentId` alone; provider-child history adds the child's id. */
 export interface TimelineScope {
   agentId: string;
   subagentId?: string;
+}
+
+export interface ChatMessageRange {
+  afterSeq: number;
+  throughSeq: number;
 }
 
 /** Batch descriptor updates returned from an `updateChildren` callback. */
@@ -113,6 +123,11 @@ export type PromptTimelineRow = ProjectedTimelineRow & {
   item: Extract<AgentTimelineItem, { type: "user_message" }>;
 };
 
+export interface PromptPage {
+  afterSeq: number;
+  limit: number;
+}
+
 export function isPromptRow(row: ProjectedTimelineRow): row is PromptTimelineRow {
   return row.item.type === "user_message";
 }
@@ -192,6 +207,16 @@ export type MaybePromise<T> = T | Promise<T>;
  */
 export interface AgentTimelineBackend {
   create(scope: TimelineScope, seed: TimelineSeed): MaybePromise<TimelineHead>;
+  /**
+   * Creates the scope's history from one already projected, `nextSeq` being the sequence number
+   * after its last. The scope has none yet. The backend takes over `projection`. A long history may
+   * be written in pieces, but appears at once or not at all.
+   */
+  adopt(
+    scope: TimelineScope,
+    projection: TimelineProjection,
+    nextSeq: number,
+  ): MaybePromise<TimelineHead>;
   /** Deleting a root scope deletes every child scope of the agent too, retired ones included. */
   delete(scope: TimelineScope): MaybePromise<void>;
   head(scope: TimelineScope): MaybePromise<TimelineHead | null>;
@@ -202,8 +227,11 @@ export interface AgentTimelineBackend {
   ): MaybePromise<TimelineBackendAppendResult>;
   /** Whether a new entry would land on retired history (see `TimelineProjection.isRetired`). */
   isRetired(scope: TimelineScope, entry: TimelineEntry): MaybePromise<boolean>;
-  /** Active user prompt rows in display order, read without the rest of the history. */
-  promptRows(scope: TimelineScope): MaybePromise<PromptTimelineRow[]>;
+  /**
+   * Active user prompt rows in display order, read without the rest of the history. `page` asks for
+   * at most `limit` of them after `afterSeq`.
+   */
+  promptRows(scope: TimelineScope, page?: PromptPage): MaybePromise<PromptTimelineRow[]>;
   setRewind(scope: TimelineScope, rewind: TimelineRewindIntent | null): MaybePromise<TimelineHead>;
   setProviderSwitch(
     scope: TimelineScope,
@@ -281,6 +309,23 @@ export interface AgentTimelineBackend {
   lastItem(scope: TimelineScope): MaybePromise<AgentTimelineItem | null>;
   /** The trailing run of assistant messages joined, skipping later non-assistant rows. */
   lastAssistantMessage(scope: TimelineScope, turnId?: string): MaybePromise<string | null>;
+  /** The latest assistant message, when no user message came after it. */
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): MaybePromise<string | null>;
+  /**
+   * The replies and user messages whose rows start in `(afterSeq, throughSeq]`, oldest first,
+   * each reply's chunks joined.
+   */
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): MaybePromise<ChatMessage[]>;
+  /** The text of the earliest active user message, or null when there is none. */
+  firstUserMessage(scope: TimelineScope): MaybePromise<string | null>;
+  /**
+   * Hands every active assistant message to `visit`, newest first, until it returns true. `visit`
+   * runs inside the read, so it must not await.
+   */
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): MaybePromise<void>;
 }
 
 /** The scope has no history: it was never created, or it was deleted. */

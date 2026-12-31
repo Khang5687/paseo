@@ -1,4 +1,6 @@
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -13,10 +15,17 @@ import {
 } from "./dictation-stream-manager.js";
 import { loadPersistedConfig } from "../persisted-config.js";
 import { resolveSpeechConfig } from "../speech/speech-config-resolver.js";
+import { summarizeVoiceTurns } from "../session/voice/voice-trace-read.js";
+import { ElevenLabsRecordingTranscriber } from "../speech/providers/elevenlabs/batch-stt.js";
 import type {
   SpeechToTextProvider,
   StreamingTranscriptionSession,
 } from "../speech/speech-provider.js";
+import type {
+  VoiceTraceAudio,
+  VoiceTraceRecord,
+  VoiceTraceStore,
+} from "../session/voice/voice-trace.js";
 
 class FakeRealtimeSession extends EventEmitter implements StreamingTranscriptionSession {
   connected = false;
@@ -1228,6 +1237,265 @@ it("closes every dictation stream when one provider cleanup fails", async () => 
   expect(manager.hasDemand).toBe(false);
 });
 
+describe("DictationStreamManager (a long dictation never ends empty without a word)", () => {
+  const FORMAT = "audio/pcm;rate=24000;bits=16";
+
+  function setup() {
+    const session = new FakeRealtimeSession();
+    const emitted: Array<{ type: string; payload: unknown }> = [];
+    const records: VoiceTraceRecord[] = [];
+    const saved: VoiceTraceAudio[] = [];
+    const trace: VoiceTraceStore = {
+      append: (record) => records.push(record),
+      audioEnabled: () => true,
+      saveTurnAudio: (audio) => {
+        saved.push(audio);
+        return `${audio.turn}.wav`;
+      },
+    };
+    const manager = new DictationStreamManager({
+      logger: pino({ level: "silent" }),
+      emit: (msg) => emitted.push(msg),
+      sessionId: "s1",
+      stt: new FakeSttProvider(session),
+      autoCommitSeconds: 1,
+      trace,
+    });
+    return { session, emitted, records, saved, manager };
+  }
+
+  async function sendSeconds(
+    manager: DictationStreamManager,
+    dictationId: string,
+    sample: number,
+    seconds: number,
+  ): Promise<void> {
+    for (let seq = 0; seq < seconds; seq += 1) {
+      await manager.handleChunk({
+        dictationId,
+        seq,
+        audioBase64: buildPcmBase64(sample, 24000),
+        format: FORMAT,
+      });
+    }
+  }
+
+  // Before: every 1 s segment under the silence peak was cleared, nothing was committed, and the
+  // dictation ended with text "" and no error, so the app showed nothing and kept nothing.
+  it("a dictation the mic heard only as silence fails and says so", async () => {
+    const { emitted, records, saved, manager } = setup();
+    await manager.handleStart("d-quiet", FORMAT, { agentId: "agent-1" });
+    await sendSeconds(manager, "d-quiet", 200, 3);
+    await manager.handleFinish("d-quiet", 2);
+    await tick();
+
+    expect(emitted.find((msg) => msg.type === "dictation_stream_final")).toBeUndefined();
+    const error = emitted.find((msg) => msg.type === "dictation_stream_error");
+    expect(error?.payload).toEqual(
+      expect.objectContaining({
+        error: "The mic sent only silence for 3 s. Check the mic or headset.",
+        retryable: true,
+      }),
+    );
+    expect(records.filter((record) => record.event === "dictation.silence_cleared")).toHaveLength(
+      3,
+    );
+    const lost = records.find((record) => record.event === "turn.lost");
+    expect(lost).toEqual(
+      expect.objectContaining({ agentId: "agent-1", audioMs: 3000, audio: "d-quiet.wav" }),
+    );
+    expect(saved).toHaveLength(1);
+  });
+
+  // Before: segments came back as "" and the dictation ended with text "" and no error.
+  it("a dictation whose speech-to-text gave no words fails and says so", async () => {
+    const { session, emitted, manager } = setup();
+    await manager.handleStart("d-wordless", FORMAT);
+    await sendSeconds(manager, "d-wordless", 2000, 2);
+    session.emitCommitted("seg-1");
+    session.emitTranscript("seg-1", "", true);
+    session.emitCommitted("seg-2");
+    session.emitTranscript("seg-2", "", true);
+    await manager.handleFinish("d-wordless", 1);
+    await tick();
+
+    expect(emitted.find((msg) => msg.type === "dictation_stream_final")).toBeUndefined();
+    expect(emitted.find((msg) => msg.type === "dictation_stream_error")?.payload).toEqual(
+      expect.objectContaining({ error: "Speech-to-text heard no words in 2 s of audio." }),
+    );
+  });
+
+  it("a short empty dictation still ends quietly with no text", async () => {
+    const { emitted, manager } = setup();
+    await manager.handleStart("d-short", FORMAT);
+    await manager.handleChunk({
+      dictationId: "d-short",
+      seq: 0,
+      audioBase64: buildPcmBase64(200, 12000),
+      format: FORMAT,
+    });
+    await manager.handleFinish("d-short", 0);
+    await tick();
+
+    expect(emitted.find((msg) => msg.type === "dictation_stream_error")).toBeUndefined();
+    expect(emitted.find((msg) => msg.type === "dictation_stream_final")?.payload).toEqual(
+      expect.objectContaining({ text: "" }),
+    );
+  });
+
+  it("writes the dictation to the voice trace under its agent, with its audio", async () => {
+    const { session, records, manager } = setup();
+    await manager.handleStart("d-traced", FORMAT, { agentId: "agent-1" });
+    await sendSeconds(manager, "d-traced", 2000, 2);
+    session.emitCommitted("seg-1");
+    session.emitTranscript("seg-1", "hello", true);
+    session.emitCommitted("seg-2");
+    session.emitTranscript("seg-2", "world", true);
+    await manager.handleFinish("d-traced", 1);
+    await tick();
+
+    expect(records.map((record) => record.event)).toEqual(
+      expect.arrayContaining(["dictation.start", "dictation.segment", "stt.final"]),
+    );
+    expect(records.every((record) => record.agentId === "agent-1")).toBe(true);
+    expect(records.find((record) => record.event === "stt.final")).toEqual(
+      expect.objectContaining({ text: "hello world", audioMs: 2000, audio: "d-traced.wav" }),
+    );
+    // `paseo voice trace` shows the whole dictation as one row.
+    expect(summarizeVoiceTurns(records)).toEqual([
+      expect.objectContaining({ text: "hello world", speechMs: 2000, outcome: "dictation" }),
+    ]);
+  });
+
+  it("traces a segment the local model heard after a cloud failure, and the provider of the final", async () => {
+    const { session, records, manager } = setup();
+    await manager.handleStart("d-fallback", FORMAT, { agentId: "agent-1" });
+    await sendSeconds(manager, "d-fallback", 2000, 2);
+    session.emitCommitted("seg-1");
+    session.emit("transcript", {
+      segmentId: "seg-1",
+      transcript: "hello",
+      isFinal: true,
+      provider: "local",
+      fallbackReason: "timeout: no committed_transcript",
+    });
+    session.emitCommitted("seg-2");
+    session.emitTranscript("seg-2", "world", true);
+    await manager.handleFinish("d-fallback", 1);
+    await tick();
+
+    expect(records.find((record) => record.event === "stt.fallback")).toEqual(
+      expect.objectContaining({ reason: "timeout: no committed_transcript" }),
+    );
+    expect(records.find((record) => record.event === "stt.final")).toEqual(
+      expect.objectContaining({ text: "hello world", provider: "local" }),
+    );
+  });
+
+  // App ids share their start for days: two dictations once showed as one row in the trace.
+  it("shows each app dictation as its own row in the trace", async () => {
+    const { records, manager } = setup();
+    for (const id of ["msg_1796908689938_2fkmou608", "msg_1796908722930_b209oc2p6"]) {
+      await manager.handleStart(id, FORMAT, { agentId: "agent-1" });
+      await sendSeconds(manager, id, 200, 3);
+      await manager.handleFinish(id, 2);
+      await tick();
+    }
+
+    expect(summarizeVoiceTurns(records).map((row) => row.turn)).toEqual(["fkmou608", "209oc2p6"]);
+  });
+});
+
+describe("DictationStreamManager (word cleanup)", () => {
+  const FORMAT = "audio/pcm;rate=24000;bits=16";
+
+  function setup(clean: (text: string) => Promise<string>, budgetMs = 1000) {
+    const session = new FakeRealtimeSession();
+    const emitted: Array<{ type: string; payload: unknown }> = [];
+    const cleaned: Array<{ text: string; agentId: string | null }> = [];
+    const manager = new DictationStreamManager({
+      logger: pino({ level: "silent" }),
+      emit: (msg) => emitted.push(msg),
+      sessionId: "s1",
+      stt: new FakeSttProvider(session),
+      autoCommitSeconds: 1,
+      finalTimeoutMs: 50,
+      finalIdleTimeoutMs: 50,
+      cleanup: {
+        clean: (text, agentId) => {
+          cleaned.push({ text, agentId });
+          return clean(text);
+        },
+        budgetMs: () => budgetMs,
+      },
+    });
+    return { session, emitted, cleaned, manager };
+  }
+
+  /** One second of talk whose transcript is in before the finish. */
+  async function dictate(
+    { session, manager }: ReturnType<typeof setup>,
+    transcript: string,
+  ): Promise<void> {
+    await manager.handleStart("d-clean", FORMAT, { agentId: "agent-1" });
+    await manager.handleChunk({
+      dictationId: "d-clean",
+      seq: 0,
+      audioBase64: buildPcmBase64(2000, 24000),
+      format: FORMAT,
+    });
+    session.emitCommitted("seg-1");
+    session.emitTranscript("seg-1", transcript, true);
+    await manager.handleFinish("d-clean", 0);
+  }
+
+  function finalPayload(emitted: Array<{ type: string; payload: unknown }>): unknown {
+    return emitted.find((msg) => msg.type === "dictation_stream_final")?.payload;
+  }
+
+  it("the app gets the cleaned words, and the finish wait includes the cleanup time", async () => {
+    const run = setup(async () => "Fix the signup bug.");
+    await dictate(run, "um fix the login bug no wait the signup bug");
+
+    await vi.waitFor(() =>
+      expect(finalPayload(run.emitted)).toEqual(
+        expect.objectContaining({ text: "Fix the signup bug." }),
+      ),
+    );
+    expect(run.cleaned).toEqual([
+      { text: "um fix the login bug no wait the signup bug", agentId: "agent-1" },
+    ]);
+    expect(
+      run.emitted.find((msg) => msg.type === "dictation_stream_finish_accepted")?.payload,
+    ).toEqual(expect.objectContaining({ timeoutMs: 1050 }));
+  });
+
+  // Every transcript is in once cleanup starts, so the wait for transcripts must not end the
+  // dictation with an error while cleanup runs.
+  it("a cleanup slower than the transcript wait still ends with the cleaned words", async () => {
+    vi.useFakeTimers();
+    try {
+      const cleaned = Promise.withResolvers<string>();
+      const run = setup(() => cleaned.promise, 0);
+      await dictate(run, "run the tests");
+      await vi.waitFor(() => expect(run.cleaned).toHaveLength(1));
+
+      // The 50 ms transcript wait passes while cleanup still runs.
+      await vi.advanceTimersByTimeAsync(500);
+      cleaned.resolve("Run the tests.");
+
+      await vi.waitFor(() =>
+        expect(finalPayload(run.emitted)).toEqual(
+          expect.objectContaining({ text: "Run the tests." }),
+        ),
+      );
+      expect(run.emitted.find((msg) => msg.type === "dictation_stream_error")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("DictationStreamManager (transcription prompt)", () => {
   const originalPromptEnv = process.env.PASEO_DICTATION_TRANSCRIPTION_PROMPT;
 
@@ -1695,5 +1963,163 @@ describe("DictationStreamManager (progress-resetting watchdog and debug audio ga
       await client.close();
       manager.cleanupAll();
     }
+  });
+});
+
+describe("DictationStreamManager (hearing the whole recording)", () => {
+  const FORMAT = "audio/pcm;rate=16000;bits=16";
+  let server: Server | null = null;
+
+  afterEach(async () => {
+    server?.closeAllConnections();
+    await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
+    server = null;
+  });
+
+  /** A Scribe stand-in: `reply` null never answers. */
+  async function scribe(reply: { status: number; body: unknown } | null) {
+    const requests: Array<{ key: string | undefined; form: string }> = [];
+    server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk) => chunks.push(chunk));
+      request.on("end", () => {
+        const key = request.headers["xi-api-key"];
+        requests.push({ key: String(key), form: Buffer.concat(chunks).toString("latin1") });
+        if (!reply) return;
+        response.writeHead(reply.status, { "content-type": "application/json" });
+        response.end(JSON.stringify(reply.body));
+      });
+    });
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/speech-to-text`;
+    return { url, requests };
+  }
+
+  function setup(url: string, options: { wholeRecording?: boolean; timeoutMs?: number } = {}) {
+    const session = new FakeRealtimeSession();
+    session.requiredSampleRate = 16000;
+    const transcriber = new ElevenLabsRecordingTranscriber(
+      url,
+      { apiKey: "xi-key", baseUrl: "ws://unused", model: "live", keyterms: ["Paseo"] },
+      () => options.timeoutMs ?? 5000,
+    );
+    const stt: SpeechToTextProvider = {
+      id: "elevenlabs",
+      model: "scribe_v3_live",
+      recordingTranscriber: transcriber,
+      createSession: () => session,
+    };
+    const emitted: DictationStreamOutboundMessage[] = [];
+    const traced: VoiceTraceRecord[] = [];
+    const manager = new DictationStreamManager({
+      logger: pino({ level: "silent" }),
+      emit: (msg) => emitted.push(msg),
+      sessionId: "s1",
+      stt,
+      wholeRecording: () => options.wholeRecording !== false,
+      trace: {
+        append: (record) => traced.push(record),
+        audioEnabled: () => false,
+        saveTurnAudio: () => null,
+      },
+    });
+    return { session, manager, emitted, traced };
+  }
+
+  /** One second of talk, heard live as `liveText`, then finished. */
+  async function dictate(
+    { session, manager }: ReturnType<typeof setup>,
+    liveText: string,
+    sample = 2000,
+  ): Promise<void> {
+    await manager.handleStart("d-whole", FORMAT);
+    await manager.handleChunk({
+      dictationId: "d-whole",
+      seq: 0,
+      audioBase64: buildPcmBase64(sample, 16000),
+      format: FORMAT,
+    });
+    await manager.handleFinish("d-whole", 0);
+    if (session.commitCalls === 0) return;
+    session.emitCommitted("seg-1");
+    session.emitTranscript("seg-1", liveText, true);
+  }
+
+  const finalEvent = (traced: VoiceTraceRecord[]) =>
+    traced.find((record) => record.event === "stt.final");
+
+  it("sends the recording's text in place of the live text", async () => {
+    const { url, requests } = await scribe({ status: 200, body: { text: " D drive " } });
+    const run = setup(url);
+    await dictate(run, "D5");
+    await vi.waitFor(() => expect(finalsFrom(run.emitted)).toEqual(["D drive"]));
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].key).toBe("xi-key");
+    expect(requests[0].form).toContain('name="model_id"\r\n\r\nscribe_v3\r\n');
+    expect(requests[0].form).toContain('name="file_format"\r\n\r\npcm_s16le_16\r\n');
+    expect(requests[0].form).toContain('name="keyterms"\r\n\r\nPaseo\r\n');
+    expect(requests[0].form).toContain('name="tag_audio_events"\r\n\r\nfalse\r\n');
+    expect(requests[0].form).not.toContain('name="language_code"');
+    expect(finalEvent(run.traced)).toMatchObject({
+      text: "D drive",
+      liveText: "D5",
+      model: "scribe_v3",
+      provider: "elevenlabs",
+    });
+  });
+
+  it.each([
+    { name: "an HTTP error", reply: { status: 401, body: {} }, reason: "HTTP 401" },
+    { name: "no words", reply: { status: 200, body: { text: "" } }, reason: "empty result" },
+    { name: "no answer in time", reply: null, reason: "timeout" },
+  ])("keeps the live text on $name", async ({ reply, reason }) => {
+    const { url } = await scribe(reply);
+    const run = setup(url, { timeoutMs: 100 });
+    await dictate(run, "live words");
+    await vi.waitFor(() => expect(finalsFrom(run.emitted)).toEqual(["live words"]));
+
+    expect(run.traced).toContainEqual(
+      expect.objectContaining({ event: "stt.batch_failed", reason }),
+    );
+    expect(finalEvent(run.traced)).toMatchObject({ model: "scribe_v3_live" });
+    expect(finalEvent(run.traced)).not.toHaveProperty("liveText", expect.anything());
+    expect(summarizeVoiceTurns(run.traced)[0].outcome).toContain(`live text kept: ${reason}`);
+  });
+
+  it("uses the recording's words when the live session heard none", async () => {
+    const { url } = await scribe({ status: 200, body: { text: "heard after all" } });
+    const run = setup(url);
+    await dictate(run, "");
+    await vi.waitFor(() => expect(finalsFrom(run.emitted)).toEqual(["heard after all"]));
+  });
+
+  it("does not ask when switched off", async () => {
+    const { url, requests } = await scribe({ status: 200, body: { text: "other" } });
+    const run = setup(url, { wholeRecording: false });
+    await dictate(run, "live words");
+    await vi.waitFor(() => expect(finalsFrom(run.emitted)).toEqual(["live words"]));
+    expect(requests).toHaveLength(0);
+  });
+
+  it("does not send a recording of only silence", async () => {
+    const { url, requests } = await scribe({ status: 200, body: { text: "made up" } });
+    const run = setup(url);
+    await dictate(run, "", 0);
+    await vi.waitFor(() => expect(finalsFrom(run.emitted)).toEqual([""]));
+    expect(requests).toHaveLength(0);
+  });
+
+  it("ignores a late live error and emits nothing once cancelled", async () => {
+    const { url, requests } = await scribe(null);
+    const run = setup(url, { timeoutMs: 150 });
+    await dictate(run, "live words");
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    run.session.emitError("socket closed");
+    expect(errorsFrom(run.emitted)).toHaveLength(0);
+    run.manager.handleCancel("d-whole");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(finalsFrom(run.emitted)).toEqual([]);
+    expect(errorsFrom(run.emitted)).toHaveLength(0);
   });
 });

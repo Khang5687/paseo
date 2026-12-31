@@ -14,6 +14,7 @@ import FolderPlus from "lucide-react-native/icons/folder-plus";
 import FolderTree from "lucide-react-native/icons/folder-tree";
 import MessageSquarePlus from "lucide-react-native/icons/message-square-plus";
 import Pencil from "lucide-react-native/icons/pencil";
+import Send from "lucide-react-native/icons/send";
 import Trash2 from "lucide-react-native/icons/trash";
 import Undo2 from "lucide-react-native/icons/undo-2";
 import { useTranslation } from "react-i18next";
@@ -61,6 +62,7 @@ interface FileActionsContextMenuContentProps {
   onReveal?: () => void;
   revealTargetName?: string;
   onDownload?: () => void;
+  onSendTo?: () => void;
   onAddToChat?: () => void;
   onNewFile?: () => void;
   onNewFolder?: () => void;
@@ -89,6 +91,7 @@ export function FileActionsContextMenuContent({
   onReveal,
   revealTargetName,
   onDownload,
+  onSendTo,
   onAddToChat,
   onNewFile,
   onNewFolder,
@@ -201,6 +204,12 @@ export function FileActionsContextMenuContent({
             onSelect: onDownload,
           }
         : null,
+      optionalFileAction(availableFile, onSendTo, {
+        key: "send-to",
+        group: "reference",
+        label: t("sendTo.menuItem"),
+        icon: Send,
+      }),
       availableFile && onAddToChat
         ? {
             key: "add-to-chat",
@@ -265,6 +274,7 @@ export function FileActionsContextMenuContent({
     onCopyRelativePath,
     onDelete,
     onDownload,
+    onSendTo,
     onDuplicate,
     onNewFile,
     onNewFolder,

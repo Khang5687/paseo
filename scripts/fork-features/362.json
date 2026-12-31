@@ -1,0 +1,8 @@
+{
+  "pr": 362,
+  "title": "fix(app): keep a shell fence that holds a script path a runnable code block",
+  "tests": [
+    "packages/app/src/components/markdown/file-mentions.test.ts",
+    "packages/app/src/components/markdown/renderer.test.ts"
+  ]
+}

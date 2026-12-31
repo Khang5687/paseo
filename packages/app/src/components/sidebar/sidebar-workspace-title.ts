@@ -14,12 +14,16 @@ export function resolveSidebarWorkspacePrimaryLabel(input: {
 }
 
 export function resolveSidebarWorkspaceAccessibilityLabel(input: {
-  workspace: Pick<SidebarWorkspaceEntry, "name" | "currentBranch" | "statusBucket">;
+  workspace: Pick<SidebarWorkspaceEntry, "name" | "currentBranch" | "statusBucket" | "isNew">;
   workspaceTitleSource: WorkspaceTitleSource;
   leadingProjectName?: string | null;
   hostBadgeLabel?: string | null;
   pullRequestLabel?: string | null;
   serviceLabel?: string | null;
+  /** The chat behind the row's asking mark, when the row names one. */
+  askerLabel?: string | null;
+  hasUnsentDraft?: boolean;
+  noteLabels?: readonly string[];
   t: TFunction;
 }): string {
   return [
@@ -31,6 +35,10 @@ export function resolveSidebarWorkspaceAccessibilityLabel(input: {
     input.workspace.statusBucket === "done"
       ? null
       : getStatusBucketLabel(input.workspace.statusBucket, input.t),
+    input.askerLabel,
+    input.workspace.isNew ? input.t("sidebar.workspace.newAgent") : null,
+    input.hasUnsentDraft ? input.t("sidebar.unsentDraft") : null,
+    ...(input.noteLabels ?? []),
   ]
     .filter((label): label is string => Boolean(label))
     .join(", ");

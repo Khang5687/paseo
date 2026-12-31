@@ -420,6 +420,52 @@ describe("notifyGitMutation", () => {
     await expect(service.notifyGitMutation("/tmp/repo", "pull")).resolves.toBeUndefined();
   });
 
+  test("a change made while a forced refresh runs is read again", async () => {
+    const dir = initRepo();
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/repo.git"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    let releaseForge = () => {};
+    const forgeHeld = new Promise<void>((resolve) => {
+      releaseForge = resolve;
+    });
+    let forgeAsked = () => {};
+    const gitWasRead = new Promise<void>((resolve) => {
+      forgeAsked = resolve;
+    });
+    const gitService = new WorkspaceGitServiceImpl({
+      logger,
+      paseoHome: join(dir, ".paseo"),
+      deps: {
+        forgeOverrides: { github: { invalidate: () => {} } as never },
+        getPullRequestStatus: async () => {
+          forgeAsked();
+          await forgeHeld;
+          return {
+            status: null,
+            authState: "authenticated",
+            featuresEnabled: true,
+            githubFeaturesEnabled: true,
+          };
+        },
+      },
+    });
+    try {
+      const service = createGitMutationService({ workspaceGitService: gitService, logger });
+      const push = service.notifyGitMutation(dir, "push", { invalidateForge: true });
+      await gitWasRead;
+      execFileSync("git", ["checkout", "-b", "changed-later"], { cwd: dir, stdio: "pipe" });
+      const change = service.notifyGitMutation(dir, "create-branch");
+      releaseForge();
+      await Promise.all([push, change]);
+
+      expect((await gitService.getGitSnapshot(dir)).git.currentBranch).toBe("changed-later");
+    } finally {
+      await gitService.dispose();
+    }
+  });
+
   test("local notifyGitMutation does not invoke forge on a real WorkspaceGitServiceImpl, while invalidateForge: true does", async () => {
     const dir = initRepo();
     execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/repo.git"], {

@@ -5,12 +5,14 @@ import { mermaidCodeFenceRenderer } from "./mermaid";
 import {
   codeFencePhase,
   createCodeFenceRegistry,
+  type CodeFencePhase,
   type CodeFenceRegistry,
   type CodeFenceRenderer,
 } from "./registry";
-import { splitCodeFences, type CodeFenceSegment } from "./split";
+import { splitCodeFences, type CodeFenceSegment, type DrawPlainFence } from "./split";
 
 export type { CodeFence, CodeFencePhase, CodeFenceRegistry, CodeFenceRenderer } from "./registry";
+export type { DrawPlainFence, PlainFence } from "./split";
 export { FencedCodeBlock } from "./code-block";
 export { FenceDrawing } from "./drawing";
 
@@ -24,20 +26,25 @@ export function createSurfaceCodeFenceRegistry(
 /** The renderers of the Markdown below. Provide another registry to add renderers to a surface. */
 export const CodeFenceRegistryContext = createContext(createSurfaceCodeFenceRegistry());
 
+const NO_RENDERERS = createCodeFenceRegistry([]);
+
 const InOpenFenceContext = createContext(false);
 
 /**
  * What to draw for one Markdown document, in order. An engine that can replace a code block itself
- * gets the document whole, and asks `useRenderedCodeFence` for each of its blocks.
+ * asks `useRenderedCodeFence` for each of its blocks, and gets the document whole but for the
+ * fences `drawPlainFence` takes. Pass a stable `drawPlainFence`; a new one splits again.
  */
-export function useCodeFenceSegments(markdown: string, streaming: boolean): CodeFenceSegment[] {
-  const registry = useContext(CodeFenceRegistryContext);
+export function useCodeFenceSegments(
+  markdown: string,
+  streaming: boolean,
+  drawPlainFence: DrawPlainFence | null = null,
+): CodeFenceSegment[] {
+  const surfaceRegistry = useContext(CodeFenceRegistryContext);
+  const registry = isWeb ? NO_RENDERERS : surfaceRegistry;
   return useMemo(
-    () =>
-      isWeb
-        ? [{ kind: "markdown", key: "markdown:start", source: markdown }]
-        : splitCodeFences(markdown, { registry, streaming }),
-    [markdown, registry, streaming],
+    () => splitCodeFences(markdown, { registry, streaming, drawPlainFence }),
+    [markdown, registry, streaming, drawPlainFence],
   );
 }
 
@@ -59,7 +66,10 @@ export function CodeFenceDocument({
   return <InOpenFenceContext.Provider value={inOpenFence}>{children}</InOpenFenceContext.Provider>;
 }
 
-/** The element that replaces a code block of the surrounding document, or `null` to keep it. */
+/**
+ * The phase of a code block of the surrounding document, and the element that replaces it, or
+ * `null` to keep it.
+ */
 export function useRenderedCodeFence({
   code,
   language,
@@ -68,13 +78,15 @@ export function useRenderedCodeFence({
   code: string;
   language: string;
   endsDocument: boolean;
-}): ReactElement | null {
+}): { phase: CodeFencePhase; element: ReactElement | null } {
   const registry = useContext(CodeFenceRegistryContext);
   const inOpenFence = useContext(InOpenFenceContext);
-  return registry.render({
+  const phase = codeFencePhase({ inOpenFence, endsDocument });
+  const element = registry.render({
     // The web engine keeps the final line ending that the other engines' fences never had.
     code: code.replace(/\r?\n$/, ""),
     language,
-    phase: codeFencePhase({ inOpenFence, endsDocument }),
+    phase,
   });
+  return { phase, element };
 }

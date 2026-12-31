@@ -1,0 +1,9 @@
+{
+  "pr": 757,
+  "title": "fix(app): let taps through the touch resize grip",
+  "tests": [
+    "packages/app/src/components/resize-handle/panel-grab.browser.test.tsx",
+    "packages/app/src/components/resize-handle/use-edge-resize.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/sidebar-resize-touch.spec.ts"]
+}

@@ -1,0 +1,6 @@
+{
+  "pr": 499,
+  "title": "fix(app): bring a sent picture back once when rewinding after a reload",
+  "tests": ["packages/app/src/attachments/use-user-message-files.test.ts"],
+  "e2e": ["packages/app/e2e/browser/rewind.spec.ts"]
+}

@@ -37,7 +37,7 @@ test.describe("Direct terminal shortcut pane placement", () => {
       const focusedPane = page.getByTestId(focusedPaneId!);
       const originalPane = page.getByTestId(originalPaneId!);
 
-      await page.keyboard.press("Control+j");
+      await page.keyboard.press("Control+Shift+Backquote");
 
       await expect(focusedPane.locator('[data-testid^="workspace-tab-terminal_"]')).toHaveCount(1, {
         timeout: 30_000,
@@ -45,7 +45,7 @@ test.describe("Direct terminal shortcut pane placement", () => {
       await expect(originalPane.locator('[data-testid^="workspace-tab-terminal_"]')).toHaveCount(0);
 
       // Inside a focused non-Mac terminal, Ctrl+J stays with the shell (LF) while
-      // the silent Ctrl+` and Ctrl+Shift+` aliases still open new terminals.
+      // Ctrl+Shift+` still opens new terminals.
       const firstTerminalSurface = focusedPane
         .getByTestId("terminal-surface")
         .filter({ visible: true });
@@ -59,19 +59,8 @@ test.describe("Direct terminal shortcut pane placement", () => {
       await expect.poll(() => existsSync(markerPath), { timeout: 15_000 }).toBe(true);
       await expect(focusedPane.locator('[data-testid^="workspace-tab-terminal_"]')).toHaveCount(1);
 
-      await page.keyboard.press("Control+Backquote");
-      await expect(focusedPane.locator('[data-testid^="workspace-tab-terminal_"]')).toHaveCount(2, {
-        timeout: 30_000,
-      });
-      const secondTerminalSurface = focusedPane
-        .getByTestId("terminal-surface")
-        .filter({ visible: true });
-      await expect(secondTerminalSurface).toHaveCount(1, { timeout: 30_000 });
-      await secondTerminalSurface.click();
-      await expect(secondTerminalSurface.locator(".xterm-helper-textarea")).toBeFocused();
-
       await page.keyboard.press("Control+Shift+Backquote");
-      await expect(focusedPane.locator('[data-testid^="workspace-tab-terminal_"]')).toHaveCount(3, {
+      await expect(focusedPane.locator('[data-testid^="workspace-tab-terminal_"]')).toHaveCount(2, {
         timeout: 30_000,
       });
       await expect(originalPane.locator('[data-testid^="workspace-tab-terminal_"]')).toHaveCount(0);

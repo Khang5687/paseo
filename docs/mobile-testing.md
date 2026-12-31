@@ -46,6 +46,16 @@ APP_VARIANT=development npx expo run:ios --device
 Both audio fixes require a native rebuild (not OTA):
 
 - **Telephony focus check:** Start voice mode, background Paseo, run `adb emu gsm call 5551234`, foreground while ringing, then run `adb emu gsm cancel 5551234`. Expect no `RuntimeException: Audio focus request failed`.
-- **iOS background-music release:** Play music on Bluetooth earbuds, run dictation once, stop, and verify music resumes at full quality before and after backgrounding (`packages/app/src/audio/audio-engine.native.ts`).
+- **iOS background-music release:** Play music on Bluetooth earbuds, run dictation once (the music gets quieter, it does not stop), stop, and verify music is back at full quality before and after backgrounding (`packages/app/src/audio/audio-engine.native.ts`).
 
 For Unistyles + `Animated.View` crashes, see [unistyles.md](unistyles.md).
+
+## In the fork
+
+### Android audio focus
+
+Voice, voice playback, and dictation duck another media owner instead of pausing it: a music focus holder gets `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK`, then `AUDIOFOCUS_GAIN` when the session is released.
+
+### Releasing the audio session when idle
+
+Paseo must not hold the OS audio session once it is neither capturing nor playing, or the user's background music stays ducked (quieter, see [Other audio](realtime-voice.md#other-audio)). On iOS this is not just a "while recording" problem: the `.playAndRecord`/`.voiceChat` category survives backgrounding, and iOS re-asserts it every time the app returns to the foreground, so one dictation turn would duck music for the life of the process. Android holds transient focus with the same effect.

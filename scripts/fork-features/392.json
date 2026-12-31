@@ -1,0 +1,11 @@
+{
+  "pr": 392,
+  "title": "feat(app): keep a to-do Run's result as a composer chip for the next message",
+  "tests": [
+    "packages/server/src/server/daemon-e2e/run-result-chips.e2e.test.ts",
+    "packages/server/src/server/todo-run-message.test.ts",
+    "packages/protocol/src/owner-todo-commands.test.ts",
+    "packages/app/src/types/stream.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/owner-todos.spec.ts"]
+}

@@ -20,6 +20,7 @@ import {
 import { useTranslation } from "react-i18next";
 import Pencil from "lucide-react-native/icons/pencil";
 import Plus from "lucide-react-native/icons/plus";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   openArchivedAgentInTab,
@@ -520,7 +521,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     // Without an explicit line height the font's ascent/descent split the text box
     // unevenly and the label rides above the accessory beside it.
-    lineHeight: EDIT_PROFILES_HIT_SIZE,
+    lineHeight: textLine(theme, EDIT_PROFILES_HIT_SIZE),
   },
   // The box is the hover target; the negative margin cancels its growth on every
   // side, so its layout footprint stays the glyph and the header keeps its height.
@@ -553,7 +554,7 @@ const styles = StyleSheet.create((theme) => ({
   showAllText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: EDIT_PROFILES_HIT_SIZE,
+    lineHeight: textLine(theme, EDIT_PROFILES_HIT_SIZE),
   },
   showAllTextHovered: {
     color: theme.colors.foreground,

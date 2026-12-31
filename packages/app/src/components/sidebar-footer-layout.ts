@@ -37,6 +37,9 @@ export function resolveSidebarFooterMetrics(input: {
   };
 }
 
+/** The one capsule left when a row is too narrow for two: the caret, Settings and Board. */
+const TRAILING_CAPSULE_WIDTH = FLOATING_CONTROL_SIZE + 2 * FLOATING_CAPSULE_PITCH;
+
 /** The sidebar footer's icon line, in row order. */
 export const SIDEBAR_FOOTER_ACTIONS = [
   "add-project",
@@ -160,5 +163,50 @@ export function resolveSidebarFooterLayout<PluginAction extends string = never>(
   return {
     inline: actions.filter((action) => kept.has(action)),
     overflow: actions.filter((action) => !kept.has(action)),
+  };
+}
+
+export interface SidebarFooterIconLine<
+  Action extends string = SidebarFooterAction,
+> extends SidebarFooterLayout<Action> {
+  /** Whether anything stands left of the trailing cluster (Help, the caret, Settings and Board). */
+  hasLeadingCluster: boolean;
+  /** The space kept at each end of the row. */
+  rowPadding: number;
+}
+
+/**
+ * Fork: the whole icon line, for a row `rowWidth` wide (beside the project rail, where there is
+ * one). Board ends the line at every width (owner Q579), so the other actions share one slot less.
+ * Settings and the caret keep their place too: a touch row too narrow for two capsules draws the
+ * trailing one alone, and that one gives up its side rails before it gives up a button.
+ */
+export function resolveSidebarFooterIconLine<PluginAction extends string = never>(input: {
+  rowWidth: number;
+  toolbarStyle: ToolbarStyle;
+  sizing: ControlSizing;
+  bareRowPadding: number;
+  actions: readonly SidebarFooterAction[];
+  pluginActions?: readonly PluginAction[];
+}): SidebarFooterIconLine<SidebarFooterAction | PluginAction> {
+  const { rowWidth, actions, pluginActions } = input;
+  const metrics = resolveSidebarFooterMetrics(input);
+  const placed = { rowWidth: rowWidth - metrics.controlSize, actions, pluginActions };
+  let rowPadding = metrics.rowPadding;
+  let layout = resolveSidebarFooterLayout({ ...metrics, ...placed });
+  if (input.toolbarStyle === "pill" && layout.inline.length === 0) {
+    const spareSide = Math.max(0, (rowWidth - TRAILING_CAPSULE_WIDTH) / 2);
+    rowPadding = Math.min(metrics.rowPadding, spareSide);
+    layout = resolveSidebarFooterLayout({
+      ...placed,
+      controlSize: metrics.controlSize,
+      rowPadding,
+      clusterOverhead: FLOATING_CONTROL_SIZE - FLOATING_CAPSULE_PITCH,
+    });
+  }
+  return {
+    ...layout,
+    rowPadding,
+    hasLeadingCluster: layout.inline.some((action) => action !== "help" && action !== "settings"),
   };
 }

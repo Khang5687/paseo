@@ -1,16 +1,17 @@
 import {
   AgentQueueCollection,
+  type AgentQueueMeta,
   type CollectionState,
   type PaseoAgentQueueItem,
   type SyncOptimisticHandle,
 } from "@getpaseo/client";
 import type { SyncClient } from "@/sync";
 
-type QueueCollectionState = CollectionState<PaseoAgentQueueItem, { held: boolean }>;
+type QueueCollectionState = CollectionState<PaseoAgentQueueItem, AgentQueueMeta>;
 
 function buildQueueState(
   byId: Map<string, PaseoAgentQueueItem>,
-  meta: { held: boolean },
+  meta: AgentQueueMeta,
 ): QueueCollectionState {
   const items = Array.from(byId.values());
   if (AgentQueueCollection.compare) items.sort(AgentQueueCollection.compare);
@@ -86,16 +87,60 @@ export function optimisticPromoteAgentQueueItem(
       if (!existing) {
         return state.meta.held === nextHeld
           ? state
-          : buildQueueState(new Map(state.byId), { held: nextHeld });
+          : buildQueueState(new Map(state.byId), { ...state.meta, held: nextHeld });
       }
       if (existing.state === "dispatching" && state.meta.held === nextHeld) return state;
       const byId = new Map(state.byId);
       byId.set(messageId, { ...existing, state: "dispatching" });
-      return buildQueueState(byId, { held: nextHeld });
+      return buildQueueState(byId, { ...state.meta, held: nextHeld });
     },
     settled: (authoritative) => {
       const item = authoritative.byId.get(messageId);
       return !item || item.state === "dispatching" || !authoritative.meta.held;
     },
+  });
+}
+
+/** Fork: shows a moved row in its new place until the host's order puts it there. */
+export function optimisticMoveAgentQueueItem(
+  client: Pick<SyncClient, "sync">,
+  agentId: string,
+  messageId: string,
+  toIndex: number,
+): SyncOptimisticHandle {
+  const landed = (items: readonly PaseoAgentQueueItem[]): boolean =>
+    items.findIndex((item) => item.id === messageId) === Math.min(toIndex, items.length - 1);
+  return client.sync(AgentQueueCollection, { agentId }).optimistic({
+    apply: (state) => {
+      if (!state || !state.byId.has(messageId) || landed(state.items)) return state;
+      // The rows keep the seqs in use, handed out in the new order, as the host does.
+      const seqs = state.items.map((item) => item.seq);
+      const ids = state.items.map((item) => item.id).filter((id) => id !== messageId);
+      ids.splice(Math.min(toIndex, ids.length), 0, messageId);
+      const byId = new Map(state.byId);
+      ids.forEach((id, index) => {
+        const item = state.byId.get(id);
+        if (item) byId.set(id, { ...item, seq: seqs[index]! });
+      });
+      return buildQueueState(byId, state.meta);
+    },
+    settled: (authoritative) => !authoritative.byId.has(messageId) || landed(authoritative.items),
+  });
+}
+
+/** Fork: shows the queue paused or resumed until the host's state agrees. */
+export function optimisticSetAgentQueuePaused(
+  client: Pick<SyncClient, "sync">,
+  agentId: string,
+  paused: boolean,
+): SyncOptimisticHandle {
+  return client.sync(AgentQueueCollection, { agentId }).optimistic({
+    apply: (state) => {
+      if (!state || state.meta.held === paused) return state;
+      const byId = new Map(state.byId);
+      for (const item of state.items) byId.set(item.id, { ...item, held: paused });
+      return buildQueueState(byId, { held: paused });
+    },
+    settled: (authoritative) => authoritative.meta.held === paused,
   });
 }

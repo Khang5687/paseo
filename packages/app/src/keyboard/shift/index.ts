@@ -1,6 +1,7 @@
 export { KeyboardShiftProvider, useKeyboardShiftStyle } from "./internal/provider";
 export {
   KeyboardRawHeightProvider,
+  useKeyboardLift,
   useKeyboardShift,
   useRawKeyboardHeightState,
   type KeyboardRawHeightState,
@@ -18,4 +19,5 @@ export {
 } from "./internal/policy";
 export { KeyboardLiftReservation, KeyboardReservation } from "./internal/reservation";
 export { useKeyboardAnchor } from "./internal/anchor";
+export { KeyboardRoom, KeyboardStillRegion, useKeyboardIsOver } from "./internal/still";
 export { useSettledKeyboardHeight } from "./internal/settled-height";

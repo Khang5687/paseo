@@ -20,10 +20,22 @@ export function resolveTerminalStreamTarget(input: {
   rendererReadyStreamKey: string | null;
   isWorkspaceFocused: boolean;
   isCreationPending?: boolean;
+  /** This terminal's tab is the one shown in its pane. */
+  isPanelActive: boolean;
+  isAppVisible: boolean;
+  /**
+   * Desktop and browser keep hidden tabs of the focused workspace streaming, so switching back
+   * needs no fresh snapshot. Phones stream only the terminal on screen while the app is visible:
+   * every byte is parsed by a JS terminal emulator and repainted, which costs battery for output
+   * nobody sees.
+   */
+  streamHiddenTabs: boolean;
 }): string | null {
-  return input.isWorkspaceFocused &&
+  const isStreamDemanded =
+    input.isWorkspaceFocused &&
     !input.isCreationPending &&
-    input.rendererReadyStreamKey === input.terminalStreamKey
+    (input.streamHiddenTabs || (input.isPanelActive && input.isAppVisible));
+  return isStreamDemanded && input.rendererReadyStreamKey === input.terminalStreamKey
     ? input.terminalId
     : null;
 }

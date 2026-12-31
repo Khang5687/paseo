@@ -19,6 +19,7 @@ import { BottomSafeAreaInset } from "@/components/ui/bottom-safe-area-inset";
 import { Icon } from "@/components/ui/icon";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
 import { useHostRuntimeConnectionStatus, useHosts } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
@@ -234,6 +235,7 @@ export function PluginSurfaceScreenView({
     () => (
       <>
         <SidebarMenuToggle pill />
+        <VisitHistoryButtons />
         {icon ? (
           <HeaderIconBadge>
             <ThemedPluginHeaderIcon icon={icon} uniProps={mutedColorMapping} />
@@ -361,7 +363,7 @@ export function PluginSurfaceScreen() {
 const styles = StyleSheet.create((theme) => ({
   screen: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   body: {
     flex: 1,

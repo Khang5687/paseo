@@ -121,6 +121,40 @@ function clampToDisplayArea(input: {
   };
 }
 
+/**
+ * Moves a surface off a window control that would paint over it, like the Mac's traffic lights:
+ * below the control when the surface fits there, else beside it.
+ */
+function moveOffObstructions(input: {
+  x: number;
+  y: number;
+  contentSize: Size;
+  displayArea: Rect;
+  obstructions: readonly Rect[];
+}): { x: number; y: number } {
+  const { contentSize, displayArea } = input;
+  let { x, y } = input;
+  for (const obstruction of input.obstructions) {
+    const right = obstruction.x + obstruction.width;
+    const bottom = obstruction.y + obstruction.height;
+    const isCovered =
+      x < right &&
+      x + contentSize.width > obstruction.x &&
+      y < bottom &&
+      y + contentSize.height > obstruction.y;
+    if (!isCovered) continue;
+    const beforeLeft = obstruction.x - contentSize.width;
+    if (bottom + contentSize.height <= displayArea.y + displayArea.height - EDGE_PADDING) {
+      y = bottom;
+    } else if (right + contentSize.width <= displayArea.x + displayArea.width - EDGE_PADDING) {
+      x = right;
+    } else if (beforeLeft >= displayArea.x + EDGE_PADDING) {
+      x = beforeLeft;
+    }
+  }
+  return { x, y };
+}
+
 export interface SurfaceWidth {
   width?: number;
   minWidth?: number;
@@ -150,6 +184,7 @@ export function computePosition({
   alignment,
   offset,
   flipHorizontal = false,
+  obstructions = [],
 }: {
   triggerRect: Rect;
   contentSize: Size;
@@ -159,6 +194,8 @@ export function computePosition({
   offset: number;
   /** Lets a left or right placement open on the other side when its own has no room. */
   flipHorizontal?: boolean;
+  /** Window controls the system paints above everything the app draws. */
+  obstructions?: readonly Rect[];
 }): { x: number; y: number; actualPlacement: Placement } {
   const actualPlacement = flipPlacement({
     placement,
@@ -175,7 +212,11 @@ export function computePosition({
     alignment,
     offset,
   });
-  return { ...clampToDisplayArea({ ...anchored, contentSize, displayArea }), actualPlacement };
+  const inside = clampToDisplayArea({ ...anchored, contentSize, displayArea });
+  return {
+    ...moveOffObstructions({ ...inside, contentSize, displayArea, obstructions }),
+    actualPlacement,
+  };
 }
 
 /** Where a placed surface sits: its left edge, and the edge that holds it vertically. */

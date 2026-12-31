@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useDismissibleOverlay } from "@/components/ui/overlay-dismissal";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import type { ElementRef, ReactNode } from "react";
@@ -35,6 +36,10 @@ import { SheetBackdrop, type SheetBackdropPress } from "./sheet-backdrop";
 // open index and never reports it, and the visibility tracker only holds Android Back once it has
 // heard that index. The preset sets both, so a caller's own value for either cannot undo it.
 const NO_MOTION = { animateOnMount: true, animationConfigs: { duration: 0 } } as const;
+
+function without<Item>(list: Item[], item: Item): Item[] {
+  return list.filter((each) => each !== item);
+}
 
 type GorhomBottomSheetModalMethods = ElementRef<typeof GorhomBottomSheetModal>;
 
@@ -75,8 +80,8 @@ type IsolatedBottomSheetModalProps = Omit<
    */
   children?: ReactNode;
   /**
-   * False makes the backdrop inert and nothing else: the owner also turns off
-   * `enablePanDownToClose` and consumes Back. Default true.
+   * False keeps the sheet up when the backdrop is pressed and nothing else: the owner also turns
+   * off `enablePanDownToClose` and consumes Back. Default true.
    */
   backdropDismissible?: boolean;
   /**
@@ -158,34 +163,44 @@ export const IsolatedBottomSheetModal = forwardRef<
   // State, not a ref the child fills in: Gorhom builds its pan once per `waitFor`, and RNGH reads
   // the ref's handler tag only then. Registering hands Gorhom a new `waitFor`, so a drag that
   // mounts after the sheet (content still loading) still gets the relation.
-  const [contentDragGesture, setContentDragGesture] = useState<SheetContentDragGesture>();
+  const [contentDragGestures, setContentDragGestures] = useState<SheetContentDragGesture[]>([]);
   const attachContentDrag = useCallback<AttachSheetContentDrag>((gesture) => {
-    setContentDragGesture(gesture);
-    return () => setContentDragGesture((current) => (current === gesture ? undefined : current));
+    setContentDragGestures((current) => [...current, gesture]);
+    return () => setContentDragGestures((current) => without(current, gesture));
   }, []);
   // RNGH Android's shouldBeCancelledByActiveHandler treats a waiting ancestor's raw ACTIVE
   // state as ownership and cancels its child at activation. Simultaneity lets the child activate;
   // waitFor still keeps the sheet stationary until the child fails.
   const contentDragHandlers = useMemo(() => {
-    if (!contentDragGesture) return { waitFor, simultaneousHandlers };
+    if (contentDragGestures.length === 0) return { waitFor, simultaneousHandlers };
     return {
-      waitFor: [...(waitFor ? [waitFor].flat() : []), contentDragGesture],
+      waitFor: [...(waitFor ? [waitFor].flat() : []), ...contentDragGestures],
       simultaneousHandlers: [
         ...(simultaneousHandlers ? [simultaneousHandlers].flat() : []),
-        contentDragGesture,
+        ...contentDragGestures,
       ],
     };
-  }, [contentDragGesture, waitFor, simultaneousHandlers]);
+  }, [contentDragGestures, waitFor, simultaneousHandlers]);
+  // Gorhom draws the backdrop as a component: a new function here is a new backdrop, and a tap under
+  // way on the old one is lost.
+  const handleBackdropPress = useStableEvent(() => onBackdropPress?.());
+  const hearsBackdropPress = onBackdropPress !== undefined;
   const renderBackdrop = useCallback(
     (backdropProps: BottomSheetBackdropProps) => (
       <SheetBackdrop
         {...backdropProps}
         opacity={backdropOpacity}
         pressBehavior={backdropPressBehavior(backdropDismissible, enableDismissOnClose)}
-        onPress={onBackdropPress}
+        onPress={hearsBackdropPress ? handleBackdropPress : undefined}
       />
     ),
-    [backdropOpacity, backdropDismissible, enableDismissOnClose, onBackdropPress],
+    [
+      backdropOpacity,
+      backdropDismissible,
+      enableDismissOnClose,
+      handleBackdropPress,
+      hearsBackdropPress,
+    ],
   );
   const modal = (
     <GorhomBottomSheetModal

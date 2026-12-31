@@ -1,0 +1,8 @@
+{
+  "pr": 768,
+  "title": "fix(app): the archive box shows that there is more below",
+  "tests": [
+    "packages/app/src/workspace/save-before-archive/internal/save-before-archive-host.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/save-before-archive.spec.ts"]
+}

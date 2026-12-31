@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { renderHook } from "@testing-library/react";
+import { AppState } from "react-native";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HeartbeatPayload } from "./client-activity-tracker";
@@ -55,6 +56,21 @@ describe("useClientActivity on native", () => {
     });
   });
 
+  it("is silent while nobody touches the app", () => {
+    const { client, heartbeats } = createConnectedClient();
+    renderHook(() =>
+      useClientActivity({ client, focusedAgentId: "agent-1", focusedTerminalId: null }),
+    );
+    expect(heartbeats).toHaveLength(1);
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(heartbeats).toHaveLength(1);
+
+    // Its push token lapses on the host after 48 hours without a word.
+    vi.advanceTimersByTime(47 * 60 * 60_000);
+    expect(heartbeats.length).toBeGreaterThan(1);
+    expect(heartbeats.at(-1)?.lastActivityAt).toBe(new Date(START_MS).toISOString());
+  });
+
   it("stops reporting activity for a session after it unmounts", () => {
     const { client, heartbeats } = createConnectedClient();
     const { unmount } = renderHook(() =>
@@ -92,5 +108,29 @@ describe("useClientActivity on native", () => {
       deviceType: "mobile",
       focusedAgentId: "agent-1",
     });
+  });
+
+  it("tells the host nothing while a push loads news and nobody looks", () => {
+    const appState = vi.spyOn(AppState, "currentState", "get").mockReturnValue("background");
+    const { client, heartbeats } = createConnectedClient();
+    let isUnattended = true;
+    const { rerender } = renderHook(
+      ({ focusedAgentId }) =>
+        useClientActivity({
+          client,
+          focusedAgentId,
+          focusedTerminalId: null,
+          isUnattended: () => isUnattended,
+        }),
+      { initialProps: { focusedAgentId: "agent-1" } },
+    );
+    rerender({ focusedAgentId: "agent-2" });
+    vi.advanceTimersByTime(READING_WITHOUT_NAVIGATING_MS);
+    expect(heartbeats).toEqual([]);
+
+    isUnattended = false;
+    rerender({ focusedAgentId: "agent-3" });
+    expect(heartbeats).toMatchObject([{ focusedAgentId: "agent-3" }]);
+    appState.mockRestore();
   });
 });

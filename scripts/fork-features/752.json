@@ -1,0 +1,8 @@
+{
+  "pr": 752,
+  "title": "fix(server): accept a folder as a Git project right after git init",
+  "tests": [
+    "packages/server/src/server/workspace-git-service.primitive.test.ts",
+    "packages/server/src/server/daemon-e2e/project-becomes-git.e2e.test.ts"
+  ]
+}

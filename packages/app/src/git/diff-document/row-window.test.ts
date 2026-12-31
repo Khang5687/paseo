@@ -112,4 +112,62 @@ describe("resolveStickyFileHeader", () => {
       },
     });
   });
+
+  it("holds a saved line until every file has arrived, and drops it once the reader scrolls", () => {
+    const arriving = [{ path: "a.ts", rows: [{ key: {}, estimatedHeight: 200 }] }];
+    const arrived = [
+      {
+        path: "a.ts",
+        rows: [
+          { key: {}, estimatedHeight: 100 },
+          { key: {}, estimatedHeight: 100 },
+        ],
+      },
+    ];
+    const frame = { headerHeight: GEOMETRY.headerHeight, bodyBorderHeight: 1 };
+    const waiting: RowWindowGeometry = { ...frame, files: [[200]] };
+    const settled: RowWindowGeometry = { ...frame, files: [[100, 100]] };
+    const saved = {
+      verticalOffset: 150,
+      verticalPosition: { path: "a.ts", rowIndex: 1, into: 5 },
+      horizontalOffsets: {},
+    };
+    const restored = {
+      kind: "scroll",
+      update: { position: { path: "a.ts", rowIndex: 1, into: 5 } },
+    };
+
+    const model = new RowWindowModel(saved, true);
+    expect(model.commit(arriving, waiting, true, true)).toEqual({ kind: "sticky", sticky: null });
+    model.scrolled(0);
+    expect(model.commit(arrived, settled, true, false)).toMatchObject(restored);
+
+    const read = new RowWindowModel(saved, true);
+    read.commit(arriving, waiting, true, true);
+    read.scrolled(40);
+    expect(read.commit(arrived, settled, true, false).kind).toBe("sticky");
+  });
+
+  it("keeps a focused file in place while files above it arrive", () => {
+    const rows = (height: number) => [{ key: {}, estimatedHeight: height }];
+    const files = (height: number) => [
+      { path: "a.ts", rows: rows(height) },
+      { path: "b.ts", rows: rows(100) },
+    ];
+    const geometry = (height: number): RowWindowGeometry => ({
+      headerHeight: 30,
+      bodyBorderHeight: 1,
+      files: [[height], [100]],
+    });
+    const model = new RowWindowModel(undefined, true);
+    model.commit(files(200), geometry(200), true, true);
+    expect(model.focusFile("b.ts")).toMatchObject({ kind: "scroll", update: { offset: 231 } });
+    // The scroll view reports that jump back, which is not the reader scrolling.
+    model.scrolled(231);
+    expect(model.commit(files(500), geometry(500), true, false)).toMatchObject({
+      kind: "scroll",
+      update: { offset: 531 },
+    });
+    expect(model.setScrollReady(true)).toBeNull();
+  });
 });

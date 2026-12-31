@@ -1,0 +1,6 @@
+{
+  "pr": 243,
+  "title": "fix(app): stop browser tests reloading mid-run on late dependency discovery",
+  "tests": [],
+  "untested": "test config only"
+}

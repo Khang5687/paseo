@@ -8,6 +8,7 @@ import {
   sidebarPlaces,
   type SidebarItemSources,
   type SidebarLayout,
+  type ForkHeaderBuiltinItem,
   type SidebarPlace,
 } from "./arrangement";
 import {
@@ -64,14 +65,34 @@ function apply(
   return { ...from, preferences: { ...from.preferences, ...change } };
 }
 
+/** Fork: More's built-in rows, Notes (hidden until ticked on compact), Spend, Agent usage and Saved. */
+const MORE_BUILTIN_ROWS = [
+  { key: "notes", move: null },
+  { key: "spend", move: null },
+  { key: "agent-usage", move: null },
+  { key: "saved", move: null },
+];
+
 describe("arrangeSidebarItems on compact", () => {
-  it("lists no configurable places on a stock phone", () => {
+  it("lists only the fork's More rows on a stock phone", () => {
     const stock = sources({});
     const arrangement = arrangeSidebarItems("compact", stock);
 
-    expect(listed("compact", stock)).toEqual([]);
+    expect(listed("compact", stock)).toEqual([{ place: "more", rows: MORE_BUILTIN_ROWS }]);
     expect(shownKeys(arrangement.plugins)).toEqual([]);
-    expect(shownKeys(arrangement.more)).toEqual([]);
+    expect(shownKeys(arrangement.more)).toEqual(["spend", "agent-usage", "saved"]);
+  });
+
+  it("shows Notes in More once the user ticks it, and keeps it hidden on compact only by default", () => {
+    const ticked = sources({ header: [{ key: "notes", visible: true }] });
+
+    expect(shownKeys(arrangeSidebarItems("compact", ticked).more)).toEqual([
+      "notes",
+      "spend",
+      "agent-usage",
+      "saved",
+    ]);
+    expect(shownKeys(arrangeSidebarItems("wide", sources({})).header)).toContain("notes");
   });
 
   it("lists header plugins under Plugins and footer plugins under More, ordered among themselves", () => {
@@ -94,10 +115,10 @@ describe("arrangeSidebarItems on compact", () => {
           { key: deploysKey, move: [true, false] },
         ],
       },
-      { place: "more", rows: [{ key: linearKey, move: null }] },
+      { place: "more", rows: [...MORE_BUILTIN_ROWS, { key: linearKey, move: null }] },
     ]);
     expect(shownKeys(arrangement.plugins)).toEqual([inboxKey]);
-    expect(shownKeys(arrangement.more)).toEqual([linearKey]);
+    expect(shownKeys(arrangement.more)).toEqual(["spend", "agent-usage", "saved", linearKey]);
   });
 
   it("gives no arrows to a place with nothing to reorder", () => {
@@ -105,10 +126,24 @@ describe("arrangeSidebarItems on compact", () => {
 
     expect(listed("compact", from)).toEqual([
       { place: "plugins", rows: [{ key: inboxKey, move: null }] },
-      { place: "more", rows: [{ key: linearKey, move: null }] },
+      { place: "more", rows: [...MORE_BUILTIN_ROWS, { key: linearKey, move: null }] },
     ]);
     expect(listed("wide", sources({}))).toEqual([
-      { place: "footer", rows: [{ key: "usage", move: null }] },
+      {
+        place: "header",
+        rows: [
+          { key: "notes", move: [false, true] },
+          { key: "spend", move: [true, true] },
+          { key: "agent-usage", move: [true, false] },
+        ],
+      },
+      {
+        place: "footer",
+        rows: [
+          { key: "saved", move: [false, true] },
+          { key: "usage", move: [true, false] },
+        ],
+      },
     ]);
   });
 
@@ -117,9 +152,6 @@ describe("arrangeSidebarItems on compact", () => {
 
     expectTypeOf(shownSidebarItems(arrangement.plugins)).toEqualTypeOf<
       PluginSidebarNavItem<"header">[]
-    >();
-    expectTypeOf(shownSidebarItems(arrangement.more)).toEqualTypeOf<
-      PluginSidebarNavItem<"footer">[]
     >();
   });
 });
@@ -152,18 +184,17 @@ describe("moveSidebarItem", () => {
     ]);
   });
 
-  it("leaves a place's fixed item where it is", () => {
-    const from = sources({});
+  it("leaves a place's last item where it is", () => {
+    // Fork: the wide footer holds Saved above Usage, so Usage is reorderable but already last.
+    const change = moveSidebarItem({
+      layout: "wide",
+      sources: sources({}),
+      placeId: "footer",
+      key: "usage",
+      direction: "down",
+    });
 
-    expect(
-      moveSidebarItem({
-        layout: "wide",
-        sources: from,
-        placeId: "footer",
-        key: "usage",
-        direction: "down",
-      }),
-    ).toEqual({});
+    expect(change.footer?.map((preference) => preference.key)).toEqual(["saved", "usage"]);
   });
 
   it("leaves an item alone when its place has nothing to reorder", () => {
@@ -190,6 +221,9 @@ describe("moveSidebarItem", () => {
     });
 
     expect(shownKeys(arrangeSidebarItems("wide", apply(from, change)).header)).toEqual([
+      "notes",
+      "spend",
+      "agent-usage",
       deploysKey,
       inboxKey,
     ]);
@@ -209,7 +243,10 @@ describe("setSidebarItemVisible", () => {
     });
 
     expect(change.header).toBeUndefined();
-    expect(shownKeys(arrangeSidebarItems("wide", apply(from, change)).footer)).toEqual([linearKey]);
+    expect(shownKeys(arrangeSidebarItems("wide", apply(from, change)).footer)).toEqual([
+      "saved",
+      linearKey,
+    ]);
   });
 });
 
@@ -221,14 +258,18 @@ describe("arrangeSidebarItems on wide", () => {
       {
         place: "header",
         rows: [
-          { key: inboxKey, move: [false, true] },
+          { key: "notes", move: [false, true] },
+          { key: "spend", move: [true, true] },
+          { key: "agent-usage", move: [true, true] },
+          { key: inboxKey, move: [true, true] },
           { key: deploysKey, move: [true, false] },
         ],
       },
       {
         place: "footer",
         rows: [
-          { key: "usage", move: [false, true] },
+          { key: "saved", move: [false, true] },
+          { key: "usage", move: [true, true] },
           { key: linearKey, move: [true, false] },
         ],
       },
@@ -244,14 +285,14 @@ describe("arrangeSidebarItems on wide", () => {
       }),
     );
 
-    expect(shownKeys(arrangement.header)).toEqual([inboxKey]);
+    expect(shownKeys(arrangement.header)).toEqual(["notes", "spend", "agent-usage", inboxKey]);
   });
 
   it("types each place by its section", () => {
     const arrangement = arrangeSidebarItems("wide", sources({}));
 
     expectTypeOf(shownSidebarItems(arrangement.header)).toEqualTypeOf<
-      PluginSidebarNavItem<"header">[]
+      (PluginSidebarNavItem<"header"> | ForkHeaderBuiltinItem)[]
     >();
     expectTypeOf(shownSidebarItems(arrangement.footer)).toEqualTypeOf<SidebarNavItem<"footer">[]>();
   });
@@ -261,9 +302,18 @@ describe("arrangeSidebarItems on wide", () => {
 
     expect(listed("wide", from)).toEqual([
       {
+        place: "header",
+        rows: [
+          { key: "notes", move: [false, true] },
+          { key: "spend", move: [true, true] },
+          { key: "agent-usage", move: [true, false] },
+        ],
+      },
+      {
         place: "footer",
         rows: [
-          { key: "usage", move: [false, true] },
+          { key: "saved", move: [false, true] },
+          { key: "usage", move: [true, true] },
           { key: linearKey, move: [true, false] },
           { key: inboxIconKey, move: [false, true] },
           { key: toolsIconKey, move: [true, false] },
@@ -280,6 +330,7 @@ describe("arrangeSidebarItems on wide", () => {
       direction: "up",
     });
     expect(shownKeys(arrangeSidebarItems("wide", apply(from, movedIcon)).footer)).toEqual([
+      "saved",
       "usage",
       linearKey,
       toolsIconKey,
@@ -295,6 +346,7 @@ describe("arrangeSidebarItems on wide", () => {
       direction: "up",
     });
     expect(shownKeys(arrangeSidebarItems("wide", apply(from, topIconUp)).footer)).toEqual([
+      "saved",
       "usage",
       linearKey,
       inboxIconKey,
@@ -310,6 +362,7 @@ describe("arrangeSidebarItems on wide", () => {
       visible: false,
     });
     expect(shownKeys(arrangeSidebarItems("wide", apply(from, hiddenIcon)).footer)).toEqual([
+      "saved",
       "usage",
       linearKey,
       toolsIconKey,
@@ -320,6 +373,7 @@ describe("arrangeSidebarItems on wide", () => {
       {
         place: "more",
         rows: [
+          ...MORE_BUILTIN_ROWS,
           { key: linearKey, move: [false, true] },
           { key: inboxIconKey, move: [true, true] },
           { key: toolsIconKey, move: [true, false] },

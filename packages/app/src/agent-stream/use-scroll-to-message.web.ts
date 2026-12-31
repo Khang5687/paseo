@@ -2,6 +2,7 @@ import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
+import { drawLateRowsOnScreen } from "./late-rows";
 import { createPromptJumpSettleController, PROMPT_JUMP_TOP_INSET_PX } from "./prompt-jump-settle";
 import type { ScrollToMessageOccurrence } from "./strategy";
 
@@ -13,6 +14,8 @@ interface UseScrollToMessageInput {
   cancelPendingStickToBottom: () => void;
   setFollowOutput: (value: boolean) => boolean;
   onNearBottomChange: (value: boolean) => void;
+  /** The chat is where a jump put it. Null for a found word, which has a place of its own. */
+  onLanded: (messageId: string | null) => void;
 }
 
 const SCROLL_AFFECTING_KEYS = new Set([
@@ -33,6 +36,7 @@ export function useScrollToMessage({
   cancelPendingStickToBottom,
   setFollowOutput,
   onNearBottomChange,
+  onLanded,
 }: UseScrollToMessageInput) {
   const occurrenceRef = useRef<ScrollToMessageOccurrence | undefined>(undefined);
   const removeAbortListener = useRef<(() => void) | null>(null);
@@ -65,6 +69,7 @@ export function useScrollToMessage({
           setScrollTop(scrollTop) {
             const container = scrollContainerRef.current;
             if (container) container.scrollTop = scrollTop;
+            queueMicrotask(drawLateRowsOnScreen);
           },
           subscribeToUserIntent(listener) {
             const container = scrollContainerRef.current;
@@ -84,8 +89,9 @@ export function useScrollToMessage({
         },
         requestFrame: (callback) => window.requestAnimationFrame(callback),
         cancelFrame: (frameId) => window.cancelAnimationFrame(frameId),
+        onSettled: (messageId) => onLanded(occurrenceRef.current ? null : messageId),
       }),
-    [scrollContainerRef],
+    [onLanded, scrollContainerRef],
   );
 
   useEffect(
@@ -123,6 +129,8 @@ export function useScrollToMessage({
           container.getBoundingClientRect().top -
           PROMPT_JUMP_TOP_INSET_PX;
         container.scrollTop += delta;
+        // Before the paint, and outside a React commit the jump may come from.
+        queueMicrotask(drawLateRowsOnScreen);
         settleController.start(messageId);
         onNearBottomChange(false);
         return;
@@ -151,6 +159,7 @@ export function useScrollToMessage({
 
   return {
     isJumpSettling: settleController.isActive,
+    stopJumpSettling: settleController.cancel,
     scrollToMessage,
   };
 }

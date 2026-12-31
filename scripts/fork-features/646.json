@@ -1,0 +1,5 @@
+{
+  "pr": 646,
+  "title": "fix(app): ten screens switch their sizes in one step when the device turns",
+  "tests": ["packages/app/src/styles/unistyles-native-breakpoints.test.ts"]
+}

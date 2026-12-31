@@ -83,6 +83,37 @@ describe("computePosition", () => {
     });
     expect(result.x).toBe(108);
   });
+
+  const TRAFFIC_LIGHTS: Rect = { x: 0, y: 0, width: 78, height: 45 };
+  const LOW_TRIGGER: Rect = { x: 30, y: 700, width: 40, height: 20 };
+
+  it("starts a tall surface below the window controls it would run under", () => {
+    const result = position({
+      triggerRect: LOW_TRIGGER,
+      contentSize: { width: 270, height: 740 },
+      obstructions: [TRAFFIC_LIGHTS],
+    });
+    expect(result).toMatchObject({ x: 30, y: 45 });
+  });
+
+  it("puts a surface too tall for that beside the window controls", () => {
+    const left = position({
+      triggerRect: LOW_TRIGGER,
+      contentSize: { width: 270, height: 784 },
+      obstructions: [TRAFFIC_LIGHTS],
+    });
+    expect(left).toMatchObject({ x: 78, y: 8 });
+    const right = position({
+      triggerRect: { ...LOW_TRIGGER, x: 900 },
+      contentSize: { width: 270, height: 784 },
+      obstructions: [{ x: 860, y: 0, width: 140, height: 45 }],
+    });
+    expect(right).toMatchObject({ x: 590, y: 8 });
+  });
+
+  it("leaves a surface clear of the window controls where it is", () => {
+    expect(position({ obstructions: [TRAFFIC_LIGHTS] })).toEqual(position());
+  });
 });
 
 /**

@@ -10,6 +10,12 @@ describe("resource budget per target", () => {
       hiddenTimelineRetentionLimit: 6,
       sourceFileBudgets: { highlighted: 1024 * 1024, plain: 10 * 1024 * 1024 },
     });
+    expect(resolveResourceBudgets({ isNative: true, isTablet: true })).toEqual({
+      workspaceDeckRetentionLimit: 3,
+      mountedTabsPerPane: 3,
+      hiddenTimelineRetentionLimit: 6,
+      sourceFileBudgets: { highlighted: 1024 * 1024, plain: 10 * 1024 * 1024 },
+    });
     expect(resolveResourceBudgets({ isNative: false })).toEqual({
       workspaceDeckRetentionLimit: 10,
       mountedTabsPerPane: 3,

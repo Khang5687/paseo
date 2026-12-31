@@ -1,6 +1,7 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { describe, expect, it } from "vitest";
 import { buildDiffDocumentModel, measureFragments } from "./model";
+import { testDiffLabels } from "./testing";
 import type { BuildDiffDocumentModelInput, TextMeasurer } from "./types";
 
 /**
@@ -85,7 +86,7 @@ function shapedCharactersFor(options: { lineCount: number; lineLength: number })
       statusWarning: "orange",
       syntax: {},
     },
-    labels: { binary: "Binary", tooLarge: "Too large" },
+    labels: testDiffLabels,
   };
   buildDiffDocumentModel(input);
   return stats.shapedCharacters;

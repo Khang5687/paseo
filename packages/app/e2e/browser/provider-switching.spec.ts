@@ -1,3 +1,10 @@
+import {
+  expectQueued,
+  openQueue,
+  editQueuedMessage,
+  expectQueueEmpty,
+  sendQueuedMessageNow,
+} from "../support/helpers/composer-queue";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -17,7 +24,7 @@ import {
   composerError,
   composerErrorDismissButton,
   expectComposerVisible,
-  expectQueuedMessageButton,
+  expectQueuePill,
   submitMessage,
   submitMessageWithButton,
 } from "../support/helpers/composer";
@@ -425,7 +432,7 @@ test.describe.serial("Provider switching in chat", () => {
 
       // Submitting queues the prompt instead of racing the live turn.
       await submitMessage(page, queuedPrompt);
-      await expectQueuedMessageButton(page);
+      await expectQueuePill(page);
 
       // Once the mock turn completes, the queue drains and commits the switch.
       await expect(page.getByTestId("provider-switch-marker")).toBeVisible({ timeout: 45_000 });
@@ -473,9 +480,8 @@ test.describe.serial("Provider switching in chat", () => {
         .first()
         .click();
       const banner = page.getByTestId("staged-provider-switch-banner");
-      const queuedRow = page.getByRole("listitem").filter({ hasText: queuedPrompt });
       await submitMessage(page, queuedPrompt);
-      await expect(queuedRow).toContainText(`Switches to ${DIRECT_PROVIDER.label}`);
+      await expectQueued(page, queuedPrompt, `Switches to ${DIRECT_PROVIDER.label}`);
       const queuedOptions = async () =>
         (await pluginClient.listAgentQueue(workspace.agentId)).items[0]?.providerSwitch
           ?.providerOptions;
@@ -484,16 +490,17 @@ test.describe.serial("Provider switching in chat", () => {
         concise: true,
       });
       await expect(banner).toHaveCount(0);
+      await openQueue(page);
       await captureQaScreenshot(page, "queued-provider-switch.png");
 
-      await queuedRow.getByRole("button", { name: "Edit queued message" }).click();
-      await expect(queuedRow).toHaveCount(0);
+      await editQueuedMessage(page, queuedPrompt);
+      await expectQueueEmpty(page);
       await expect(banner).toBeVisible();
 
       await submitMessage(page, queuedPrompt);
-      await expect(queuedRow).toContainText(`Switches to ${DIRECT_PROVIDER.label}`);
+      await expectQueued(page, queuedPrompt, `Switches to ${DIRECT_PROVIDER.label}`);
       await expect.poll(queuedOptions).toEqual({ voice: "direct", concise: true });
-      await queuedRow.getByRole("button", { name: "Send queued message now" }).click();
+      await sendQueuedMessageNow(page, queuedPrompt);
 
       await expect(page.getByTestId("provider-switch-marker")).toBeVisible({ timeout: 30_000 });
       await expect(

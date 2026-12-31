@@ -75,6 +75,7 @@ function createTestScheduleService(
     logger: createTestLogger(),
     agentManager: createStub({
       getAgent: () => undefined,
+      hasInFlightRun: () => false,
       setDaemonBackgroundWork: () => {},
       removeDaemonBackgroundWork: () => {},
     }),

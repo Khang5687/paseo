@@ -1,0 +1,11 @@
+{
+  "pr": 733,
+  "title": "fix(app): say which chat a sidebar row's mark stands for",
+  "tests": [
+    "packages/app/src/components/sidebar/workspaces/internal/switch-regression.browser.test.tsx",
+    "packages/app/src/panels/agent-panel-descriptor.test.tsx",
+    "packages/app/src/runtime/replica-cache/index.test.ts",
+    "packages/app/src/utils/workspace-agent-activity.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/who-asks.spec.ts"]
+}

@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 export function chatFindQuery(page: Page) {
-  return page.getByRole("textbox", { name: "Find in pane", exact: true });
+  return page.getByRole("textbox", { name: "Find in this chat", exact: true });
 }
 
 export function chatFindStatus(page: Page) {

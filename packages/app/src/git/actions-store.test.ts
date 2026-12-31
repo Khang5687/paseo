@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { useSessionStore } from "@/stores/session-store";
+import { getNewFilesQuestion } from "@/git/commit-new-files/question";
 import {
   __resetCheckoutGitActionsStoreForTests,
   useCheckoutGitActionsStore,
@@ -25,10 +26,10 @@ function createDeferred<T>() {
   return { promise, resolve, reject };
 }
 
-describe("checkout-git-actions-store", () => {
-  const serverId = "server-1";
-  const cwd = "/tmp/repo/worktrees/feature";
+const serverId = "server-1";
+const cwd = "/tmp/repo/worktrees/feature";
 
+describe("checkout-git-actions-store", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     __resetCheckoutGitActionsStoreForTests();
@@ -46,6 +47,7 @@ describe("checkout-git-actions-store", () => {
   it("shares pending state per checkout and de-dupes in-flight calls", async () => {
     const deferred = createDeferred<unknown>();
     const client = {
+      getCheckoutDiff: vi.fn(async () => ({ files: [], error: null })),
       checkoutCommit: vi.fn(() => deferred.promise),
     };
 
@@ -329,5 +331,168 @@ describe("checkout-git-actions-store", () => {
         .getState()
         .getStatus({ serverId, cwd, actionId: "enable-pr-auto-merge-merge" }),
     ).toBe("idle");
+  });
+});
+
+const NEW_FOLDERS = [{ path: "src", fileCount: 2, files: ["src/a.ts", "src/b.ts"] }];
+
+function connect(client: Record<string, unknown>, features: Record<string, boolean>) {
+  useSessionStore.getState().initializeSession(serverId, client as unknown as DaemonClient);
+  useSessionStore
+    .getState()
+    .updateSessionServerInfo(serverId, { serverId, hostname: null, version: null, features });
+}
+
+function hostThatPicks(changes: { changedFileCount: number; newFolders: unknown[] }) {
+  const client = {
+    getCheckoutCommitChanges: vi.fn(async () => ({ ...changes, error: null })),
+    checkoutCommit: vi.fn(async () => ({ error: null })),
+  };
+  connect(client, { checkoutCommitNewFiles: true });
+  return client;
+}
+
+async function questionAsked() {
+  await vi.waitFor(() => expect(getNewFilesQuestion()).toBeDefined());
+}
+
+const commit = () => useCheckoutGitActionsStore.getState().commit({ serverId, cwd });
+const commitStatus = () =>
+  useCheckoutGitActionsStore.getState().getStatus({ serverId, cwd, actionId: "commit" });
+
+function olderHost(diff: Record<string, unknown>) {
+  const client = {
+    getCheckoutDiff: vi.fn(async () => ({ error: null, ...diff })),
+    checkoutCommit: vi.fn(async () => ({ error: null })),
+  };
+  connect(client, {});
+  return client;
+}
+
+describe("commit", () => {
+  beforeEach(() => {
+    __resetCheckoutGitActionsStoreForTests();
+    useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+  });
+
+  it("commits at once when there are no new files, and tells the host to take none", async () => {
+    const client = hostThatPicks({ changedFileCount: 3, newFolders: [] });
+
+    expect(await commit()).toBe("done");
+
+    expect(getNewFilesQuestion()).toBeUndefined();
+    expect(client.checkoutCommit).toHaveBeenCalledWith(cwd, { addAll: true, newFiles: [] });
+  });
+
+  it("asks about new files and commits the picked ones only", async () => {
+    const client = hostThatPicks({ changedFileCount: 3, newFolders: NEW_FOLDERS });
+
+    const outcome = commit();
+    await questionAsked();
+    expect(client.checkoutCommit).not.toHaveBeenCalled();
+    expect(commitStatus()).toBe("idle");
+
+    getNewFilesQuestion()?.answer(["src/b.ts"]);
+    expect(await outcome).toBe("done");
+    expect(getNewFilesQuestion()).toBeUndefined();
+    expect(client.checkoutCommit).toHaveBeenCalledWith(cwd, {
+      addAll: true,
+      newFiles: ["src/b.ts"],
+    });
+  });
+
+  it("commits nothing when the question is cancelled", async () => {
+    const client = hostThatPicks({ changedFileCount: 3, newFolders: NEW_FOLDERS });
+
+    const outcome = commit();
+    await questionAsked();
+    getNewFilesQuestion()?.answer(null);
+
+    expect(await outcome).toBe("cancelled");
+    expect(client.checkoutCommit).not.toHaveBeenCalled();
+    expect(commitStatus()).toBe("idle");
+  });
+
+  it("commits through the connection the host has when the answer comes", async () => {
+    const before = hostThatPicks({ changedFileCount: 0, newFolders: NEW_FOLDERS });
+    const outcome = commit();
+    await questionAsked();
+    useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+    const after = hostThatPicks({ changedFileCount: 0, newFolders: NEW_FOLDERS });
+    getNewFilesQuestion()?.answer(["src/a.ts"]);
+
+    expect(await outcome).toBe("done");
+    expect(before.checkoutCommit).not.toHaveBeenCalled();
+    expect(after.checkoutCommit).toHaveBeenCalledWith(cwd, {
+      addAll: true,
+      newFiles: ["src/a.ts"],
+    });
+  });
+
+  it("commits nothing when the host came back as a version that ignores the picks", async () => {
+    hostThatPicks({ changedFileCount: 0, newFolders: NEW_FOLDERS });
+    const outcome = commit();
+    await questionAsked();
+    useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+    const after = olderHost({ files: [] });
+    getNewFilesQuestion()?.answer(["src/a.ts"]);
+
+    await expect(outcome).rejects.toThrow("Nothing was committed");
+    expect(after.checkoutCommit).not.toHaveBeenCalled();
+  });
+
+  it("commits nothing when the new files cannot be read", async () => {
+    const client = hostThatPicks({ changedFileCount: 0, newFolders: [] });
+    client.getCheckoutCommitChanges.mockResolvedValue({
+      changedFileCount: 0,
+      newFolders: [],
+      error: { code: "UNKNOWN", message: "Too many new files" },
+    } as never);
+
+    await expect(commit()).rejects.toThrow("Too many new files");
+    expect(client.checkoutCommit).not.toHaveBeenCalled();
+  });
+
+  it("names the new files of an older host, which commits them all", async () => {
+    const client = olderHost({
+      files: [
+        { path: "known.ts", isNew: false },
+        { path: "src/a.ts", isNew: true },
+        { path: "src/deep/b.ts", isNew: true },
+        { path: "top.ts", isNew: true },
+      ],
+    });
+
+    const outcome = commit();
+    await questionAsked();
+    expect(getNewFilesQuestion()?.changes).toEqual({
+      changedFileCount: 1,
+      newFolders: [
+        { path: "src", fileCount: 2, files: ["src/a.ts", "src/deep/b.ts"] },
+        { path: "", fileCount: 1, files: ["top.ts"] },
+      ],
+      hostPicksFiles: false,
+      newFilesNamed: true,
+    });
+
+    getNewFilesQuestion()?.answer([]);
+    await outcome;
+    expect(client.checkoutCommit).toHaveBeenCalledWith(cwd, { addAll: true });
+  });
+
+  it("asks when an older host has too many changes to name the new files", async () => {
+    const client = olderHost({
+      files: [],
+      diffTooLarge: true,
+      error: { code: "UNKNOWN", message: "Diff too large to display" },
+    });
+
+    const outcome = commit();
+    await questionAsked();
+    expect(getNewFilesQuestion()?.changes.newFilesNamed).toBe(false);
+    getNewFilesQuestion()?.answer(null);
+
+    await outcome;
+    expect(client.checkoutCommit).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { AgentProviderSwitchError } from "@getpaseo/client/internal/daemon-client";
-import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
+import type { AgentSnapshotPayload, UploadedFileAttachment } from "@getpaseo/protocol/messages";
+import type { AttachmentMetadata } from "@/attachments/types";
 import { mergeProviderPreferences } from "@/create-agent-preferences/preferences";
 import { dispatchComposerAgentMessage, type ComposerSendClient } from "@/composer/actions";
 import { isPromptInActiveSegment } from "@/components/rewind/use-rewind-capabilities";
@@ -18,6 +19,7 @@ import {
   appendSubmittedUserMessage,
   createPendingProviderSwitchItem,
   createUserMessage,
+  holdsOnlyUnsentRows,
   removeSubmittedUserMessage,
   replaceWithCanonicalStream,
   type ProviderSwitchItem,
@@ -109,6 +111,23 @@ function agentSnapshot(provider: string): AgentSnapshotPayload {
   };
 }
 
+const IMAGE: AttachmentMetadata = {
+  id: "img-1",
+  mimeType: "image/png",
+  storageType: "web-indexeddb",
+  storageKey: "img-1",
+  createdAt: 1,
+};
+const UPLOADED_IMAGE: UploadedFileAttachment = {
+  type: "uploaded_file",
+  id: "upload-1",
+  fileName: "img-1.png",
+  mimeType: "image/png",
+  size: 1,
+  path: "/tmp/img-1.png",
+  role: "image",
+};
+
 describe("app provider switching integration", () => {
   beforeEach(() => {
     useStagedProviderSwitchStore.setState({ stagedByKey: new Map() });
@@ -121,6 +140,7 @@ describe("app provider switching integration", () => {
       switchError?: Error;
       sendError?: Error;
       sendResult?: unknown;
+      withImage?: boolean;
     }
 
     /** Records what the host, the timeline and the staged draft each see, in order. */
@@ -130,13 +150,13 @@ describe("app provider switching integration", () => {
       switchError,
       sendError,
       sendResult,
+      withImage = false,
     }: HostOptions) {
       const events: unknown[] = [];
       const staged = stageCodex();
       const target = { agent: agentSnapshot("codex") };
       const client: ComposerSendClient = {
-        isRelayed: false,
-        uploadFile: async () => ({ requestId: "upload", file: null, error: null }),
+        uploadFile: async () => ({ file: null, error: null }),
         getLastServerInfoMessage: () => ({ features: { imperativeProviderSwitch } }),
         listAgentQueue: async () => ({ items: queued }),
         switchAgentProvider: async (_agentId, options) => {
@@ -160,11 +180,13 @@ describe("app provider switching integration", () => {
         client,
         agentId: "agent-1",
         text: "Continue with Codex",
-        attachments: [],
+        attachments: withImage ? [{ kind: "image", metadata: IMAGE }] : [],
+        ...(withImage ? { uploadImages: async () => [UPLOADED_IMAGE] } : {}),
         submission: {
           begin: (_agentId, _message, options) => {
             begun = options?.providerSwitch;
           },
+          changeText: () => {},
           accept: () => events.push(["accept"]),
           reject: () => {
             events.push(["reject"]);
@@ -218,6 +240,7 @@ describe("app provider switching integration", () => {
       text: "Continue with Codex",
       messageId: expect.any(String),
       attachments: [],
+      attachmentRefs: [],
     };
 
     it("switches, settles the switch, then sends", async () => {
@@ -293,6 +316,21 @@ describe("app provider switching integration", () => {
         ["accept"],
       ]);
     });
+
+    it.each([true, false])(
+      "keeps the [Image #1] link when the host switches on its own: %s",
+      async (imperativeProviderSwitch) => {
+        const { events } = await submitStagedSwitch({ imperativeProviderSwitch, withImage: true });
+
+        expect(events).toContainEqual([
+          imperativeProviderSwitch ? "send" : "switch and send",
+          expect.objectContaining({
+            attachments: [UPLOADED_IMAGE],
+            attachmentRefs: [{ attachmentIndex: 0, label: "Image #1" }],
+          }),
+        ]);
+      },
+    );
 
     it("adopts the switched agent when an older host switches but cannot start the turn", async () => {
       const switchError = new AgentProviderSwitchError("Rate limited", agentSnapshot("codex"));
@@ -757,6 +795,13 @@ describe("app provider switching integration", () => {
       clientMessageId: "cm-switch-1",
     });
     expect(preCommitRemoved.tail.map((item) => item.id)).toEqual(["u1"]);
+
+    // Nothing of the host's is in the chat while only the marker and the unsent message are there.
+    const liveReply: StreamItem = { ...preSwitchPrompt, id: "live", messageId: "live" };
+    expect(holdsOnlyUnsentRows([pendingMarker, submittedMsg], [])).toBe(true);
+    expect(holdsOnlyUnsentRows([pendingMarker, submittedMsg], [liveReply])).toBe(false);
+    expect(holdsOnlyUnsentRows(submitted.tail, [])).toBe(false);
+    expect(holdsOnlyUnsentRows(committedSwitch.tail.slice(1), [])).toBe(false);
 
     // 7. Post-commit rejection removes only the optimistic user message and preserves the committed marker.
     const postCommitRemoved = removeSubmittedUserMessage({

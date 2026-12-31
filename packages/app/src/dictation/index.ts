@@ -4,6 +4,7 @@ export type {
   DictationAudioSourceController,
 } from "./audio-source.types";
 export type { DaemonDictationClientSource } from "./daemon-transport-client";
+export { keptDictationKey, listKeptDictationKeys } from "./kept/store";
 export {
   awaitsDictationDecision,
   type DictationNotice,

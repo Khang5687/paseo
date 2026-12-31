@@ -71,3 +71,31 @@ Tag every shim at the site that must be deleted:
 ## QA
 
 If you touch `packages/protocol`, state in the pull request why an older app still parses your message and why an older daemon still satisfies your app. See [qa.md](qa.md).
+
+## In the fork
+
+### Ignored files in chat links
+
+Chat file links search git-ignored files through `directory_suggestions_request.includeIgnored`, gated on `server_info.features.directorySuggestionsIncludeIgnored`. The app sends the field only to hosts that advertise it; on older hosts the link ladder skips the ignored pass and a git-ignored file still misses.
+
+### Frames on a slow link
+
+The daemon caps a frame at `PROGRESS_FRAME_BYTES` on direct and relay sockets. A client learns that
+a link is alive only from a whole frame, and closes it after two silent liveness checks, so one
+large frame on a slow link reads as a dead daemon. The client caps a frame at 128 KiB for the same
+reason: whole frames renew the daemon's lease on a socket. `message_progress` in `hello` lets the
+daemon answer every piece of a message that is not whole yet with a bare header of kind 3. The client
+needs that answer: its ping waits behind the message, and `bufferedAmount` does not count the
+megabytes the kernel, an SSH tunnel or a relay hold (React Native never fills it at all).
+
+### Background output
+
+`background_output` in `hello` lets the daemon send files, diffs, icons and older history behind everything else, so they may land between the chunks of an ordinary message. `background-output.ts` in the daemon decides which messages those are. They keep their order among themselves. Every other frame may overtake them, so a message belongs there only when nothing outside the group relies on arriving after it.
+
+Background output travels as chunks with the BACKGROUND flag (`0x08`), reassembled apart from ordinary chunks. The client confirms each one with a bare header of kind `2`. The daemon keeps only as many unconfirmed as the link carries without queueing (`BackgroundWindow`), which leaves a chat frame at most a second or so of bytes to wait for. The receipt is needed because `bufferedAmount` does not see the backlog: the kernel, an SSH tunnel and a relay each take megabytes at once.
+
+The lane runs end to end, on a routed channel between the app and the far host. A daemon in between forwards its frames as they are. A client without the capability gets one ordered stream. The daemon does not advertise a feature for it, because an older daemon never sends the flag.
+
+### Test of the fork's fields
+
+`packages/protocol/tests/validation/fork-fields.test.ts` (fork only) builds every daemon message from its schema with each optional field filled and fails when the generated validator returns anything other than what Zod returns. It also lists the fields the fork added to messages upstream owns, found by diffing the schemas against `upstream/main`, and fails when one is no longer declared or a reader drops it; the same goes for `payload.subscriptionId` on every message an owned subscription delivers. A key the schema does not declare is dropped without an error, so add a row when a fork PR adds a field to a shared message.

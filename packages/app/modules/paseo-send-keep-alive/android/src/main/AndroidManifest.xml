@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <application>
+    <!-- shortService: no type permission, at most ~3 minutes; see PaseoSendService. -->
+    <service
+      android:name="sh.paseo.sendkeepalive.PaseoSendService"
+      android:exported="false"
+      android:foregroundServiceType="shortService" />
+  </application>
+</manifest>

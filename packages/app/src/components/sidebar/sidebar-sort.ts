@@ -11,6 +11,7 @@ export const SIDEBAR_SORTS = [
   "manual",
   "created",
   "lastPrompt",
+  "urgent",
   "status",
   "statusChange",
 ] as const satisfies readonly SidebarSort[];
@@ -21,6 +22,7 @@ const PROJECT_SORTS = [
   "manual",
   "created",
   "lastPrompt",
+  "urgent",
 ] as const satisfies readonly WorkspaceSort[];
 const UNGROUPED_SORTS = [
   "created",
@@ -64,10 +66,11 @@ export function resolveSidebarSort(
 
 /**
  * Created and Last prompt read times that only hosts from v0.13.0 send, so they cannot order a
- * list on an older host. Manual, Status, and Status change need nothing newer.
+ * list on an older host. Urgent first falls back to Last prompt order inside a status, so it needs
+ * them too. Manual, Status, and Status change need nothing newer.
  */
 export function sortNeedsHostSortTimes(sort: SidebarSort): boolean {
-  return sort === "created" || sort === "lastPrompt";
+  return sort === "created" || sort === "lastPrompt" || sort === "urgent";
 }
 
 /**

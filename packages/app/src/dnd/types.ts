@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode, RefObject } from "react";
 import type {
+  AccessibilityRole,
   LayoutChangeEvent,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -176,6 +177,12 @@ export interface SortableListProps<T, K extends keyof DragPayloadMap = keyof Dra
   handleOnly?: boolean;
   feedback?: SortableFeedback;
   disabled?: boolean;
+  /**
+   * Fork: a row being moved stays in the hand while `data` changes under it, where the move would
+   * otherwise end. The list shows the rows of the pick-up until the drop, and `onReorder` gets
+   * those: the owner finds the place in its rows of now. The move still ends if its row leaves.
+   */
+  keepsMoveOnDataChange?: boolean;
   simultaneousGestureRef?: RefObject<GestureType | undefined>;
   /**
    * When true, subscribes the native gesture detector (without re-rendering rows) to the enclosing
@@ -199,6 +206,8 @@ export interface SortableListProps<T, K extends keyof DragPayloadMap = keyof Dra
   footer?: ReactNode;
   renderPreview?: (item: T) => ReactNode;
   renderInsertionIndicator?: (index: number) => ReactElement | null;
+  /** The role of the list container, such as `"tablist"` around tabs. */
+  accessibilityRole?: AccessibilityRole;
   style?: StyleProp<ViewStyle>;
   itemStyle?: StyleProp<ViewStyle>;
   testID?: string;

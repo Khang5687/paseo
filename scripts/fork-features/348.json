@@ -1,0 +1,15 @@
+{
+  "pr": 348,
+  "title": "Edit Markdown in place in the file panel's Preview",
+  "tests": [
+    "packages/app/src/file-panels/markdown-editor/table-edits.test.ts",
+    "packages/app/src/file-panels/markdown-editor/commands.test.ts",
+    "packages/app/src/file-panels/markdown-editor/runtime/messages.test.ts",
+    "packages/app/src/file-panels/markdown-editor/controller.browser.test.ts",
+    "packages/app/src/file-panels/markdown-editor/runtime/runtime.browser.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/markdown-live-edit.spec.ts",
+    "packages/app/e2e/browser/markdown-relative-links.spec.ts"
+  ]
+}

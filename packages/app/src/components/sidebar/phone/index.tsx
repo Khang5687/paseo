@@ -12,7 +12,7 @@ import {
   SidebarListBottomInsetsProvider,
   type SidebarListBottomInsets,
 } from "@/components/sidebar/sidebar-list-scroll";
-import { leadingLineGap, sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
+import { leadingLineGap } from "@/components/sidebar/sidebar-metrics";
 import { SidebarSectionRule } from "@/components/sidebar/sidebar-section-header";
 import { iconSizeFor } from "@/components/ui/control-geometry";
 import { FloatingCapsule } from "@/components/ui/floating-action-button";
@@ -23,7 +23,7 @@ import { useLeadingPresentation } from "@/shell-layout";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import { shownSidebarItems, useSidebarArrangement, type PluginSidebarNavItem } from "@/sidebar-nav";
 import { selectPresentedMobilePanel, usePanelStore } from "@/stores/panel-store";
-import { UsageSidebarItem, UsageSidebarRoot, useUsageInSidebar } from "@/usage";
+import { UsageSidebarRoot, useUsageInSidebar } from "@/usage";
 import { useVerticalBarUse } from "@/window-layout";
 import {
   PhoneCloseButton,
@@ -32,11 +32,12 @@ import {
   PhoneHostsButton,
   type PhoneMoreActions,
 } from "./internal/floating-controls";
+import { SidebarNavButtonsSheet } from "@/components/sidebar/nav-buttons-sheet";
+import { PhoneIconRow } from "./internal/icon-row";
 import {
   defaultCompactDrawerWarmupScheduler,
   scheduleCompactDrawerWarmup,
 } from "./internal/idle-warmup";
-import { PhonePluginsGroup } from "./internal/plugins-group";
 import { PhoneSidebarVerticalBar } from "./internal/vertical-bar";
 
 export type { PhoneMoreActions };
@@ -76,8 +77,8 @@ function useCompactDrawerChromeMounted(
 }
 
 /**
- * The phone sidebar's chrome around its list: what leads the list (the Paseo mark, the plugin
- * items, and an optional pointer close button), and either the horizontal floating controls on
+ * The phone sidebar's chrome around its list: what leads the list (the Paseo mark, the icon row,
+ * and an optional pointer close button), and either the horizontal floating controls on
  * regular phones or `VerticalBarSlot` on folded iPhone Duo. When `enabled` is false, the wrapper
  * providers stay mounted so the sidebar list keeps its tree identity across compact <-> wide
  * transitions; on fold with a closed drawer, hidden phone chrome defers off the fold commit and
@@ -86,11 +87,14 @@ function useCompactDrawerChromeMounted(
 export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
   enabled = true,
   showCloseButton = false,
+  extras,
   actions,
   children,
 }: {
   enabled?: boolean;
   showCloseButton?: boolean;
+  /** Fork: the project chip rows, Needs you and the update card, after the icon row. */
+  extras?: ReactNode;
   actions: PhoneMoreActions;
   /** Renders the list, led by `top`, or what a plugin puts in the list's place, under `top`. */
   children: (top: ReactNode) => ReactNode;
@@ -110,9 +114,13 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
     overlayAllowed && sidebarPresented,
   );
   const verticalBarActive = enabled && controlsInVerticalBar && overlayAllowed && sidebarPresented;
-  const { arrangement } = useSidebarArrangement("compact");
+  const { arrangement, setVisible } = useSidebarArrangement("compact");
   const isDefaultSidebarView = useIsDefaultSidebarViewShown();
   const plugins = useMemo(() => shownSidebarItems(arrangement.plugins), [arrangement.plugins]);
+  const choosable = useMemo(
+    () => [arrangement.plugins, arrangement.more],
+    [arrangement.plugins, arrangement.more],
+  );
   const bottomInsets = useMemo<SidebarListBottomInsets>(() => {
     if (!enabled) return NO_BOTTOM_INSETS;
     if (controlsInVerticalBar) {
@@ -126,11 +134,12 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
         <PhoneListTopView
           plugins={plugins}
           showCloseButton={showCloseButton}
+          extras={extras}
           controlsInVerticalBar={controlsInVerticalBar}
           actions={actions}
         />
       ) : undefined,
-    [actions, controlsInVerticalBar, drawerChromeMounted, plugins, showCloseButton],
+    [actions, controlsInVerticalBar, drawerChromeMounted, extras, plugins, showCloseButton],
   );
   let controls: ReactNode = null;
   if (verticalBarActive) {
@@ -160,6 +169,9 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
         {children(listTop)}
       </SidebarListBottomInsetsProvider>
       {controls}
+      {drawerChromeMounted ? (
+        <SidebarNavButtonsSheet places={choosable} setVisible={setVisible} />
+      ) : null}
     </UsageSidebarRoot>
   );
 });
@@ -181,23 +193,25 @@ const LOCKUP_INK_LEFT_OFFSET =
 
 /**
  * The top line (Paseo lockup on the 16pt left rail and, when not hosted in `VerticalBarSlot`, the
- * inline display/hosts capsule on the right rail), then the Usage summary strip when enabled in
- * the sidebar, then the Plugins group, then the rule above the list.
+ * inline display/hosts capsule on the right rail), then the fork's icon row (Usage when enabled in
+ * the sidebar, then the plugin items), the extras, then the rule above the list.
  */
 export const PhoneListTopView = memo(function PhoneListTopView({
   plugins,
   showCloseButton = false,
+  extras,
   controlsInVerticalBar = false,
   actions,
 }: {
   plugins: readonly PluginSidebarNavItem[];
   showCloseButton?: boolean;
+  extras: ReactNode;
   controlsInVerticalBar?: boolean;
   actions: PhoneMoreActions;
 }) {
   const showDisplayMenu = useIsDefaultSidebarViewShown();
   const { inSidebar: showUsage } = useUsageInSidebar();
-  const hasPlugins = plugins.length > 0;
+  const hasIconRow = showUsage || plugins.length > 0;
   return (
     <View>
       <View style={controlsInVerticalBar ? styles.leadingLineVerticalBar : styles.leadingLine}>
@@ -222,15 +236,15 @@ export const PhoneListTopView = memo(function PhoneListTopView({
           )}
         </View>
       </View>
-      {showUsage ? (
-        <View style={styles.usageStrip}>
-          <UsageSidebarItem />
-        </View>
+      {hasIconRow ? (
+        <PhoneIconRow
+          items={plugins}
+          showUsage={showUsage}
+          onBeforeNavigate={actions.closeSidebar}
+        />
       ) : null}
-      {hasPlugins ? (
-        <PhonePluginsGroup items={plugins} ruled={false} onBeforeNavigate={actions.closeSidebar} />
-      ) : null}
-      {hasPlugins ? <SidebarSectionRule testID="sidebar-nav-separator" /> : null}
+      {extras}
+      {hasIconRow ? <SidebarSectionRule testID="sidebar-nav-separator" /> : null}
     </View>
   );
 });
@@ -273,10 +287,5 @@ const styles = StyleSheet.create((theme) => ({
   },
   topCapsule: {
     flexShrink: 0,
-  },
-  usageStrip: {
-    paddingHorizontal: theme.spacing[2],
-    paddingTop: theme.spacing[1],
-    paddingBottom: sidebarMetrics(theme.fontSize.base).itemGap,
   },
 }));

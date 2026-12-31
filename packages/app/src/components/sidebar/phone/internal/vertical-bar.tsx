@@ -4,7 +4,7 @@ import Animated, { type AnimatedStyle } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/display-preferences/menu";
 import { useSidebarModelPortalBridge } from "@/components/sidebar/workspaces";
-import type { PluginSidebarNavItem, SidebarPlace } from "@/sidebar-nav";
+import type { SidebarArrangement } from "@/sidebar-nav";
 import { useSidebarUsagePortalBridge } from "@/usage";
 import {
   useVerticalBarInwardDirection,
@@ -13,6 +13,7 @@ import {
   type VerticalBarTriggerItem,
 } from "@/window-layout";
 import {
+  PhoneBoardButton,
   PhoneCloseButton,
   PhoneHostsButton,
   PhoneMoreButton,
@@ -48,7 +49,7 @@ function SidebarVerticalBarSlot({
   active: boolean;
   showDisplayMenu: boolean;
   showCloseButton: boolean;
-  more: SidebarPlace<PluginSidebarNavItem<"footer">>;
+  more: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
   plusButton: ReactNode;
   peerDimStyle: AnimatedStyle<ViewStyle>;
@@ -125,6 +126,14 @@ function SidebarVerticalBarSlot({
               </DimmedTrigger>
             ),
           },
+          {
+            id: "board",
+            node: (
+              <DimmedTrigger dimStyle={peerDimStyle}>
+                <PhoneBoardButton closeSidebar={actions.closeSidebar} />
+              </DimmedTrigger>
+            ),
+          },
         ],
       },
       {
@@ -149,7 +158,7 @@ function SidebarVerticalBarSlot({
 
 /**
  * Folded iPhone Duo phone sidebar controls hosted in `VerticalBarSlot`: stacks
- * `[Display, Hosts]`, `[Search, Settings, More]`, and standalone green `FloatingPlusLauncher` `+`
+ * `[Display, Hosts]`, `[Search, Settings, More, Board]`, and standalone green `FloatingPlusLauncher` `+`
  * from the bottom of the vertical bar while projecting `+`'s scrim and scrub pills inward into
  * `contentArea`.
  */
@@ -164,7 +173,7 @@ export const PhoneSidebarVerticalBar = memo(function PhoneSidebarVerticalBar({
   active: boolean;
   showDisplayMenu: boolean;
   showCloseButton: boolean;
-  more: SidebarPlace<PluginSidebarNavItem<"footer">>;
+  more: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
   bottomSafeArea: number;
 }) {

@@ -1,17 +1,12 @@
-import type { PluginTheme } from "@getpaseo/plugin";
 import type {
   PluginChatFooterItemContribution,
   PluginChatFooterItemProps,
 } from "@getpaseo/plugin/client";
 import { createContext, useContext, useMemo } from "react";
 import { View } from "react-native";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { usePluginHostNavigation } from "../host-navigation";
-import { pluginThemeMapping, usePluginItemHost } from "../item-host";
-import { usePluginOpenScreen } from "../navigation";
-import { PluginEnvironmentProvider } from "../popover";
+import { StyleSheet } from "react-native-unistyles";
+import { PluginChatItemHost } from "../chat-item-host";
 import { useInstalledPlugins } from "../registry";
-import { SurfaceErrorBoundary } from "../surface-error-boundary";
 import type { InstalledPlugin } from "../types";
 
 const InsideChatFooterContext = createContext(false);
@@ -47,56 +42,26 @@ export function PluginChatFooterItems({
         .flatMap((plugin) => plugin.chatFooterItems.map((item) => ({ plugin, item }))),
     [installed, serverId],
   );
+  const target = useMemo<Pick<PluginChatFooterItemProps, "agentId" | "workspaceId">>(
+    () => ({ agentId, workspaceId }),
+    [agentId, workspaceId],
+  );
   if (targets.length === 0) return null;
   return (
     <InsideChatFooterContext.Provider value={true}>
       <View style={styles.container} testID="plugin-chat-footer-items">
         {targets.map(({ plugin, item }) => (
-          <ThemedChatFooterItemHost
+          <PluginChatItemHost
             key={`${plugin.id}/${item.id}:${agentId}`}
             plugin={plugin}
-            item={item}
-            agentId={agentId}
-            workspaceId={workspaceId}
-            uniProps={pluginThemeMapping}
+            target={target}
+            Component={item.Component}
           />
         ))}
       </View>
     </InsideChatFooterContext.Provider>
   );
 }
-
-function ChatFooterItemHost({
-  plugin,
-  item,
-  agentId,
-  workspaceId,
-  theme,
-}: {
-  plugin: InstalledPlugin;
-  item: PluginChatFooterItemContribution;
-  agentId: string;
-  workspaceId?: string;
-  theme: PluginTheme;
-}) {
-  const { environment, props: hostProps } = usePluginItemHost(plugin, theme);
-  const openScreen = usePluginOpenScreen(plugin);
-  const navigation = usePluginHostNavigation(plugin.serverId);
-  const props = useMemo<PluginChatFooterItemProps>(
-    () => ({ ...hostProps, agentId, workspaceId, openScreen, navigation }),
-    [agentId, hostProps, navigation, openScreen, workspaceId],
-  );
-  const Item = item.Component;
-  return (
-    <SurfaceErrorBoundary installation={plugin} resetKey={agentId} Surface={Item}>
-      <PluginEnvironmentProvider environment={environment}>
-        <Item {...props} />
-      </PluginEnvironmentProvider>
-    </SurfaceErrorBoundary>
-  );
-}
-
-const ThemedChatFooterItemHost = withUnistyles(ChatFooterItemHost);
 
 const styles = StyleSheet.create((theme) => ({
   container: {

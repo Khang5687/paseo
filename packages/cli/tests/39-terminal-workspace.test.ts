@@ -33,9 +33,14 @@ try {
     cwd: ctx.workDir,
     workspaceId: second.id,
   });
-  assert.deepEqual(await cli(["terminal", "ls", "--workspace", second.id]), [feature]);
-  assert.deepEqual(await cli(["terminal", "ls", "--cwd", ctx.workDir]), [main, feature]);
-  assert.deepEqual(await cli(["terminal", "ls", "--all"]), [main, feature]);
+  // A list also carries what the shell set since, such as its title.
+  const list = async (...args: string[]) =>
+    (await cli(["terminal", "ls", ...args])).map(
+      ({ id, name, cwd, workspaceId }: typeof feature) => ({ id, name, cwd, workspaceId }),
+    );
+  assert.deepEqual(await list("--workspace", second.id), [feature]);
+  assert.deepEqual(await list("--cwd", ctx.workDir), [main, feature]);
+  assert.deepEqual(await list("--all"), [main, feature]);
   const invalid = await ctx.paseo([
     "terminal",
     "create",
@@ -94,8 +99,8 @@ try {
   const missing = await ctx.paseo(["terminal", "capture", feature.id, "-o", "json"]);
   assert.equal(missing.exitCode, 1);
   assert.equal(JSON.parse(missing.stderr).error.code, "TERMINAL_NOT_FOUND");
-  assert.deepEqual(await cli(["terminal", "ls", "--workspace", second.id]), []);
-  assert.deepEqual(await cli(["terminal", "ls", "--workspace", first.id]), [main]);
+  assert.deepEqual(await list("--workspace", second.id), []);
+  assert.deepEqual(await list("--workspace", first.id), [main]);
   for (let i = 0; i < 9; i++) {
     await sdk.workspaces.create({
       source: { kind: "directory", path: ctx.workDir },
@@ -113,7 +118,7 @@ try {
   await mkdir(nested);
   const relative = await cli(["terminal", "create", "--cwd", "./nested"]);
   assert.equal(relative.cwd, await realpath(nested));
-  assert.deepEqual(await cli(["terminal", "ls", "--cwd", "./nested"]), [relative]);
+  assert.deepEqual(await list("--cwd", "./nested"), [relative]);
   await cli(["terminal", "kill", relative.id]);
   console.log("Terminal workspace CLI: ownership, lists, input, capture, kill, and errors passed");
 } finally {

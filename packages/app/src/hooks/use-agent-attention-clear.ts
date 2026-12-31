@@ -17,6 +17,7 @@ interface UseAgentAttentionClearParams {
   isAgentDataReady: boolean;
   requiresAttention: boolean;
   attentionReason: AttentionReason;
+  isUnseen: boolean;
   isScreenFocused: boolean;
   workspaceKey: string | null;
   tabId: string;
@@ -44,6 +45,7 @@ export function useAgentAttentionClear({
   isAgentDataReady,
   requiresAttention,
   attentionReason,
+  isUnseen,
   isScreenFocused,
   workspaceKey,
   tabId,
@@ -107,6 +109,7 @@ export function useAgentAttentionClear({
       ready: Boolean(client && agentId && isConnected && isAgentDataReady),
       requiresAttention,
       attentionReason,
+      isUnseen,
       focusRequest: matchingRequest,
     });
   }, [
@@ -119,6 +122,7 @@ export function useAgentAttentionClear({
     isAppVisible,
     requiresAttention,
     attentionReason,
+    isUnseen,
     workspaceKey,
     tabId,
   ]);

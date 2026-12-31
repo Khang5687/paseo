@@ -7,7 +7,7 @@ import { router, type Href } from "expo-router";
 import {
   EMPTY_ROUTE_LOCATION,
   findFocusedHostStack,
-  findStackKeyWithRoute,
+  findStackWithRoute,
   HOST_WORKSPACE_ROUTE_NAME,
   hostWorkspaceRouteParams,
   ROOT_HOST_ROUTE_NAME,
@@ -64,6 +64,10 @@ export function getFocusedWorkspaceSelection(): { serverId: string; workspaceId:
   return getCurrentRouteLocation().activeWorkspace;
 }
 
+export function isNewWorkspacePageFocused(): boolean {
+  return getCurrentRouteLocation().isNewWorkspaceRoute;
+}
+
 function dispatchHostWorkspaceNavigation(
   route: string,
   navigation: NavigationContainerRef<ReactNavigation.RootParamList>,
@@ -74,11 +78,8 @@ function dispatchHostWorkspaceNavigation(
   }
 
   const rootState = navigation.getRootState() ?? navigation.getState();
-  const rootStackKey = findStackKeyWithRoute(
-    rootState,
-    ({ name }) => name === ROOT_HOST_ROUTE_NAME,
-  );
-  if (!rootStackKey) {
+  const rootStack = findStackWithRoute(rootState, ({ name }) => name === ROOT_HOST_ROUTE_NAME);
+  if (!rootStack) {
     return false;
   }
 
@@ -111,7 +112,7 @@ function dispatchHostWorkspaceNavigation(
   // HostRouteProvider, and usePreventRemove on Settings/New all run normally.
   const action: NavigationAction = {
     type: "POP_TO",
-    target: rootStackKey,
+    target: rootStack.key,
     payload: {
       name: ROOT_HOST_ROUTE_NAME,
       params: {
@@ -127,6 +128,41 @@ function dispatchHostWorkspaceNavigation(
   };
   navigation.dispatch(action);
   return true;
+}
+
+interface NavigateToRootPageDeps {
+  dismissTo(route: string): void;
+  push(route: string): void;
+}
+
+const defaultNavigateToRootPageDeps: NavigateToRootPageDeps = {
+  dismissTo: (route) => router.dismissTo(route as Href),
+  push: (route) => router.push(route as Href),
+};
+
+/**
+ * Opens an app-wide page that sits over the host route (the Board, Needs you, a project page). Returns to it
+ * when it is still in the stack, so going back and forth never stacks copies. It pushes when the
+ * page is not there, since popping to a missing route replaces the current screen, and when a host
+ * route sits above it, since popping that would unmount the workspace deck.
+ */
+export function navigateToRootPage(
+  routeName: "board" | "needs-you" | "project",
+  route: string,
+  deps: NavigateToRootPageDeps = defaultNavigateToRootPageDeps,
+): void {
+  const stack = findStackWithRoute(
+    rootNavigationRef?.current?.getRootState(),
+    ({ name }) => name === routeName,
+  );
+  const topmost = stack?.routes.findLast(
+    ({ name }) => name === routeName || name === ROOT_HOST_ROUTE_NAME,
+  );
+  if (topmost?.name === routeName) {
+    deps.dismissTo(route);
+    return;
+  }
+  deps.push(route);
 }
 
 export function navigateToHostWorkspaceRoute(

@@ -55,7 +55,7 @@ import {
 import type { DragHandleKeyboardBinding } from "./driver/controllers";
 import { PointerDragGroup, REQUIRES_TRANSFORM_HOST_EPOCH_RESET } from "./driver/pointer-driver";
 import { useDragEscapeOverlay } from "./escape-overlay";
-import { useReorderOrderHold } from "./reorder-order-hold";
+import { useReorderOrderHold, useRowsDuringMove } from "./reorder-order-hold";
 import type { DragSession } from "./session";
 import {
   createSortableController,
@@ -432,6 +432,7 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
   handleOnly = false,
   feedback = "displace",
   disabled = false,
+  keepsMoveOnDataChange = false,
   simultaneousGestureRef,
   retainedGestureHost = false,
   gestureHostPresented,
@@ -442,6 +443,7 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
   footer,
   renderPreview,
   renderInsertionIndicator,
+  accessibilityRole,
   style,
   itemStyle,
   testID,
@@ -452,11 +454,16 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
   const containerRef = useRef<View>(null);
   const rowNodesRef = useRef(new Map<string, unknown>());
 
+  const { rows, holdRows } = useRowsDuringMove(data, keyExtractor);
   const { items, keys, transformEpochs, commit } = useReorderOrderHold({
-    data,
+    data: rows,
     keyExtractor,
     requiresEpochReset: REQUIRES_TRANSFORM_HOST_EPOCH_RESET,
   });
+  const itemsRef = useRef(items);
+  useLayoutEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   const [commitSeq, setCommitSeq] = useState(0);
 
@@ -520,6 +527,13 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
 
   useEffect(() => () => controller.dispose(), [controller]);
 
+  useLayoutEffect(() => {
+    if (!keepsMoveOnDataChange) return undefined;
+    return controller.subscribeKeyboard(() =>
+      holdRows(controller.getLiftedKey(), itemsRef.current),
+    );
+  }, [controller, holdRows, keepsMoveOnDataChange]);
+
   const isKeyboardLifting = useSyncExternalStore(
     controller.subscribeKeyboard,
     controller.hasActiveKeyboardLift,
@@ -561,16 +575,18 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
   const handleStartDrag = useCallback(
     (itemKey: string, index: number) => {
       const dragSeq = controller.beginDrag(itemKey, index);
+      if (keepsMoveOnDataChange) holdRows(itemKey, itemsRef.current);
       measureListAndRows(dragSeq);
     },
-    [controller, measureListAndRows],
+    [controller, holdRows, keepsMoveOnDataChange, measureListAndRows],
   );
 
   const handleEndDrag = useCallback(
     (result: DragEndResult<DragPayload>) => {
       controller.handleDragEnd(result.dropped);
+      holdRows(null, []);
     },
-    [controller],
+    [controller, holdRows],
   );
 
   const accepts = useCallback(
@@ -723,6 +739,7 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
         ref={containerRef}
         collapsable={false}
         onLayout={handleContainerLayout}
+        accessibilityRole={accessibilityRole}
         style={containerStyle}
         testID={testID}
       >

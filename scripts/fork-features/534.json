@@ -1,0 +1,34 @@
+{
+  "pr": 534,
+  "title": "fix(app): show where you are, and say when a link or a search leads nowhere",
+  "tests": [
+    "packages/app/src/chat-menu/rename-chat.test.ts",
+    "packages/app/src/command-center/sections.test.ts",
+    "packages/app/src/command-center/workspace-search.test.ts",
+    "packages/app/src/components/sidebar/project-last-chat.test.ts",
+    "packages/app/src/components/sidebar/reveal-offset.test.ts",
+    "packages/app/src/components/sidebar/sidebar-group-visibility.test.ts",
+    "packages/app/src/components/sidebar/sidebar-list-scroll.browser.test.tsx",
+    "packages/app/src/navigation/host-runtime-bootstrap.test.ts",
+    "packages/app/src/navigation/route-location/route-location.browser.test.tsx",
+    "packages/app/src/projects/host-projects.test.ts",
+    "packages/app/src/screens/new-workspace/project-picker.test.tsx",
+    "packages/app/src/subagents/thread-children.test.ts",
+    "packages/app/src/utils/host-routes.test.ts",
+    "packages/server/src/server/session.workspaces.test.ts",
+    "packages/server/src/server/workspace-title.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/command-center-search.spec.ts",
+    "packages/app/e2e/browser/finding-a-chat.spec.ts",
+    "packages/app/e2e/browser/folder-links.spec.ts",
+    "packages/app/e2e/browser/plugin-workspace-surfaces.spec.ts",
+    "packages/app/e2e/browser/sidebar-groups-and-ordering.spec.ts",
+    "packages/app/e2e/browser/sidebar-project-last-chat.spec.ts",
+    "packages/app/e2e/browser/sidebar-project-strip.spec.ts",
+    "packages/app/e2e/browser/sidebar-quiet-fold.spec.ts",
+    "packages/app/e2e/browser/sidebar-workspace-actions.spec.ts",
+    "packages/app/e2e/browser/startup-loading.spec.ts",
+    "packages/app/e2e/browser/workspace-tabs.spec.ts"
+  ]
+}

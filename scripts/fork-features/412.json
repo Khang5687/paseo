@@ -1,0 +1,6 @@
+{
+  "pr": 412,
+  "title": "test(app): tap the save-before-archive box only once its sheet stops moving",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/save-before-archive.spec.ts"]
+}

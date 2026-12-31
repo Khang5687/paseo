@@ -1,4 +1,7 @@
-import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
+import {
+  connectWorkspaceGitToRuntimeStore,
+  createWorkspaceRuntimeStore,
+} from "./workspace-runtime-store/index.js";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { existsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
@@ -339,6 +342,7 @@ function buildDefaultTestServiceDeps() {
     })),
     getWorkspaceGitSelfHealPhaseMs: vi.fn(() => 30_000),
     workspaceFolderExists: vi.fn(async () => true),
+    readFolderIdentity: async () => "same folder",
     createWatcherLivenessCanary: vi.fn(() => ({
       path: "",
       filterEvents: (events) => events,
@@ -369,8 +373,24 @@ function createService(options?: CreateServiceTestOptions) {
   return new WorkspaceGitServiceImpl({
     logger: (options?.logger ?? createLogger()) as unknown as pino.Logger,
     paseoHome: "/tmp/paseo-test",
+    // The default is 0 on Windows.
+    workingTreeWatchIdleMs: 30 * 60_000,
     deps,
   });
+}
+
+function startSlowForgeRead(status?: () => Promise<CheckoutStatusGit>) {
+  const forge = createDeferred<PullRequestStatusResult>();
+  const getPullRequestStatus = vi.fn(async () => forge.promise);
+  const getCheckoutStatus = vi.fn(status ?? (async () => createCheckoutStatus(REPO_CWD)));
+  const service = createService({ getCheckoutStatus, getPullRequestStatus });
+  const full = service.getSnapshot(REPO_CWD, { includeForge: true });
+  const finish = async () => {
+    forge.resolve(createPullRequestStatusResult());
+    await full;
+    await service.dispose();
+  };
+  return { service, full, finish, getCheckoutStatus, getPullRequestStatus };
 }
 
 type WatchCallback = (error: Error | null, events: Array<{ path: string; type: "update" }>) => void;
@@ -1145,6 +1165,168 @@ describe("WorkspaceGitServiceImpl", () => {
     expect(getPullRequestStatus).toHaveBeenCalledTimes(1);
 
     service.dispose();
+  });
+
+  test("a caller that asks for Git alone shares the running read and does not wait for the forge", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const slow = startSlowForgeRead(() => git.promise);
+    const status = slow.service.getGitSnapshot(REPO_CWD, {
+      force: true,
+      joinRunning: true,
+      reason: "status",
+    });
+    git.resolve(createCheckoutStatus(REPO_CWD, { currentBranch: "feature" }));
+
+    await expect(status).resolves.toMatchObject({ git: { currentBranch: "feature" } });
+    // What is read next is not older than the answer.
+    await expect(slow.service.getGitSnapshot(REPO_CWD)).resolves.toMatchObject({
+      git: { currentBranch: "feature" },
+    });
+    await slow.finish();
+    await expect(slow.full).resolves.toMatchObject({ forge: { pullRequest: { state: "open" } } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(1);
+    expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test("a caller that asks for Git alone gets the read that just ended while the forge is still asked", async () => {
+    const slow = startSlowForgeRead();
+    await vi.waitFor(() => expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1));
+
+    await expect(
+      slow.service.getGitSnapshot(REPO_CWD, {
+        force: true,
+        joinRunning: true,
+        reason: "status",
+      }),
+    ).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(1);
+    await slow.finish();
+  });
+
+  test("a caller that asks for Git alone shares a read that a full one waits behind", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const forge = createDeferred<PullRequestStatusResult>();
+    const service = createService({
+      getCheckoutStatus: vi.fn(async () => git.promise),
+      getPullRequestStatus: vi.fn(async () => forge.promise),
+    });
+    const first = service.getGitSnapshot(REPO_CWD);
+    const full = service.getSnapshot(REPO_CWD, { includeForge: true });
+    const status = service.getGitSnapshot(REPO_CWD, {
+      force: true,
+      joinRunning: true,
+      reason: "status",
+    });
+    git.resolve(createCheckoutStatus(REPO_CWD));
+
+    await expect(first).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    await expect(status).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    forge.resolve(createPullRequestStatusResult());
+    await expect(full).resolves.toMatchObject({ forge: { pullRequest: { state: "open" } } });
+    await service.dispose();
+  });
+
+  test("folders that wait for the forge do not hold up Git reads of other folders", async () => {
+    const forge = createDeferred<PullRequestStatusResult>();
+    let asking = 0;
+    let mostAsking = 0;
+    const getPullRequestStatus = vi.fn(async () => {
+      mostAsking = Math.max(mostAsking, ++asking);
+      const status = await forge.promise;
+      asking -= 1;
+      return status;
+    });
+    const service = createService({
+      getCheckoutStatus: vi.fn(async (cwd: string) => createCheckoutStatus(cwd)),
+      getPullRequestStatus,
+    });
+    const folders = Array.from({ length: WORKSPACE_GIT_REFRESH_CONCURRENCY + 2 }, (_, index) =>
+      path.resolve(`/tmp/forge-wait-${index}`),
+    );
+    const full = folders.map((cwd) => service.getSnapshot(cwd, { includeForge: true }));
+    await vi.waitFor(() =>
+      expect(getPullRequestStatus).toHaveBeenCalledTimes(WORKSPACE_GIT_REFRESH_CONCURRENCY),
+    );
+
+    await expect(service.getGitSnapshot(REPO_CWD)).resolves.toMatchObject({
+      git: { currentBranch: "main" },
+    });
+    forge.resolve(createPullRequestStatusResult());
+
+    for (const snapshot of await Promise.all(full)) {
+      expect(snapshot).toMatchObject({ forge: { pullRequest: { state: "open" } } });
+    }
+    expect(mostAsking).toBe(WORKSPACE_GIT_REFRESH_CONCURRENCY);
+    await service.dispose();
+  });
+
+  test("a refresh that still reads Git at dispose does not ask the forge", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const { service, full, getCheckoutStatus, getPullRequestStatus } = startSlowForgeRead(
+      () => git.promise,
+    );
+    const settled = Promise.allSettled([full]);
+    await vi.waitFor(() => expect(getCheckoutStatus).toHaveBeenCalled());
+
+    const disposed = service.dispose();
+    git.resolve(createCheckoutStatus(REPO_CWD));
+    await disposed;
+    await settled;
+
+    expect(getPullRequestStatus).not.toHaveBeenCalled();
+  });
+
+  test("a caller that asks for Git after a change still gets a new read", async () => {
+    let branch = "before";
+    const slow = startSlowForgeRead(async () =>
+      createCheckoutStatus(REPO_CWD, { currentBranch: branch }),
+    );
+    await vi.waitFor(() => expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1));
+    branch = "after";
+    const mutated = slow.service.getGitSnapshot(REPO_CWD, { force: true, reason: "mutation" });
+    await slow.finish();
+
+    await expect(mutated).resolves.toMatchObject({ git: { currentBranch: "after" } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(2);
+  });
+
+  test("a caller that asks for Git alone after a change that waits does not get the older read", async () => {
+    let branch = "before";
+    const slow = startSlowForgeRead(async () =>
+      createCheckoutStatus(REPO_CWD, { currentBranch: branch }),
+    );
+    await vi.waitFor(() => expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1));
+    branch = "after";
+    const mutated = slow.service.getGitSnapshot(REPO_CWD, { force: true, reason: "mutation" });
+    const status = slow.service.getGitSnapshot(REPO_CWD, {
+      force: true,
+      joinRunning: true,
+      reason: "status",
+    });
+    await slow.finish();
+
+    await expect(status).resolves.toMatchObject({ git: { currentBranch: "after" } });
+    await expect(mutated).resolves.toMatchObject({ git: { currentBranch: "after" } });
+  });
+
+  test("a caller that asks for Git alone does not keep the folder marked as old", async () => {
+    let forge = Promise.resolve(createPullRequestStatusResult());
+    const service = createService({ getPullRequestStatus: vi.fn(async () => forge) });
+    const store = createWorkspaceRuntimeStore();
+    connectWorkspaceGitToRuntimeStore(service, store);
+    await service.getSnapshot(REPO_CWD, { includeForge: true });
+    service.markUnwatchedStateStale(REPO_CWD);
+    expect(store.isStale(REPO_CWD)).toBe(true);
+
+    const held = createDeferred<PullRequestStatusResult>();
+    forge = held.promise;
+    const full = service.getSnapshot(REPO_CWD, { includeForge: true });
+    await service.getGitSnapshot(REPO_CWD, { force: true, joinRunning: true, reason: "status" });
+    held.resolve(createPullRequestStatusResult());
+    await full;
+
+    expect(store.isStale(REPO_CWD)).toBe(false);
+    await service.dispose();
   });
 
   test("a refresh requested after a mutation waits for a new snapshot", async () => {
@@ -2004,8 +2186,8 @@ describe("WorkspaceGitServiceImpl", () => {
     });
 
     subscription.unsubscribe();
+    await service.dispose();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
-    service.dispose();
   });
 
   test("requestWorkingTreeWatch reference-counts watchers by cwd", async () => {
@@ -2027,10 +2209,15 @@ describe("WorkspaceGitServiceImpl", () => {
     expect(subscribe).toHaveBeenCalledTimes(1);
 
     first.unsubscribe();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(unsubscribe).not.toHaveBeenCalled();
 
     second.unsubscribe();
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(unsubscribe).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(service.getMetrics().workingTreeWatchTargetCount).toBe(0);
 
     service.dispose();
   });
@@ -2491,7 +2678,8 @@ describe("WorkspaceGitServiceImpl", () => {
         const readsAfterUnsubscribe = getCheckoutStatus.mock.calls.length;
         // Vitest reports any unhandled rejection as a suite failure.
         await vi.advanceTimersByTimeAsync(WORKSPACE_GIT_WATCHER_SUBSCRIBE_TIMEOUT_MS);
-        await vi.advanceTimersByTimeAsync(300_000);
+        // Long enough for the unused working-tree watch to close too.
+        await vi.advanceTimersByTimeAsync(30 * 60_000);
         expect(attempts).toBe(2);
         expect(vi.getTimerCount()).toBe(0);
         expect(getCheckoutStatus.mock.calls.length).toBe(readsAfterUnsubscribe);

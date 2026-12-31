@@ -25,7 +25,8 @@ export interface ResizeHandleProps {
   testID?: string;
   /** Defaults to `${testID}-highlight`. */
   highlightTestID?: string;
-  drag: ResizeDrag;
+  /** Absent when the panel under the handle takes the drag: the handle then only shows the grip. */
+  drag?: ResizeDrag;
 }
 
 const HIGHLIGHT_DELAY_MS = 100;
@@ -103,7 +104,7 @@ function PointerHandle({
       aria-orientation={axis === "horizontal" ? "vertical" : "horizontal"}
       collapsable={false}
       style={hitAreaStyle}
-      onPointerDown={drag.onPointerDown}
+      onPointerDown={drag?.onPointerDown}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >
@@ -119,7 +120,7 @@ function PointerHandle({
     </View>
   );
 
-  return drag.gesture ? <GestureDetector gesture={drag.gesture}>{strip}</GestureDetector> : strip;
+  return drag?.gesture ? <GestureDetector gesture={drag.gesture}>{strip}</GestureDetector> : strip;
 }
 
 function TouchHandle({ placement, pressed, testID, drag }: ResizeHandleProps) {
@@ -145,8 +146,9 @@ function TouchHandle({ placement, pressed, testID, drag }: ResizeHandleProps) {
       role="separator"
       aria-orientation={isRow ? "horizontal" : "vertical"}
       collapsable={false}
+      pointerEvents={drag ? "auto" : "none"}
       style={targetStyle}
-      onPointerDown={drag.onPointerDown}
+      onPointerDown={drag?.onPointerDown}
     >
       <View pointerEvents="none" testID={testID && `${testID}-grip`} style={gripStyle} />
     </View>
@@ -154,7 +156,7 @@ function TouchHandle({ placement, pressed, testID, drag }: ResizeHandleProps) {
 
   return (
     <View pointerEvents="box-none" style={layerStyle}>
-      {drag.gesture ? <GestureDetector gesture={drag.gesture}>{target}</GestureDetector> : target}
+      {drag?.gesture ? <GestureDetector gesture={drag.gesture}>{target}</GestureDetector> : target}
     </View>
   );
 }

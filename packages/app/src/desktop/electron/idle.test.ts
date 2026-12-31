@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { readDesktopSystemIdleTimeMs, type DesktopIpcInvoker } from "./idle";
+import { describe, expect, it, vi } from "vitest";
+import {
+  DESKTOP_IDLE_POLL_INTERVAL_MS,
+  readDesktopSystemIdleTimeMs,
+  subscribeDesktopSystemIdle,
+  type DesktopIpcInvoker,
+} from "./idle";
 
 function fakeInvoker(result: () => Promise<unknown>): DesktopIpcInvoker {
   return <T>() => result() as Promise<T>;
@@ -51,5 +56,28 @@ describe("readDesktopSystemIdleTimeMs", () => {
     const idleTimeMs = await readDesktopSystemIdleTimeMs(fakeInvoker(async () => 0));
 
     expect(idleTimeMs).toBe(0);
+  });
+});
+
+describe("subscribeDesktopSystemIdle", () => {
+  it("asks once for every listener, and not at all without one", async () => {
+    vi.useFakeTimers();
+    try {
+      const invoke = vi.fn(async () => 4_200);
+      const first = vi.fn();
+      const second = vi.fn();
+      const stopFirst = subscribeDesktopSystemIdle(first, fakeInvoker(invoke));
+      const stopSecond = subscribeDesktopSystemIdle(second, fakeInvoker(invoke));
+      await vi.advanceTimersByTimeAsync(DESKTOP_IDLE_POLL_INTERVAL_MS);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(first.mock.calls).toEqual([[4_200]]);
+      expect(second.mock.calls).toEqual([[4_200]]);
+
+      stopFirst();
+      stopSecond();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

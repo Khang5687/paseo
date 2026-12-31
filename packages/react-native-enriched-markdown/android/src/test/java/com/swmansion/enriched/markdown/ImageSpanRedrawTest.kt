@@ -356,7 +356,8 @@ class ImageSpanRedrawTest {
 
   @Test
   fun dynamicBoxHeightReflowsAndUpdatesHeightWhenColdImageDecodes() {
-    val file = writeTempPng("dynamic-height-cold.png", 360, 90, Color.DKGRAY)
+    // Nothing on disk yet: the box cannot take the size from the file's header.
+    val file = File(RuntimeEnvironment.getApplication().cacheDir, "dynamic-height-cold.png")
     val uri = "file://${file.absolutePath}"
     val queuedDecodes = ArrayDeque<Runnable>()
     val controlledLoader = LocalImageAsyncLoader(Executor { task -> queuedDecodes.addLast(task) })
@@ -373,6 +374,7 @@ class ImageSpanRedrawTest {
     val preDecodeHeight = span.drawable.bounds.height()
     assertTrue("Before decode, dynamic box height starts at maxHeight", preDecodeHeight > 90)
 
+    writeTempPng(file.name, 360, 90, Color.DKGRAY)
     queuedDecodes.removeFirst().run()
     Shadows.shadowOf(Looper.getMainLooper()).idle()
 

@@ -254,6 +254,7 @@ export type {
   AccessStatusGetResponse,
   SessionScope,
 } from "@getpaseo/protocol/access";
+export type { AgentQueueMeta } from "@getpaseo/protocol/sync/resources";
 export {
   AgentQueueCollection,
   ARCHIVE_HEAD_LIMIT,
@@ -1909,7 +1910,7 @@ function createAgentHandleFactory(
               return;
             }
             lastDelivered = snapshot.data;
-            listener({ held: snapshot.data.meta.held, items: [...snapshot.data.items] });
+            listener({ ...snapshot.data.meta, items: [...snapshot.data.items] });
           };
           const release = own(() => closable(store.subscribe(deliver)));
           deliver();

@@ -1,0 +1,5 @@
+{
+  "pr": 633,
+  "title": "fix(server): a workspace's status is not lost when a read fails or a connection drops",
+  "tests": ["packages/server/src/server/session.workspaces.test.ts"]
+}

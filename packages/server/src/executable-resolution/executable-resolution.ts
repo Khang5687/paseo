@@ -121,8 +121,10 @@ export async function probeExecutable(
     if (err.killed || typeof err.code === "number") {
       return true;
     }
-    // Resource exhaustion can prevent spawning even an installed CLI.
+    // Resource exhaustion can prevent spawning even an installed CLI. ETIMEDOUT means the process
+    // launcher got no answer in time: the host is busy, not that the executable is missing.
     switch (err.code) {
+      case "ETIMEDOUT":
       case "EMFILE":
       case "ENFILE":
       case "EAGAIN":

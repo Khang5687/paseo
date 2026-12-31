@@ -230,6 +230,9 @@ beforeEach(() => {
       ...state.sessions,
       [WORKSPACE.serverId]: {
         ...state.sessions[WORKSPACE.serverId],
+        agents: new Map(),
+        threadAgents: new Map(),
+        workspaceAgentActivity: new Map(),
         workspaces: new Map([
           [
             WORKSPACE.workspaceId,
@@ -296,7 +299,7 @@ describe("Wide touch top rows and workspace accessory collapse", () => {
     expect(document.querySelector('[data-testid="workspace-header-scripts"]')).not.toBeNull();
   });
 
-  it("keeps 32pt accessories inline on iPad landscape (890pt), folds on iPad portrait (514pt), and folds multi-plugin rows so title keeps >= 140pt", async () => {
+  it("keeps 32pt accessories inline on iPad landscape (890pt), folds on iPad portrait beside an open side pane (514pt), and folds multi-plugin rows so title keeps >= 140pt", async () => {
     const dockedIntent = makeIntent({ leadingWantedDocked: true });
     renderInShell(makeViewport(1210, 834, IPAD_INSETS), dockedIntent, TOUCH, HEADER_NODE, 890);
     expect(Number(byId("solved-header-height")!.textContent)).toBe(82);
@@ -305,8 +308,15 @@ describe("Wide touch top rows and workspace accessory collapse", () => {
     expect(byId("workspace-header-accessories")).not.toBeNull();
     expect(box("workspace-header-trailing-capsule").right).toBe(890 - 16);
 
-    renderInShell(makeViewport(834, 1210, IPAD_INSETS), dockedIntent, TOUCH, HEADER_NODE, 514);
-    expect(byId("header-sidebar-pill")).toBeNull();
+    // Fork: under 1050pt a touch screen never docks the chat list, so the header keeps its toggle.
+    renderInShell(
+      makeViewport(834, 1210, IPAD_INSETS),
+      makeIntent({ leadingWantedDocked: true, trailingWantedOpen: true }),
+      TOUCH,
+      HEADER_NODE,
+      514,
+    );
+    expect(box("header-sidebar-pill")).toMatchObject({ width: 48, height: 48 });
     expect(byId("workspace-header-accessories")).toBeNull();
     expect(byId("workspace-header-trailing-capsule")).not.toBeNull();
 
@@ -327,7 +337,7 @@ describe("Wide touch top rows and workspace accessory collapse", () => {
     expect(box("workspace-header-title").width).toBeGreaterThanOrEqual(140);
   });
 
-  it("renders BackHeader 48pt pill and omits empty CompactHeader nav pill on unfolded portrait with docked sidebar", () => {
+  it("renders BackHeader 48pt pill and omits the empty CompactHeader nav pill only while the sidebar is docked", () => {
     renderInShell(
       makeViewport(834, 1210, IPAD_INSETS),
       makeIntent(),
@@ -337,10 +347,7 @@ describe("Wide touch top rows and workspace accessory collapse", () => {
     expect(box("header-back-pill")).toMatchObject({ width: 48, height: 48 });
     expect(getComputedStyle(byId("screen-header-row")!).borderBottomWidth).toBe("0px");
 
-    renderInShell(
-      makeViewport(669, 951, DUO_INSETS, DUO_TOP_BAND),
-      makeIntent({ leadingWantedDocked: true, leadingPreferredWidth: 269 }),
-      TOUCH,
+    const compactHeader = (
       <CompactHeader
         navigation="menu"
         title="Sidebar row alignment"
@@ -352,12 +359,29 @@ describe("Wide touch top rows and workspace accessory collapse", () => {
             triggers: [{ id: "explorer", overflow: "never", node: EXPLORER_BTN }],
           },
         ]}
-      />,
-      400,
+      />
+    );
+    renderInShell(
+      makeViewport(1100, 951, DUO_INSETS, DUO_TOP_BAND),
+      makeIntent({ leadingWantedDocked: true, leadingPreferredWidth: 450 }),
+      TOUCH,
+      compactHeader,
+      650,
     );
     expect(byId("compact-header-navigation")).toBeNull();
     expect(box("wide-compact-header").height).toBe(84);
-    expect(box("compact-header-bar-group-actions").right).toBe(400 - 144);
+    expect(box("compact-header-bar-group-actions").right).toBe(650 - 144);
+
+    // Fork: unfolded portrait never docks the chat list on touch, so the way to it stays.
+    renderInShell(
+      makeViewport(669, 951, DUO_INSETS, DUO_TOP_BAND),
+      makeIntent({ leadingWantedDocked: true, leadingPreferredWidth: 269 }),
+      TOUCH,
+      compactHeader,
+    );
+    expect(box("compact-header-navigation")).toMatchObject({ width: 48, height: 48 });
+    expect(box("wide-compact-header").height).toBe(84);
+    expect(box("compact-header-bar-group-actions").right).toBe(669 - 144);
   });
 
   it("preserves pointer desktop bare icons, 36pt solved+rendered header, hairline, ⋯ after title, and menu toggle alignment", () => {

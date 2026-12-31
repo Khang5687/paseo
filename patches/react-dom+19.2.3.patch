@@ -1,5 +1,5 @@
 diff --git a/node_modules/react-dom/cjs/react-dom-client.development.js b/node_modules/react-dom/cjs/react-dom-client.development.js
-index 771ecad..3d9bf72 100644
+index 771ecad..1d26f6e 100644
 --- a/node_modules/react-dom/cjs/react-dom-client.development.js
 +++ b/node_modules/react-dom/cjs/react-dom-client.development.js
 @@ -4073,6 +4073,8 @@
@@ -65,7 +65,48 @@ index 771ecad..3d9bf72 100644
        }
      }
      function logAnimatingPhase(startTime, endTime, debugTask) {
-@@ -17111,7 +17113,7 @@
+@@ -5449,6 +5451,18 @@
+       isDisallowedContextReadInDEV = !1;
+     }
+     function pushProvider(providerFiber, context, nextValue) {
++      var current = providerFiber.alternate;
++      push(
++        changedProviderCountCursor,
++        changedProviderCountCursor.current +
++          (10 === providerFiber.tag &&
++          null !== current &&
++          null !== current.memoizedProps &&
++          !objectIs(nextValue, current.memoizedProps.value)
++            ? 1
++            : 0),
++        providerFiber
++      );
+       push(valueCursor, context._currentValue, providerFiber);
+       context._currentValue = nextValue;
+       push(rendererCursorDEV, context._currentRenderer, providerFiber);
+@@ -5466,6 +5480,7 @@
+       pop(rendererCursorDEV, providerFiber);
+       context._currentRenderer = currentRenderer;
+       pop(valueCursor, providerFiber);
++      pop(changedProviderCountCursor, providerFiber);
+     }
+     function scheduleContextWorkOnParentPath(
+       parent,
+@@ -5559,6 +5574,13 @@
+       renderLanes,
+       forcePropagateEntireTree
+     ) {
++      if (
++        0 === changedProviderCountCursor.current &&
++        null === hostTransitionProviderCursor.current
++      ) {
++        workInProgress.flags |= 262144;
++        return;
++      }
+       current = null;
+       for (
+         var parent = workInProgress, isInsidePropagationBailout = !1;
+@@ -17111,7 +17133,7 @@
                      previousRenderStartTime
                    )
                  )
@@ -74,7 +115,7 @@ index 771ecad..3d9bf72 100644
          }
          blockingUpdateTime = -1.1;
          blockingUpdateType = 0;
-@@ -17248,7 +17250,7 @@
+@@ -17248,7 +17270,7 @@
                      previousRenderStartTime
                    )
                  )
@@ -83,8 +124,65 @@ index 771ecad..3d9bf72 100644
          (transitionUpdateTime = transitionStartTime = -1.1),
          (transitionUpdateType = 0),
          (transitionSuspendedTime = -1.1),
+@@ -25588,7 +25610,8 @@
+       HydrationMismatchException = Error(
+         "Hydration Mismatch Exception: This is not a real error, and should not leak into userspace. If you're seeing this, it's likely a bug in React."
+       ),
+-      valueCursor = createCursor(null);
++      valueCursor = createCursor(null),
++      changedProviderCountCursor = createCursor(0);
+     var rendererCursorDEV = createCursor(null);
+     var rendererSigil = {};
+     var currentlyRenderingFiber$1 = null,
+diff --git a/node_modules/react-dom/cjs/react-dom-client.production.js b/node_modules/react-dom/cjs/react-dom-client.production.js
+index ee02bbd..bd3dd48 100644
+--- a/node_modules/react-dom/cjs/react-dom-client.production.js
++++ b/node_modules/react-dom/cjs/react-dom-client.production.js
+@@ -2894,15 +2894,28 @@ function queueHydrationError(error) {
+     : hydrationErrors.push(error);
+ }
+ var valueCursor = createCursor(null),
++  changedProviderCountCursor = createCursor(0),
+   currentlyRenderingFiber$1 = null,
+   lastContextDependency = null;
+ function pushProvider(providerFiber, context, nextValue) {
++  var current = providerFiber.alternate;
++  push(
++    changedProviderCountCursor,
++    changedProviderCountCursor.current +
++      (10 === providerFiber.tag &&
++      null !== current &&
++      null !== current.memoizedProps &&
++      !objectIs(nextValue, current.memoizedProps.value)
++        ? 1
++        : 0)
++  );
+   push(valueCursor, context._currentValue);
+   context._currentValue = nextValue;
+ }
+ function popProvider(context) {
+   context._currentValue = valueCursor.current;
+   pop(valueCursor);
++  pop(changedProviderCountCursor);
+ }
+ function scheduleContextWorkOnParentPath(parent, renderLanes, propagationRoot) {
+   for (; null !== parent; ) {
+@@ -2981,6 +2994,13 @@ function propagateParentContextChanges(
+   renderLanes,
+   forcePropagateEntireTree
+ ) {
++  if (
++    0 === changedProviderCountCursor.current &&
++    null === hostTransitionProviderCursor.current
++  ) {
++    workInProgress.flags |= 262144;
++    return;
++  }
+   current = null;
+   for (
+     var parent = workInProgress, isInsidePropagationBailout = !1;
 diff --git a/node_modules/react-dom/cjs/react-dom-profiling.development.js b/node_modules/react-dom/cjs/react-dom-profiling.development.js
-index c8b583c..7fd2231 100644
+index c8b583c..0408ada 100644
 --- a/node_modules/react-dom/cjs/react-dom-profiling.development.js
 +++ b/node_modules/react-dom/cjs/react-dom-profiling.development.js
 @@ -4081,6 +4081,8 @@
@@ -150,7 +248,48 @@ index c8b583c..7fd2231 100644
        }
      }
      function logAnimatingPhase(startTime, endTime, debugTask) {
-@@ -17119,7 +17121,7 @@
+@@ -5457,6 +5459,18 @@
+       isDisallowedContextReadInDEV = !1;
+     }
+     function pushProvider(providerFiber, context, nextValue) {
++      var current = providerFiber.alternate;
++      push(
++        changedProviderCountCursor,
++        changedProviderCountCursor.current +
++          (10 === providerFiber.tag &&
++          null !== current &&
++          null !== current.memoizedProps &&
++          !objectIs(nextValue, current.memoizedProps.value)
++            ? 1
++            : 0),
++        providerFiber
++      );
+       push(valueCursor, context._currentValue, providerFiber);
+       context._currentValue = nextValue;
+       push(rendererCursorDEV, context._currentRenderer, providerFiber);
+@@ -5474,6 +5488,7 @@
+       pop(rendererCursorDEV, providerFiber);
+       context._currentRenderer = currentRenderer;
+       pop(valueCursor, providerFiber);
++      pop(changedProviderCountCursor, providerFiber);
+     }
+     function scheduleContextWorkOnParentPath(
+       parent,
+@@ -5567,6 +5582,13 @@
+       renderLanes,
+       forcePropagateEntireTree
+     ) {
++      if (
++        0 === changedProviderCountCursor.current &&
++        null === hostTransitionProviderCursor.current
++      ) {
++        workInProgress.flags |= 262144;
++        return;
++      }
+       current = null;
+       for (
+         var parent = workInProgress, isInsidePropagationBailout = !1;
+@@ -17119,7 +17141,7 @@
                      previousRenderStartTime
                    )
                  )
@@ -159,7 +298,7 @@ index c8b583c..7fd2231 100644
          }
          blockingUpdateTime = -1.1;
          blockingUpdateType = 0;
-@@ -17256,7 +17258,7 @@
+@@ -17256,7 +17278,7 @@
                      previousRenderStartTime
                    )
                  )
@@ -168,3 +307,60 @@ index c8b583c..7fd2231 100644
          (transitionUpdateTime = transitionStartTime = -1.1),
          (transitionUpdateType = 0),
          (transitionSuspendedTime = -1.1),
+@@ -25640,7 +25662,8 @@
+       HydrationMismatchException = Error(
+         "Hydration Mismatch Exception: This is not a real error, and should not leak into userspace. If you're seeing this, it's likely a bug in React."
+       ),
+-      valueCursor = createCursor(null);
++      valueCursor = createCursor(null),
++      changedProviderCountCursor = createCursor(0);
+     var rendererCursorDEV = createCursor(null);
+     var rendererSigil = {};
+     var currentlyRenderingFiber$1 = null,
+diff --git a/node_modules/react-dom/cjs/react-dom-profiling.profiling.js b/node_modules/react-dom/cjs/react-dom-profiling.profiling.js
+index 1639385..fe73af7 100644
+--- a/node_modules/react-dom/cjs/react-dom-profiling.profiling.js
++++ b/node_modules/react-dom/cjs/react-dom-profiling.profiling.js
+@@ -3163,15 +3163,28 @@ function queueHydrationError(error) {
+     : hydrationErrors.push(error);
+ }
+ var valueCursor = createCursor(null),
++  changedProviderCountCursor = createCursor(0),
+   currentlyRenderingFiber$1 = null,
+   lastContextDependency = null;
+ function pushProvider(providerFiber, context, nextValue) {
++  var current = providerFiber.alternate;
++  push(
++    changedProviderCountCursor,
++    changedProviderCountCursor.current +
++      (10 === providerFiber.tag &&
++      null !== current &&
++      null !== current.memoizedProps &&
++      !objectIs(nextValue, current.memoizedProps.value)
++        ? 1
++        : 0)
++  );
+   push(valueCursor, context._currentValue);
+   context._currentValue = nextValue;
+ }
+ function popProvider(context) {
+   context._currentValue = valueCursor.current;
+   pop(valueCursor);
++  pop(changedProviderCountCursor);
+ }
+ function scheduleContextWorkOnParentPath(parent, renderLanes, propagationRoot) {
+   for (; null !== parent; ) {
+@@ -3250,6 +3263,13 @@ function propagateParentContextChanges(
+   renderLanes,
+   forcePropagateEntireTree
+ ) {
++  if (
++    0 === changedProviderCountCursor.current &&
++    null === hostTransitionProviderCursor.current
++  ) {
++    workInProgress.flags |= 262144;
++    return;
++  }
+   current = null;
+   for (
+     var parent = workInProgress, isInsidePropagationBailout = !1;

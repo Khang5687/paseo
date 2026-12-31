@@ -89,6 +89,14 @@ function queryButton(container: HTMLElement, testID: string): HTMLElement {
 }
 
 describe("PhoneFloatingControls", () => {
+  it("ends the capsule with the Board button", () => {
+    const container = mountControls();
+    const board = queryButton(container, "sidebar-board");
+    expect(board.getAttribute("aria-label")).toBe("Board");
+    expect(board.parentElement).toBe(queryButton(container, "sidebar-search").parentElement);
+    expect(board.nextElementSibling).toBeNull();
+  });
+
   it("omits Usage from MoreSheet when Usage in sidebar is enabled", async () => {
     const container = mountControls();
     fireEvent.click(queryButton(container, "sidebar-more"));
@@ -109,6 +117,7 @@ describe("PhoneFloatingControls", () => {
       "Plugins",
       "Add project",
       "Help and support",
+      "Buttons to show",
     ]);
   });
 
@@ -139,6 +148,7 @@ describe("PhoneFloatingControls", () => {
       "Plugins",
       "Add project",
       "Help and support",
+      "Buttons to show",
     ]);
 
     fireEvent.click(document.querySelector<HTMLElement>('[data-testid="sidebar-usage-icon"]')!);

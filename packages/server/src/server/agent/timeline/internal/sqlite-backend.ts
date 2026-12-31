@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
 import {
   findTimelineTurnFooter,
@@ -16,7 +17,12 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
-import { continuesAssistantMessage, readLastAssistantMessage } from "../../assistant-message.js";
+import {
+  continuesAssistantMessage,
+  readChatMessages,
+  readLastAssistantMessage,
+  type ChatMessage,
+} from "../../assistant-message.js";
 import {
   TimelineProjection,
   foldTimelineRow,
@@ -29,6 +35,7 @@ import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.
 import type { DaemonDatabase, ReadSql, SchemaModule, WriteSql } from "../../../database/index.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   ChildUpdatePlan,
   DeliveryEvidence,
   DeliveryKeys,
@@ -44,7 +51,12 @@ import type {
   TimelineScope,
   TimelineSeed,
 } from "./backend.js";
-import { isPromptRow, UnknownTimelineError, type PromptTimelineRow } from "./backend.js";
+import {
+  isPromptRow,
+  UnknownTimelineError,
+  type PromptPage,
+  type PromptTimelineRow,
+} from "./backend.js";
 import { fetchTimelinePage } from "./fetch-page.js";
 import type { TimelinePageRowShape, TimelinePageSource } from "./page-selector.js";
 import { buildSourceRow } from "./source-row.js";
@@ -230,6 +242,20 @@ export function cancelRunningChildren(database: DaemonDatabase): void {
   );
 }
 
+/**
+ * The agent a history belongs to while it is written in pieces, each as a child of its own, so no
+ * reader takes it for a chat.
+ */
+const IMPORTING_AGENT_ID = "importing";
+const IMPORT_SLICE_MS = 10;
+
+/** Removes what an import left behind when the daemon stopped halfway. */
+export function deleteUnfinishedImports(database: DaemonDatabase): void {
+  database.write((sql) =>
+    sql.run("DELETE FROM timeline_scopes WHERE agent_id = ?", IMPORTING_AGENT_ID),
+  );
+}
+
 /** Durable backend: history lives in the daemon database and survives restarts. */
 export class SqliteTimelineBackend implements AgentTimelineBackend {
   // Per-scope retained JSON content bytes per streamed text row (-1 = truncated marker recorded).
@@ -272,6 +298,43 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
     if (replacedId !== null) this.textContentBytes.delete(replacedId);
     return head;
+  }
+
+  async adopt(
+    scope: TimelineScope,
+    projection: TimelineProjection,
+    nextSeq: number,
+  ): Promise<TimelineHead> {
+    const record = newScopeRecord(projection, nextSeq);
+    const importing: TimelineScope = { agentId: IMPORTING_AGENT_ID, subagentId: randomUUID() };
+    this.database.write((sql) => insertScope(sql, importing, record));
+    try {
+      const writes = projectionWrites(record, projection);
+      let next = writes.next();
+      while (!next.done) {
+        this.database.write((sql) => {
+          const startedAt = performance.now();
+          while (!next.done && performance.now() - startedAt < IMPORT_SLICE_MS) {
+            next.value(sql);
+            next = writes.next();
+          }
+        });
+        await setImmediate();
+      }
+      return this.database.write((sql) => {
+        saveScopeCounters(sql, record);
+        sql.run(
+          "UPDATE timeline_scopes SET agent_id = ?, subagent_id = ? WHERE id = ?",
+          scope.agentId,
+          scope.subagentId ?? null,
+          record.id,
+        );
+        return describe(record);
+      });
+    } catch (error) {
+      this.delete(importing);
+      throw error;
+    }
   }
 
   delete(scope: TimelineScope): void {
@@ -327,15 +390,17 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
   }
 
-  promptRows(scope: TimelineScope): PromptTimelineRow[] {
+  promptRows(scope: TimelineScope, page?: PromptPage): PromptTimelineRow[] {
     return this.database.read((sql) => {
       const { id } = requireScope(sql, scope);
       // A prompt's text is in its row; only streamed text rows keep chunks beside it.
       return sql
         .all<RowRecord>(
           `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
-            "AND item_type = 'user_message' ORDER BY seq_start",
+            "AND item_type = 'user_message' AND seq_start > ? ORDER BY seq_start LIMIT ?",
           id,
+          page?.afterSeq ?? -1,
+          page?.limit ?? -1,
         )
         .map(parseRow)
         .filter(isPromptRow);
@@ -681,6 +746,66 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
   }
 
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): string | null {
+    const latest = this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      return sql.get<{ item_type: string }>(
+        `SELECT item_type FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type IN ('assistant_message', 'user_message') ORDER BY seq_start DESC LIMIT 1",
+        id,
+      );
+    });
+    return latest?.item_type === "assistant_message" ? this.lastAssistantMessage(scope) : null;
+  }
+
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): ChatMessage[] {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      // A turn can hold hundreds of tool calls, each up to 256 KB. Their payloads are not read.
+      const records = sql.iterate<{ row: string | null }>(
+        "SELECT CASE WHEN item_type IN ('assistant_message', 'user_message', 'notification') " +
+          `THEN row END AS row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND seq_start > ? AND seq_start <= ? ORDER BY seq_start",
+        id,
+        range.afterSeq,
+        range.throughSeq,
+      );
+      function* oldestFirst() {
+        for (const { row } of records) yield row === null ? null : parseRow({ row });
+      }
+      return readChatMessages(oldestFirst(), (row) =>
+        extractStreamedText(withText(sql, id, row).item),
+      );
+    });
+  }
+
+  scanAssistantMessagesNewestFirst(scope: TimelineScope, visit: (text: string) => boolean): void {
+    this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      for (const record of sql.iterate<RowRecord>(
+        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type = 'assistant_message' ORDER BY seq_start DESC",
+        id,
+      )) {
+        if (visit(extractStreamedText(withText(sql, id, parseRow(record)).item))) return;
+      }
+    });
+  }
+
+  firstUserMessage(scope: TimelineScope): string | null {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      const first = sql.get<{ row: string }>(
+        `SELECT row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type = 'user_message' ORDER BY seq_start ASC LIMIT 1",
+        id,
+      );
+      if (!first) return null;
+      const { item } = parseRow(first);
+      return item.type === "user_message" ? item.text : null;
+    });
+  }
+
   /** Retired rows, oldest retirement first. Not part of the backend contract; tests read it. */
   retiredRows(scope: TimelineScope): ProjectedTimelineRow[] {
     return this.database.read((sql) => {
@@ -694,6 +819,114 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
         .map((record) => withText(sql, id, parseRow(record)));
     });
   }
+}
+
+/** A root history as a reader that follows every agent's messages sees it. */
+export interface TimelineMessageHead {
+  agentId: string;
+  scopeId: number;
+  epoch: string;
+  nextSeq: number;
+  retirementCount: number;
+}
+
+/** An active user or assistant message, its streamed text joined. */
+export interface TimelineMessage {
+  seqStart: number;
+  seqEnd: number;
+  role: "user" | "assistant";
+  text: string;
+  timestamp: string;
+}
+
+interface MessageHeadRecord {
+  id: number;
+  agent_id: string;
+  epoch: string;
+  next_seq: number;
+  retirement_count: number;
+}
+
+const MESSAGE_HEADS =
+  "SELECT id, agent_id, epoch, next_seq, retirement_count FROM timeline_scopes " +
+  "WHERE subagent_id IS NULL";
+
+function toMessageHead(record: MessageHeadRecord): TimelineMessageHead {
+  return {
+    agentId: record.agent_id,
+    scopeId: record.id,
+    epoch: record.epoch,
+    nextSeq: record.next_seq,
+    retirementCount: record.retirement_count,
+  };
+}
+
+/** Every agent's root history head, without reading any row. */
+export function readTimelineMessageHeads(sql: ReadSql): TimelineMessageHead[] {
+  return sql.all<MessageHeadRecord>(MESSAGE_HEADS).map(toMessageHead);
+}
+
+/** One agent's root history head, or null when the timeline holds none. */
+export function readTimelineMessageHead(sql: ReadSql, agentId: string): TimelineMessageHead | null {
+  const record = sql.get<MessageHeadRecord>(`${MESSAGE_HEADS} AND agent_id = ?`, agentId);
+  return record ? toMessageHead(record) : null;
+}
+
+const MESSAGES_AFTER =
+  `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+  "AND item_type IN ('user_message', 'assistant_message') AND seq_start > ? ";
+
+/**
+ * No index holds `seq_end`, so asking for it would read every row of the chat, tool output
+ * included. The source ranges are in order and name the row each event went to.
+ */
+export const CHANGED_MESSAGES_SQL =
+  `${MESSAGES_AFTER}AND seq_start IN (SELECT row_seq_start FROM timeline_source_ranges ` +
+  "WHERE scope_id = ? AND end_seq >= ? AND start_seq >= COALESCE((" +
+  "SELECT start_seq FROM timeline_source_ranges WHERE scope_id = ? AND start_seq <= ? " +
+  "ORDER BY start_seq DESC LIMIT 1), 0)) ORDER BY seq_start LIMIT ?";
+
+/**
+ * Active messages that took a source event at `sinceSeq` or later (new rows, and rows that grew),
+ * anchored after `afterSeqStart`, in order, at most `limit`.
+ */
+export function readTimelineMessages(
+  sql: ReadSql,
+  input: { scopeId: number; sinceSeq: number; afterSeqStart: number; limit: number },
+): TimelineMessage[] {
+  const { scopeId, sinceSeq, afterSeqStart, limit } = input;
+  const records =
+    sinceSeq === 0
+      ? sql.all<RowRecord>(
+          `${MESSAGES_AFTER}ORDER BY seq_start LIMIT ?`,
+          scopeId,
+          afterSeqStart,
+          limit,
+        )
+      : sql.all<RowRecord>(
+          CHANGED_MESSAGES_SQL,
+          scopeId,
+          afterSeqStart,
+          scopeId,
+          sinceSeq,
+          scopeId,
+          sinceSeq,
+          limit,
+        );
+  return records.map((record) => {
+    const row = withText(sql, scopeId, parseRow(record));
+    const item = row.item as Extract<
+      AgentTimelineItem,
+      { type: "user_message" | "assistant_message" }
+    >;
+    return {
+      seqStart: row.seqStart,
+      seqEnd: row.seqEnd,
+      role: item.type === "user_message" ? "user" : "assistant",
+      text: item.text,
+      timestamp: row.timestamp,
+    };
+  });
 }
 
 function describe(record: ScopeRecord): TimelineHead {
@@ -763,22 +996,36 @@ function createScope(sql: WriteSql, scope: TimelineScope, seed: TimelineSeed): S
   const nextSeq = sourceRows.reduce((next, row) => Math.max(next, row.seq + 1), startSeq);
   // A seed is already in memory; projecting it there reuses the projection's seeding rules.
   const projection = new TimelineProjection(sourceRows);
-  const rows = projection.getRows();
-  const activeSegmentStartSeq = projection.getActiveSegmentStartSeq();
-  const record: ScopeRecord = {
+  const record = newScopeRecord(projection, nextSeq, seed.epoch);
+  insertScope(sql, scope, record);
+  for (const write of projectionWrites(record, projection)) write(sql);
+  saveScopeCounters(sql, record);
+  return record;
+}
+
+function newScopeRecord(
+  projection: TimelineProjection,
+  nextSeq: number,
+  epoch: string = randomUUID(),
+): ScopeRecord {
+  return {
     id: 0,
-    epoch: seed.epoch ?? randomUUID(),
+    epoch,
     next_seq: nextSeq,
-    min_seq: rows[0]?.seqStart ?? 0,
-    active_count: rows.length,
+    min_seq: projection.rowsAfter({ limit: 1 })[0]?.seqStart ?? 0,
+    active_count: projection.size,
     active_max_seq_end: 0,
     retirement_count: 0,
     rewind: null,
     provider_switch: null,
-    active_segment_start_seq: activeSegmentStartSeq,
+    active_segment_start_seq: projection.getActiveSegmentStartSeq(),
     descriptor: null,
     child_retired: 0,
   };
+}
+
+/** Inserts the scope without its rows and sets `record.id`. */
+function insertScope(sql: WriteSql, scope: TimelineScope, record: ScopeRecord): void {
   record.id = sql.get<{ id: number }>(
     "INSERT INTO timeline_scopes (agent_id, subagent_id, epoch, next_seq, min_seq, " +
       "active_count, active_max_seq_end, retirement_count, active_segment_start_seq) " +
@@ -791,31 +1038,48 @@ function createScope(sql: WriteSql, scope: TimelineScope, seed: TimelineSeed): S
     record.active_count,
     record.active_segment_start_seq,
   )!.id;
+}
+
+/**
+ * The writes that store a new scope's projection, one row or source range each. The caller runs
+ * them in order, in as many transactions as it likes, then saves the counters.
+ */
+function* projectionWrites(
+  record: ScopeRecord,
+  projection: TimelineProjection,
+): Generator<(sql: WriteSql) => void, void> {
+  const rows = projection.getRows();
   const liveIdentityAt = new Map<string, number>();
   for (const row of rows) {
     const identity = timelineItemIdentity(row.item);
     if (identity !== null) {
-      if (row.item.type === "tool_call" && row.seqStart <= activeSegmentStartSeq) continue;
+      if (row.item.type === "tool_call" && row.seqStart <= record.active_segment_start_seq) {
+        continue;
+      }
       liveIdentityAt.set(identity, row.seqStart);
     }
   }
   const ranges: (TimelineSeqRange & { rowSeqStart: number })[] = [];
   for (const row of rows) {
     const identity = timelineItemIdentity(row.item);
-    insertRow(sql, record.id, row, {
+    const flags = {
       spanStart: record.active_max_seq_end < row.seqStart,
       identityLive: identity !== null && liveIdentityAt.get(identity) === row.seqStart,
-    });
-    if (isTextItemType(row.item.type)) insertText(sql, record.id, row.seqStart, row.seqStart, row);
+    };
+    yield (sql) => {
+      insertRow(sql, record.id, row, flags);
+      if (isTextItemType(row.item.type)) {
+        insertText(sql, record.id, row.seqStart, row.seqStart, row);
+      }
+    };
     record.active_max_seq_end = Math.max(record.active_max_seq_end, row.seqEnd);
     for (const range of row.sourceSeqRanges) ranges.push({ ...range, rowSeqStart: row.seqStart });
   }
   ranges.sort((left, right) => left.startSeq - right.startSeq);
   for (const range of ranges) {
-    insertSourceRange(sql, record.id, range.startSeq, range.endSeq, range.rowSeqStart);
+    yield (sql) =>
+      insertSourceRange(sql, record.id, range.startSeq, range.endSeq, range.rowSeqStart);
   }
-  saveScopeCounters(sql, record);
-  return record;
 }
 
 /**

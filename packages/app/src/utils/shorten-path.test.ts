@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shortenPath } from "./shorten-path";
+import { pathEnd, shortenPath } from "./shorten-path";
 
 describe("shortenPath", () => {
   it("shortens a macOS home directory path", () => {
@@ -25,5 +25,13 @@ describe("shortenPath", () => {
 
   it("returns an empty string for an empty string", () => {
     expect(shortenPath("")).toBe("");
+  });
+});
+
+describe("pathEnd", () => {
+  it("keeps the end, where folders differ, and a short path whole", () => {
+    expect(pathEnd("/home/me/working/projects/shop/api")).toBe("…/shop/api");
+    expect(pathEnd("/home/me/git/api")).toBe("~/git/api");
+    expect(pathEnd("/srv/api")).toBe("/srv/api");
   });
 });

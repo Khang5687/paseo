@@ -104,6 +104,7 @@ function fakeInput(initial: UserComposerAttachment[] = [], locked = false) {
     insertText: (text) => {
       state.text += text;
     },
+    markSpoken() {},
     get attachments() {
       return state.attachments;
     },

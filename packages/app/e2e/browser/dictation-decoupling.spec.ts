@@ -34,7 +34,9 @@ import {
   expectNewWorkspaceProjectSelected,
   fillNewWorkspaceDraft,
   openGlobalNewWorkspaceComposer,
+  openNewWorkspaceComposer,
   selectNewWorkspaceHost,
+  selectNewWorkspaceProject,
 } from "../support/helpers/new-workspace";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -422,6 +424,34 @@ test.describe("Decoupled dictation capture and transport resilience", () => {
       await first.cleanup();
       await second.cleanup();
     }
+  });
+
+  test("returns to the project picked in a form another project opened", async ({
+    page,
+    onCleanup,
+  }) => {
+    const opened = await seedWorkspace({ repoPrefix: "dictation-opened-for-" });
+    onCleanup(opened.cleanup);
+    const picked = await seedWorkspace({ repoPrefix: "dictation-picked-" });
+    onCleanup(picked.cleanup);
+    await installSyntheticMicrophone(page);
+    const gate = await installDaemonWebSocketGate(page);
+    const dictation = createDictationStreamController(gate);
+    dictation.configure({ transcriptText: "and spoken" });
+
+    await gotoAppShell(page);
+    await openNewWorkspaceComposer(page, opened);
+    await fillNewWorkspaceDraft(page, "Typed");
+    await selectNewWorkspaceProject(page, picked);
+    await startRecording(page);
+    await waitForStreamChunk(dictation, 0, 0);
+    await openSettings(page);
+    await dictationPill(page).getByRole("button", { name: "Return to chat", exact: true }).click();
+
+    await expect(dictationPill(page)).toHaveCount(0);
+    await expectNewWorkspaceProjectSelected(page, picked.projectDisplayName);
+    await confirmDictationInsert(page);
+    await expectNewWorkspaceDraft(page, "Typed and spoken");
   });
 
   test("stays with New workspace and the host that was chosen there", async ({

@@ -9,15 +9,18 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../agent-timeline-store-types.js";
-import type { ProjectedTimelineRow } from "../timeline-projection.js";
+import type { ProjectedTimelineRow, TimelineProjection } from "../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../provider-subagents/store.js";
+import type { ChatMessage } from "../assistant-message.js";
 import type { AgentTimeline } from "./internal/agent-timeline.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   ChildUpdatePlan,
   DeliveryEvidence,
   DeliveryKeys,
   MaybePromise,
+  PromptPage,
   PromptTimelineRow,
   RetiredChildSelector,
   TimelineBackendAppendResult,
@@ -127,6 +130,13 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
   create(scope: TimelineScope, seed: TimelineSeed): Promise<TimelineHead> {
     return this.defer(() => this.inner.create(scope, seed));
   }
+  adopt(
+    scope: TimelineScope,
+    projection: TimelineProjection,
+    nextSeq: number,
+  ): Promise<TimelineHead> {
+    return this.defer(() => this.inner.adopt(scope, projection, nextSeq));
+  }
   delete(scope: TimelineScope): Promise<void> {
     return this.defer(() => this.inner.delete(scope));
   }
@@ -150,8 +160,8 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
   isRetired(scope: TimelineScope, entry: TimelineEntry): Promise<boolean> {
     return this.defer(() => this.inner.isRetired(scope, entry));
   }
-  promptRows(scope: TimelineScope): Promise<PromptTimelineRow[]> {
-    return this.defer(() => this.inner.promptRows(scope));
+  promptRows(scope: TimelineScope, page?: PromptPage): Promise<PromptTimelineRow[]> {
+    return this.defer(() => this.inner.promptRows(scope, page));
   }
   setRewind(scope: TimelineScope, rewind: TimelineRewindIntent | null): Promise<TimelineHead> {
     return this.defer(() => this.inner.setRewind(scope, rewind));
@@ -258,5 +268,20 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
   }
   lastAssistantMessage(scope: TimelineScope, turnId?: string): Promise<string | null> {
     return this.defer(() => this.inner.lastAssistantMessage(scope, turnId));
+  }
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): Promise<string | null> {
+    return this.defer(() => this.inner.lastAssistantMessageSinceUserMessage(scope));
+  }
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): Promise<ChatMessage[]> {
+    return this.defer(() => this.inner.chatMessages(scope, range));
+  }
+  firstUserMessage(scope: TimelineScope): Promise<string | null> {
+    return this.defer(() => this.inner.firstUserMessage(scope));
+  }
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): Promise<void> {
+    return this.defer(() => this.inner.scanAssistantMessagesNewestFirst(scope, visit));
   }
 }

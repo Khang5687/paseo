@@ -17,6 +17,8 @@ type PanelProgressToastProps = (
   | { panel: "agent"; progress: PanelProgress | null }
   | { panel: "terminal"; progress: "reconnecting" | null }
 ) & {
+  /** A tap on the pill while it says "reconnecting". */
+  onReconnect?: () => void;
   toast?: ToastState | null;
   onDismiss?: (id: number) => void;
 };
@@ -28,6 +30,7 @@ type PanelProgressToastProps = (
 export function PanelProgressToast({
   panel,
   progress,
+  onReconnect,
   toast = null,
   onDismiss = keepUntilSettled,
 }: PanelProgressToastProps) {
@@ -44,9 +47,10 @@ export function PanelProgressToast({
             variant: "default",
             durationMs: null,
             testID: `${panel}-${progress}-toast`,
+            ...(progress === "reconnecting" && onReconnect ? { onPress: onReconnect } : {}),
           }
         : null,
-    [panel, progress, label],
+    [panel, progress, label, onReconnect],
   );
   return (
     <ToastViewport

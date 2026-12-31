@@ -19,7 +19,7 @@ export interface LocalSpeechModelConfig {
   voiceStt: LocalSttModelId;
   voiceTts: LocalTtsModelId;
   voiceTtsSpeakerId?: number;
-  voiceTtsSpeed?: number;
+  voiceTtsThreads?: number;
 }
 
 export interface LocalSpeechProviderConfig {
@@ -36,6 +36,8 @@ export interface ResolvedLocalSpeechConfig {
 export type { LocalSpeechModelId, LocalSttModelId, LocalTtsModelId };
 
 export const LOCAL_STT_AUTO_COMMIT_SECONDS = 15;
+/** A live voice session decodes at most this much audio at once. */
+export const LIVE_STT_PIECE_MAX_SECONDS = 20;
 
 const DEFAULT_LOCAL_MODELS_SUBDIR = path.join("models", "local-speech");
 const DEFAULT_STT_LANGUAGE = "en";
@@ -47,10 +49,6 @@ export interface LocalSpeechSttLanguageConfig {
 
 const NumberLikeSchema = z.union([z.number(), z.string().trim().min(1)]);
 const LanguageSchema = z.string().trim().min(1).default(DEFAULT_STT_LANGUAGE);
-
-const OptionalFiniteNumberSchema = NumberLikeSchema.pipe(
-  z.coerce.number<string | number>().finite(),
-).optional();
 
 const OptionalIntegerSchema = NumberLikeSchema.pipe(
   z.coerce.number<string | number>().int(),
@@ -65,7 +63,9 @@ const LocalSpeechResolutionSchema = z.object({
   dictationLanguage: z.string().trim().min(1).optional(),
   voiceLanguage: LanguageSchema,
   voiceLocalTtsSpeakerId: OptionalIntegerSchema,
-  voiceLocalTtsSpeed: OptionalFiniteNumberSchema,
+  voiceLocalTtsThreads: NumberLikeSchema.pipe(
+    z.coerce.number<string | number>().int().min(1).max(32),
+  ).optional(),
 });
 
 function persistedLocalFeatureModel(
@@ -79,18 +79,30 @@ function persistedLocalFeatureModel(
   return site?.provider === "local" ? site.model : undefined;
 }
 
+// The local voice reads read-back aloud when it is selected, and stands behind ElevenLabs when
+// that is selected, so both need its model installed.
+export function usesLocalVoiceTts(providers: RequestedSpeechProviders): boolean {
+  return (
+    providers.voiceTts.enabled !== false &&
+    ["local", "elevenlabs", "mistral"].includes(providers.voiceTts.provider)
+  );
+}
+
+// The local model hears when it is selected, and stands behind a cloud speech-to-text (ElevenLabs
+// Scribe, Mistral Voxtral) when that is selected, so all of them need its model installed.
+export function usesLocalStt(requested: RequestedSpeechProviders["voiceStt"]): boolean {
+  return requested.enabled !== false && requested.provider !== "openai";
+}
+
 function shouldIncludeLocalProviderConfig(params: {
   providers: RequestedSpeechProviders;
   env: NodeJS.ProcessEnv;
   persisted: PersistedConfig;
 }): boolean {
   const localRequestedByFeature =
-    (params.providers.dictationStt.enabled !== false &&
-      params.providers.dictationStt.provider === "local") ||
-    (params.providers.voiceStt.enabled !== false &&
-      params.providers.voiceStt.provider === "local") ||
-    (params.providers.voiceTts.enabled !== false &&
-      params.providers.voiceTts.provider === "local") ||
+    usesLocalStt(params.providers.dictationStt) ||
+    usesLocalStt(params.providers.voiceStt) ||
+    usesLocalVoiceTts(params.providers) ||
     // Turn detection is always local, so an enabled local turn detector
     // needs the local provider config even when no speech site uses it.
     (params.providers.voiceTurnDetection.enabled !== false &&
@@ -127,16 +139,17 @@ function buildLocalSpeechLanguageResolutionInput(params: {
   persisted: PersistedConfig;
 }): Record<string, unknown> {
   const { env, persisted } = params;
+  const dictationStt = persisted.features?.dictation?.stt;
+  // A dictation site that follows voice mode carries no language of its own.
+  const dictationSiteLanguage =
+    dictationStt && "language" in dictationStt ? dictationStt.language : undefined;
   return {
-    dictationLanguage: firstNonEmptyString([
-      env.PASEO_DICTATION_LANGUAGE,
-      persisted.features?.dictation?.stt?.language,
-    ]),
+    dictationLanguage: firstNonEmptyString([env.PASEO_DICTATION_LANGUAGE, dictationSiteLanguage]),
     voiceLanguage: firstNonEmptyString([
       env.PASEO_VOICE_LANGUAGE,
       env.PASEO_DICTATION_LANGUAGE,
       persisted.features?.voiceMode?.stt?.language,
-      persisted.features?.dictation?.stt?.language,
+      dictationSiteLanguage,
       DEFAULT_STT_LANGUAGE,
     ]),
   };
@@ -191,9 +204,9 @@ function buildLocalSpeechResolutionInput(params: {
       env.PASEO_VOICE_LOCAL_TTS_SPEAKER_ID,
       localTts?.speakerId,
     ]),
-    voiceLocalTtsSpeed: firstDefinedValue<string | number>([
-      env.PASEO_VOICE_LOCAL_TTS_SPEED,
-      localTts?.speed,
+    voiceLocalTtsThreads: firstDefinedValue<string | number>([
+      env.PASEO_VOICE_LOCAL_TTS_THREADS,
+      localTts?.numThreads,
     ]),
   };
 }
@@ -227,8 +240,8 @@ export function resolveLocalSpeechConfig(params: {
             ...(resolvedVoiceTtsSpeakerId !== undefined
               ? { voiceTtsSpeakerId: resolvedVoiceTtsSpeakerId }
               : {}),
-            ...(parsed.voiceLocalTtsSpeed !== undefined
-              ? { voiceTtsSpeed: parsed.voiceLocalTtsSpeed }
+            ...(parsed.voiceLocalTtsThreads !== undefined
+              ? { voiceTtsThreads: parsed.voiceLocalTtsThreads }
               : {}),
           },
         }

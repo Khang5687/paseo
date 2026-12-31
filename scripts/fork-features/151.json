@@ -1,0 +1,11 @@
+{
+  "pr": 151,
+  "title": "feat(app): jump keys for recent and waiting workspaces",
+  "tests": [
+    "packages/app/src/components/sidebar/jump-targets.test.ts",
+    "packages/app/src/core-actions/internal/app-shell-runs.test.ts",
+    "packages/app/src/core-actions/internal/core-bindings.test.ts",
+    "packages/app/src/keyboard/native-shortcuts.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/sidebar-jump-keys.spec.ts"]
+}

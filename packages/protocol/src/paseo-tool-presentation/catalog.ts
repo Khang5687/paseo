@@ -163,6 +163,16 @@ export const PASEO_TOOL_CATALOG = {
       outputFields: ["status", "subscribed", "lastMessage", "permission"],
     },
   },
+  fork_agent: {
+    label: "Fork agent",
+    completedLabel: "Forked agent",
+    context: field("prompt"),
+    detail: {
+      promptField: "prompt",
+      inputOrder: AGENT_FIELDS,
+      outputFields: ["forkedAgentId", "method"],
+    },
+  },
   subscribe_agent: {
     label: "Subscribe to agent",
     completedLabel: "Subscribed to agent",
@@ -191,6 +201,16 @@ export const PASEO_TOOL_CATALOG = {
     context: targetAgent(),
     detail: { inputOrder: ["agentId", "limit"] },
   },
+  ask_agent: {
+    label: "Ask agent",
+    completedLabel: "Asked agent",
+    context: fieldOrTargetAgent("question"),
+    detail: {
+      promptField: "question",
+      inputOrder: ["agentId", "threadId", "serverId"],
+      outputFields: ["answer"],
+    },
+  },
   list_agents: {
     label: "List agents",
     completedLabel: "Listed agents",
@@ -206,6 +226,22 @@ export const PASEO_TOOL_CATALOG = {
         "includeBackground",
         "limit",
         "serverId",
+      ],
+    },
+  },
+  search_agents: {
+    label: "Search agents",
+    completedLabel: "Searched agents",
+    context: field("query"),
+    detail: {
+      inputOrder: [
+        "query",
+        "includeArchived",
+        "cwd",
+        "workspaceId",
+        "provider",
+        "sinceHours",
+        "limit",
       ],
     },
   },
@@ -233,6 +269,15 @@ export const PASEO_TOOL_CATALOG = {
     context: targetAgent(),
     detail: { inputOrder: ["agentId"] },
   },
+  unarchive_agent: {
+    label: "Unarchive agent",
+    completedLabel: "Unarchived agent",
+    context: targetAgent(),
+    detail: {
+      inputOrder: ["agentId"],
+      outputFields: ["wasArchived", "workspaceRestored", "warning"],
+    },
+  },
   kill_agent: {
     label: "Kill agent",
     completedLabel: "Killed agent",
@@ -244,7 +289,13 @@ export const PASEO_TOOL_CATALOG = {
     label: "Respond to permission",
     completedLabel: "Responded to permission",
     context: targetAgent(),
-    detail: { inputOrder: ["agentId", "requestId", "response"] },
+    detail: { inputOrder: ["agentId", "requestId", "answers", "response"] },
+  },
+  send_file_to_device: {
+    label: "Send file to device",
+    completedLabel: "Sent file to device",
+    context: (input) => baseName(input.path),
+    detail: { inputOrder: ["path", "device"], outputFields: ["deviceName", "delivery"] },
   },
 
   // Workspaces and scripts
@@ -352,6 +403,11 @@ export const PASEO_TOOL_CATALOG = {
   change_request_update: {
     label: "Change request update",
     completedLabel: "Change request update",
+  },
+  // A run the owner told the host to report (docs/run-tells.md): "Command  C6 ended, 41m 03s".
+  command_ended: {
+    label: "Command",
+    completedLabel: "Command",
   },
 
   // Schedules and heartbeats

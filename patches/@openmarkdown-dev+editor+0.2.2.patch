@@ -1,0 +1,32 @@
+diff --git a/node_modules/@openmarkdown-dev/editor/dist/editor.js b/node_modules/@openmarkdown-dev/editor/dist/editor.js
+index 71940a6..51f42e6 100644
+--- a/node_modules/@openmarkdown-dev/editor/dist/editor.js
++++ b/node_modules/@openmarkdown-dev/editor/dist/editor.js
+@@ -5188,13 +5188,15 @@ class PropertiesWidget extends WidgetType {
+     super();
+     this.source = source;
+     this.editing = editing;
+-    this.editable = editable;
++    this.canEdit = editable;
+   }
+   source;
+   editing;
+-  editable;
++  // Paseo: not `editable`, a getter of CodeMirror's WidgetType. Metro compiles fields to plain
++  // assignments, which throw on a getter.
++  canEdit;
+   eq(other) {
+-    if (this.editable !== other.editable) return false;
++    if (this.canEdit !== other.canEdit) return false;
+     if (this.editing || other.editing) {
+       return this.editing?.index === other.editing?.index && this.editing?.part === other.editing?.part && this.editing?.epoch === other.editing?.epoch;
+     }
+@@ -5204,7 +5206,7 @@ class PropertiesWidget extends WidgetType {
+     const wrap = document.createElement("div");
+     wrap.className = "om-props";
+     const p = parseProps(this.source);
+-    const { editable } = this;
++    const editable = this.canEdit;
+     p.props.forEach((prop, i) => {
+       const row = document.createElement("div");
+       row.className = "om-prop-row ome-state";

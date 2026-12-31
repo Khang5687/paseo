@@ -9,6 +9,26 @@ export function retainDiffViewport(current: DiffViewport, next: DiffViewport): D
   return next;
 }
 
+/** A stretch of the scrolled document, in its own coordinates. */
+export interface DocumentSpan {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * The scroll offset that shows `span` in `visibleHeight`, moving no further than needed, or null
+ * when it already shows. A span taller than the view shows its top.
+ */
+export function scrollTopRevealing(
+  span: DocumentSpan,
+  scrollTop: number,
+  visibleHeight: number,
+): number | null {
+  const lowest = Math.max(scrollTop, span.bottom - visibleHeight);
+  const next = Math.max(0, Math.min(lowest, span.top));
+  return next === scrollTop ? null : next;
+}
+
 /** Maximum vertical scroll offset including bottom clearance inset below the last line. */
 export function maxDiffScrollTop(
   modelHeight: number,

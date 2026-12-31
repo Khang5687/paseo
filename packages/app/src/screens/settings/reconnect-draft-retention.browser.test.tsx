@@ -317,12 +317,9 @@ describe("Settings reconnect view gates and draft retention", () => {
     await act(async () => {
       byTestId("host-page-restart-recovery-edit").click();
     });
-    await expect.poll(() => queryTestId("host-page-restart-recovery-prompt-input")).not.toBeNull();
+    await expect.poll(() => queryTestId("host-page-restart-recovery-input")).not.toBeNull();
     await act(async () => {
-      setInputValue(
-        byTestId("host-page-restart-recovery-prompt-input"),
-        "Continue where you left off.",
-      );
+      setInputValue(byTestId("host-page-restart-recovery-input"), "Continue where you left off.");
     });
 
     await act(async () => {
@@ -341,7 +338,7 @@ describe("Settings reconnect view gates and draft retention", () => {
     );
     expect(byTestId("host-page-restart-recovery-offline").getAttribute("role")).toBe("alert");
     expect(isDisabled(byTestId("host-page-restart-recovery-save"))).toBe(true);
-    expect(inputValue(byTestId("host-page-restart-recovery-prompt-input"))).toBe(
+    expect(inputValue(byTestId("host-page-restart-recovery-input"))).toBe(
       "Continue where you left off.",
     );
 

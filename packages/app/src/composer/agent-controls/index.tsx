@@ -13,6 +13,7 @@ import { useShallow } from "zustand/shallow";
 import Settings2 from "lucide-react-native/icons/settings-2";
 import { readSelectOption, type ComposerOptionControls } from "@/agent-controls/option-controls";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
+import { useComfortPart } from "@/appearance/comfort";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import { useSelectedModelLabels } from "@/components/model-browser";
 import {
@@ -212,7 +213,6 @@ export interface DraftAgentControlsProps {
 }
 
 interface AgentControlsProps {
-  showToolbar: boolean;
   agentId: string;
   serverId: string;
   onDropdownClose?: () => void;
@@ -674,7 +674,11 @@ function ControlledAgentControls({
   // Control sizes follow the window layout, as the toolbar's stylesheet does. A narrow pane in a
   // wide window (`isCompactLayout`) changes which labels show, never how large a control is.
   const toolbarSizing = controlSizingForLayout(isCompactFormFactor);
-  const toolbarGeometry = useMemo(() => composerToolbarGeometry(toolbarSizing), [toolbarSizing]);
+  const biggerButtons = useComfortPart("biggerButtons");
+  const toolbarGeometry = useMemo(
+    () => composerToolbarGeometry(toolbarSizing, biggerButtons),
+    [biggerButtons, toolbarSizing],
+  );
   const { fontScale } = useWindowDimensions();
   const [activeSheet, setActiveSheet] = useKeyedState<ActiveSheet>(targetKey, null);
   const [openSelector, setOpenSelector] = useKeyedState<string | null>(targetKey, null);
@@ -1859,18 +1863,18 @@ function CompactAgentControlsDeferredHost({
   agentId: string;
   targetKey: string;
   triggerData: AgentControlTriggerData;
-  toolbar: CompactAgentControlsToolbarInputs | null;
+  toolbar: CompactAgentControlsToolbarInputs;
 }) {
   const full = useAgentControlFullModel({ serverId, agentId, triggerData });
-  const profileEditor = useAgentProfileEditor(toolbar ? serverId : null, targetKey);
+  const profileEditor = useAgentProfileEditor(serverId, targetKey);
   const disabled = !triggerData.client;
   const thinking = useAgentThinkingControl({
     thinkingOptions: triggerData.thinkingOptions,
     selectedThinkingOptionId: triggerData.modelSelection.selectedThinkingId ?? undefined,
     onSelectThinkingOption: full.handleSelectThinkingOption,
   });
-  useAgentModeCycleShortcut(toolbar ? full.modeControl : null);
-  useEffortCycleShortcut(toolbar ? thinking : null, disabled);
+  useAgentModeCycleShortcut(full.modeControl);
+  useEffortCycleShortcut(thinking, disabled);
   const profileActions = useMemo(
     () => resolveAgentProfileEditorActions(full.agentProfiles !== null, profileEditor),
     [full.agentProfiles, profileEditor],
@@ -1878,13 +1882,13 @@ function CompactAgentControlsDeferredHost({
 
   return (
     <>
-      {toolbar ? profileEditor.element : null}
+      {profileEditor.element}
       <AgentControlCommandCenterRegistration
         sourceId={`agent:${serverId}:${agentId}`}
         enabled={Boolean(triggerData.client)}
         controls={full.commandCenterControls}
       />
-      {toolbar?.sheet.isMounted ? (
+      {toolbar.sheet.isMounted ? (
         <AgentSettingsSheetDrawer
           targetKey={targetKey}
           sheet={toolbar.sheet}
@@ -1978,7 +1982,11 @@ function CompactAgentControlsToolbar({
   const { t } = useTranslation();
   const isCompactFormFactor = useIsCompactFormFactor();
   const toolbarSizing = controlSizingForLayout(isCompactFormFactor);
-  const toolbarGeometry = useMemo(() => composerToolbarGeometry(toolbarSizing), [toolbarSizing]);
+  const biggerButtons = useComfortPart("biggerButtons");
+  const toolbarGeometry = useMemo(
+    () => composerToolbarGeometry(toolbarSizing, biggerButtons),
+    [biggerButtons, toolbarSizing],
+  );
   const { fontScale } = useWindowDimensions();
   const [density, setDensity] = useState<ComposerControlDensity>("compact");
   const densityRef = useRef<ComposerControlDensity>("compact");
@@ -2176,7 +2184,6 @@ function DesktopAgentControls({
 }
 
 export const AgentControls = memo(function AgentControls({
-  showToolbar,
   agentId,
   serverId,
   onDropdownClose,
@@ -2245,6 +2252,7 @@ export const AgentControls = memo(function AgentControls({
             insertText: composerInput.insertText,
             isRevealed: composerInput.isRevealed,
             focus: composerInput.focus,
+            markSpoken: composerInput.markSpoken,
           })
         : undefined,
     [composer, composerInput],
@@ -2307,19 +2315,7 @@ export const AgentControls = memo(function AgentControls({
   }
 
   let content: React.ReactNode;
-  if (!showToolbar) {
-    content = (
-      <AfterWorkspaceSwitch key={targetKey}>
-        <CompactAgentControlsDeferredHost
-          serverId={serverId}
-          agentId={agentId}
-          targetKey={targetKey}
-          triggerData={triggerData}
-          toolbar={null}
-        />
-      </AfterWorkspaceSwitch>
-    );
-  } else if (isCompact) {
+  if (isCompact) {
     content = (
       <CompactAgentControlsToolbar
         serverId={serverId}
@@ -2350,7 +2346,6 @@ export const AgentControls = memo(function AgentControls({
 });
 
 export function DraftAgentControls({
-  showToolbar,
   draftId,
   serverId,
   providerDefinitions,
@@ -2383,7 +2378,7 @@ export function DraftAgentControls({
   context = "draft",
   metadata,
   onSetMetadata,
-}: DraftAgentControlsProps & { draftId: string; serverId: string; showToolbar: boolean }) {
+}: DraftAgentControlsProps & { draftId: string; serverId: string }) {
   const mappedThinkingOptions = useMemo<AgentControlOption[]>(() => {
     return toThinkingControlOptions(thinkingOptions);
   }, [thinkingOptions]);
@@ -2544,38 +2539,34 @@ export function DraftAgentControls({
             controls={commandCenterControls}
           />
         </AfterWorkspaceSwitch>
-        {showToolbar ? (
-          <>
-            {profileEditor.element}
-            <ControlledAgentControls
-              targetKey={draftId}
-              provider={selectedProvider ?? ""}
-              modelSelectorProviders={modelSelectorProviders}
-              modelOptions={modelOptions}
-              selectedModelId={selectedModel}
-              onSelectModel={onSelectModel}
-              onSelectProviderAndModel={onSelectProviderAndModel}
-              isModelLoading={isAllModelsLoading}
-              agentProfiles={agentProfiles}
-              onApplyAgentProfile={agentProfiles?.applyProfile}
-              onEditAgentProfiles={handleEditAgentProfiles}
-              onCreateAgentProfile={profileActions.create}
-              onEditAgentProfile={profileActions.edit}
-              thinkingOptions={mappedThinkingOptions.length > 0 ? mappedThinkingOptions : undefined}
-              selectedThinkingOptionId={effectiveSelectedThinkingOption}
-              onSelectThinkingOption={onSelectThinkingOption}
-              optionControls={optionControls}
-              onDropdownClose={onDropdownClose}
-              onModelSelectorOpen={onModelSelectorOpen}
-              onRetryModelProvider={onRetryModelProvider}
-              isRetryingModelProvider={isRetryingModelProvider}
-              disabled={disabled}
-              modeControl={modeControl}
-              modelSelectorServerId={modelSelectorServerId}
-              isCompactLayout={isCompactLayout}
-            />
-          </>
-        ) : null}
+        {profileEditor.element}
+        <ControlledAgentControls
+          targetKey={draftId}
+          provider={selectedProvider ?? ""}
+          modelSelectorProviders={modelSelectorProviders}
+          modelOptions={modelOptions}
+          selectedModelId={selectedModel}
+          onSelectModel={onSelectModel}
+          onSelectProviderAndModel={onSelectProviderAndModel}
+          isModelLoading={isAllModelsLoading}
+          agentProfiles={agentProfiles}
+          onApplyAgentProfile={agentProfiles?.applyProfile}
+          onEditAgentProfiles={handleEditAgentProfiles}
+          onCreateAgentProfile={profileActions.create}
+          onEditAgentProfile={profileActions.edit}
+          thinkingOptions={mappedThinkingOptions.length > 0 ? mappedThinkingOptions : undefined}
+          selectedThinkingOptionId={effectiveSelectedThinkingOption}
+          onSelectThinkingOption={onSelectThinkingOption}
+          optionControls={optionControls}
+          onDropdownClose={onDropdownClose}
+          onModelSelectorOpen={onModelSelectorOpen}
+          onRetryModelProvider={onRetryModelProvider}
+          isRetryingModelProvider={isRetryingModelProvider}
+          disabled={disabled}
+          modeControl={modeControl}
+          modelSelectorServerId={modelSelectorServerId}
+          isCompactLayout={isCompactLayout}
+        />
       </ComposerModelProvider>
     </ComposerAgentProvider>
   );
@@ -2599,7 +2590,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
   },
   modeIconBadge: {
-    ...toolbarSlot(),
+    ...toolbarSlot(theme),
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 0,

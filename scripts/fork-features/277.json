@@ -1,0 +1,5 @@
+{
+  "pr": 277,
+  "title": "feat(app): close button and one-line text on fork update error cards",
+  "tests": ["packages/app/src/fork-updates/model.test.ts"]
+}

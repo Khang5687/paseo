@@ -1,3 +1,4 @@
+import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { describe, expect, test } from "vitest";
 import type pino from "pino";
 import {
@@ -98,7 +99,10 @@ function makeProject(overrides?: Partial<ProjectPlacementPayload>): ProjectPlace
   };
 }
 
-function buildHarness(includesWorkspace?: AgentUpdatesServiceDeps["includesWorkspace"]) {
+function buildHarness(
+  includesWorkspace?: AgentUpdatesServiceDeps["includesWorkspace"],
+  hides?: AgentUpdatesServiceDeps["hides"],
+) {
   const emitted: SessionOutboundMessage[] = [];
   const workspaceUpdates: string[] = [];
   const queuedWorkspaceUpdates: Promise<void>[] = [];
@@ -116,6 +120,7 @@ function buildHarness(includesWorkspace?: AgentUpdatesServiceDeps["includesWorks
 
   const service = createAgentUpdatesService({
     includesWorkspace,
+    hides,
     emit: (message) => emitted.push(message),
     enrichAgentPayload: async (payload) => {
       if (enrichProjectedPayload) {
@@ -679,6 +684,21 @@ describe("subscription lifecycle", () => {
 
     h.service.clearSubscription("sub");
     expect(await h.service.includesLiveAgent(h.managed("matching"))).toBe(false);
+  });
+
+  test("a label filter that names a hidden chat gets no update about its subagents", async () => {
+    const labels = { [PARENT_AGENT_ID_LABEL]: "parent" };
+    for (const hidden of [false, true]) {
+      const h = buildHarness(undefined, (agentId) => hidden && agentId === "parent");
+      h.register(makeAgentPayload({ id: "child", workspaceId: "ws-1", labels }));
+      h.service.beginSubscription({ subscriptionId: "sub", filter: { labels } });
+      h.service.flushBootstrapped("sub");
+
+      await h.service.forwardLiveAgent(h.managed("child"));
+
+      expect(h.agentUpdates()).toHaveLength(hidden ? 0 : 1);
+      expect(await h.service.includesLiveAgent(h.managed("child"))).toBe(!hidden);
+    }
   });
 
   test("flushBootstrapped is a no-op for a stale subscription id", async () => {

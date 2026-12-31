@@ -42,7 +42,19 @@ export async function expectSheetAtSnap(page: Page, label: string): Promise<void
   await waitForSettledPosition(header);
 }
 
+/** A phone's header shows the switcher once there is a second tab beside the chat. */
+export async function expectOnlyChatOpen(page: Page): Promise<void> {
+  await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Switch tabs/ }).filter({ visible: true }),
+  ).toHaveCount(0);
+}
+
 export async function expectOpenTabCount(page: Page, count: number): Promise<void> {
+  if (count === 1) {
+    await expectOnlyChatOpen(page);
+    return;
+  }
   await expect(
     page.getByRole("button", { name: `Switch tabs (${count} open)` }).filter({ visible: true }),
   ).toBeVisible();

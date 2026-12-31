@@ -1,0 +1,5 @@
+{
+  "pr": 312,
+  "title": "fix(server): say in plain words that a chat has not started when asking it",
+  "tests": ["packages/server/src/server/agent/ask-agent.test.ts"]
+}

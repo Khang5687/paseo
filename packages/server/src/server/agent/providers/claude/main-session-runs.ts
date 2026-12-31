@@ -41,6 +41,8 @@ interface Run {
   openedBy: string | null;
   promptId: string | null;
   stopped: boolean;
+  /** The prompt's own entry while Claude has not said that this run answers it. */
+  guessed?: WaitingMessage;
 }
 
 /**
@@ -51,8 +53,10 @@ interface Run {
  * message it starts and finishes in command_lifecycle frames, so a prompt queued behind a wake-up,
  * or behind a run we stopped, never claims their output.
  *
- * Claude Code before 2.1.207 sends no lifecycle frames. There the newest prompt owns whatever Claude
- * does next, even when that is still a wake-up: Claude may have merged the prompt into it.
+ * Claude Code before 2.1.207 sends no lifecycle frames, and a newer one may wake up before it has
+ * sent any. Until then the newest prompt owns whatever Claude does next, even when that is still a
+ * wake-up: Claude may have merged the prompt into it. That guess is taken back when Claude only
+ * now queues the prompt, or when the run ends as the answer to a background notification.
  */
 export class ClaudeMainSessionRuns {
   /** Messages Claude has not started. SDK message ids are private to the Claude adapter. */
@@ -76,7 +80,8 @@ export class ClaudeMainSessionRuns {
   }
 
   markSent(messageId: string): void {
-    const message = this.waiting.get(messageId);
+    const guessed = this.run?.promptId === messageId ? this.run.guessed : undefined;
+    const message = this.waiting.get(messageId) ?? guessed;
     if (message) message.sent = true;
   }
 
@@ -132,6 +137,9 @@ export class ClaudeMainSessionRuns {
     const lifecycle = readClaudeCommandLifecycle(message);
     if (lifecycle) {
       this.announcesMessages = true;
+      if (lifecycle.state === "queued" && this.takeBackGuess(lifecycle.messageId)) {
+        return { owner: this.owner, startsMessage: false, autonomousTurn: "starts" };
+      }
       const owner = this.observeLifecycle(lifecycle);
       const startsMessage = lifecycle.state === "started";
       // Claude can read a prompt in the middle of a turn of its own, which is then over.
@@ -141,6 +149,10 @@ export class ClaudeMainSessionRuns {
     if (isIdleState(message)) {
       this.observeIdle();
       return { owner: this.owner, startsMessage: false, autonomousTurn: "ends" };
+    }
+    if (this.isNotificationResult(message)) {
+      if (this.run?.promptId) this.takeBackGuess(this.run.promptId);
+      return this.observeRun(message);
     }
     if (!this.announcesMessages && this.claimForNewestPrompt(message)) {
       const owner = this.owner;
@@ -203,10 +215,13 @@ export class ClaudeMainSessionRuns {
     const stopped = message?.stopped ?? false;
     if (!this.run) {
       this.run = { openedBy: messageId, promptId, stopped };
+    } else if (this.run.promptId === messageId) {
+      this.run.guessed = undefined;
     } else if (promptId) {
       // Claude merged the prompt into the run, and the rest of the run answers it.
       this.run.promptId = promptId;
       this.run.stopped = stopped;
+      this.run.guessed = undefined;
     }
     this.notifyIfSettled();
   }
@@ -233,11 +248,32 @@ export class ClaudeMainSessionRuns {
     const stoppedPrompt = failed ? prompts.find(([, waiting]) => waiting.stopped) : undefined;
     const claimant = stoppedPrompt ?? prompts.at(-1);
     if (!claimant) return false;
-    const [messageId, { stopped }] = claimant;
+    const [messageId, guessed] = claimant;
     this.waiting.delete(messageId);
-    this.run = { openedBy: messageId, promptId: messageId, stopped };
+    this.run = {
+      openedBy: messageId,
+      promptId: messageId,
+      stopped: guessed.stopped,
+      guessed,
+    };
     this.notifyIfSettled();
     return true;
+  }
+
+  /** The run turned out to be Claude's own, so the prompt waits again. */
+  private takeBackGuess(promptId: string): boolean {
+    const { run } = this;
+    if (!run?.guessed || run.promptId !== promptId || run.stopped) return false;
+    this.waiting.set(promptId, run.guessed);
+    this.run = { openedBy: null, promptId: null, stopped: false };
+    return true;
+  }
+
+  /** Claude's word on finished background work, unless it names one of our prompts as answered. */
+  private isNotificationResult(message: SDKMessage): boolean {
+    if (message.type !== "result" || message.origin?.kind !== "task-notification") return false;
+    const answers = message.user_message_uuid;
+    return !answers || (answers !== this.run?.promptId && !this.waiting.has(answers));
   }
 
   /**

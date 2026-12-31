@@ -1,0 +1,5 @@
+{
+  "pr": 697,
+  "title": "fix(app): the second tap of a double tap does not open the next pill",
+  "tests": ["packages/app/src/composer/pill-room.browser.test.tsx"]
+}

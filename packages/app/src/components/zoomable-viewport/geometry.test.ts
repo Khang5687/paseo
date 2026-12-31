@@ -3,10 +3,13 @@ import {
   FIT_TRANSFORM,
   canPanContent,
   clampTransform,
+  doubleTapContent,
   fitContentSize,
   isActivePinchUpdate,
   isPointInsideTransformedContent,
   panContent,
+  panePoint,
+  paneSize,
   zoomContentAtPoint,
 } from "./geometry";
 
@@ -84,6 +87,37 @@ describe("zoomable viewport geometry", () => {
         limits: { minScale: 1, maxScale: 8 },
       }),
     ).toEqual({ scale: 2, x: -200, y: 0 });
+  });
+
+  it("zooms in on a double tapped spot, and back out from any zoom", () => {
+    const input = {
+      scale: 2,
+      focalPoint: { x: 600, y: 300 },
+      fittedContent,
+      viewport,
+      limits: { minScale: 1, maxScale: 8 },
+    };
+    expect(doubleTapContent({ ...input, transform: FIT_TRANSFORM })).toEqual({
+      scale: 2,
+      x: -200,
+      y: 0,
+    });
+    expect(doubleTapContent({ ...input, transform: { scale: 1.3, x: 40, y: 0 } })).toEqual(
+      FIT_TRANSFORM,
+    );
+  });
+
+  it("gives both panes of a split canvas the same points", () => {
+    const row = paneSize(viewport, "row");
+    const column = paneSize(viewport, "column");
+    expect([row, column, paneSize(viewport)]).toEqual([
+      { width: 400, height: 600 },
+      { width: 800, height: 300 },
+      viewport,
+    ]);
+    expect(panePoint({ x: 100, y: 50 }, row, "row")).toEqual({ x: 100, y: 50 });
+    expect(panePoint({ x: 500, y: 50 }, row, "row")).toEqual({ x: 100, y: 50 });
+    expect(panePoint({ x: 500, y: 350 }, column, "column")).toEqual({ x: 500, y: 50 });
   });
 
   it("clamps panning to the scaled content edges", () => {

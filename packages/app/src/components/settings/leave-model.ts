@@ -7,6 +7,10 @@ export interface SettingsUnsavedChanges {
   title: string;
   message: string;
   confirmLabel: string;
+  /** Defaults to Cancel. */
+  cancelLabel?: string;
+  /** For edits kept outside the page: they are thrown away, whatever happens to the page next. */
+  onDiscard?: () => void;
 }
 
 export interface SettingsLeave {
@@ -65,7 +69,7 @@ const APPROVAL_BACKSTOP_MS = 2_000;
  * of these.
  */
 export function createLeaveModel(
-  confirm: (question: Omit<SettingsUnsavedChanges, "isDirty">) => Promise<boolean>,
+  confirm: (question: Omit<SettingsUnsavedChanges, "isDirty" | "onDiscard">) => Promise<boolean>,
 ): LeaveModel {
   let changes: SettingsUnsavedChanges | null = null;
   let isAsking = false;
@@ -96,8 +100,10 @@ export function createLeaveModel(
     if (!changes || isAsking) return false;
     isAsking = true;
     try {
-      const { title, message, confirmLabel } = changes;
-      return await confirm({ title, message, confirmLabel });
+      const { title, message, confirmLabel, cancelLabel, onDiscard } = changes;
+      const discard = await confirm({ title, message, confirmLabel, cancelLabel });
+      if (discard) onDiscard?.();
+      return discard;
     } finally {
       isAsking = false;
     }

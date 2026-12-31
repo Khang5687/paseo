@@ -23,6 +23,8 @@ function describeNotice(
       return { message: t("message.dictation.microphoneBusy"), variant: "warning" };
     case "saved_to_draft":
       return { message: t("message.dictation.savedToDraft"), variant: "info" };
+    case "question_closed":
+      return { message: t("message.dictation.questionClosed"), variant: "info" };
     case "interrupted":
       return { message: t("message.dictation.recordingInterrupted"), variant: "warning" };
     case "empty":

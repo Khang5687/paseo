@@ -35,6 +35,7 @@ import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { HostBadge } from "@/hosts/host-badge";
 import { useMobilePanelGestureRefs } from "@/mobile-panels/provider";
 import { useContentArea, useLeadingRegionLayout } from "@/shell-layout/provider";
+import { textLine } from "@/styles/text-line";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import { builtinSidebarNavIcon } from "@/sidebar-nav";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
@@ -619,7 +620,7 @@ const styles = StyleSheet.create((theme) => ({
   pillProjectName: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
     fontWeight: theme.fontWeight.medium,
     flexShrink: 1,
     minWidth: 0,

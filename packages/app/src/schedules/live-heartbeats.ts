@@ -145,6 +145,31 @@ export function useHasAgentHeartbeats(serverId: string, agentId: string): boolea
 }
 
 /**
+ * Whether the host has said which heartbeats it holds, or that it cannot. Until then a view may
+ * still gain a heartbeat, so it keeps the room it had.
+ */
+export function useAreHeartbeatsSettled(serverId: string): boolean {
+  const runtime = useHostRuntimeStore();
+  // COMPAT(liveHeartbeats): added in v0.23.0, remove fallback after 2027-06-26.
+  const useLegacyFallback = useHostFeatureAvailability(serverId, "liveHeartbeats") === false;
+  const store = useMemo(
+    () => (useLegacyFallback ? null : liveHeartbeatsStoreOf(serverId, runtime)),
+    [runtime, serverId, useLegacyFallback],
+  );
+  const getIsSettled = useCallback(() => {
+    const status = store?.getSnapshot()?.status;
+    return status === "ready" || status === "error";
+  }, [store]);
+  const isLiveSettled = useSyncExternalStore(
+    store?.subscribe ?? NO_SUBSCRIPTION,
+    getIsSettled,
+    getIsSettled,
+  );
+  const { loadState, isError } = useHostSchedules(serverId, { enabled: useLegacyFallback });
+  return useLegacyFallback ? loadState.status === "loaded" || isError : isLiveSettled;
+}
+
+/**
  * Live heartbeats for one agent on a host: reads the host-wide `LiveHeartbeatCollection`
  * (including pre-handshake `ReplicaCache` hydration) on capable hosts, and falls back to
  * `useHostSchedules` (`schedule/list`) only when the host is confirmed not to advertise

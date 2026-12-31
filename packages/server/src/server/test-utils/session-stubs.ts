@@ -33,6 +33,8 @@ import {
   GLOBAL_PROVIDER_SNAPSHOT_KEY,
   ProviderSnapshotManager,
 } from "../agent/provider-snapshot-manager.js";
+import { toAgentRow } from "../agent/agent-row.js";
+import type { AgentStorage, StoredAgentRecord } from "../agent/agent-storage.js";
 import type { SessionOptions } from "../session.js";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { asInternals, createStub } from "./class-mocks.js";
@@ -70,10 +72,38 @@ export function asAgentManager(stub: {
   });
 }
 
+/** The row reads of a storage whose stub lists whole records. */
+export function rowReadsFromRecordLists(
+  lists: () => Pick<AgentStorage, "listActive" | "listByWorkspaces">,
+): Pick<AgentStorage, "listRows" | "peek" | "readSearchableMessages"> {
+  const listed = new Map<string, StoredAgentRecord>();
+  return {
+    listRows: async (options) => {
+      const records = options?.workspaceIds
+        ? await lists().listByWorkspaces(options.workspaceIds, options)
+        : await lists().listActive(options);
+      for (const record of records) listed.set(record.id, record);
+      return records.map(toAgentRow);
+    },
+    peek: (agentId) => listed.get(agentId) ?? null,
+    readSearchableMessages: async (agentIds) =>
+      new Map(
+        agentIds.map((id) => [
+          id,
+          {
+            firstUserMessage: listed.get(id)?.firstUserMessage ?? null,
+            lastAssistantMessage: listed.get(id)?.lastAssistantMessage ?? null,
+          },
+        ]),
+      ),
+  };
+}
+
 export function asAgentStorage(stub: {
   [K in keyof SessionOptions["agentStorage"]]?: unknown;
 }): SessionOptions["agentStorage"] {
-  return createStub<SessionOptions["agentStorage"]>({
+  const storage: SessionOptions["agentStorage"] = createStub<SessionOptions["agentStorage"]>({
+    ...rowReadsFromRecordLists(() => storage),
     listAll: async () => [],
     listActive: async function (options) {
       return (await this.listAll()).filter(
@@ -95,6 +125,7 @@ export function asAgentStorage(stub: {
     onRecordChange: () => () => {},
     ...stub,
   });
+  return storage;
 }
 
 export function asDownloadTokenStore(): SessionOptions["downloadTokenStore"] {

@@ -8,6 +8,7 @@ import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { type StyleProp, Text, type TextStyle, View } from "react-native";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
+import { Button } from "@/components/ui/button";
 import {
   ALERT_ICON_SIZE,
   type AlertSize,
@@ -22,6 +23,12 @@ import { hexColorWithAlpha } from "@/utils/color";
 export type AlertVariant = "default" | "info" | "success" | "warning" | "error";
 export type { AlertSize };
 
+export interface AlertAction {
+  label: string;
+  onPress: () => void;
+  testID?: string;
+}
+
 export interface AlertProps {
   title?: string;
   description?: ReactNode;
@@ -30,9 +37,16 @@ export interface AlertProps {
   /** Leads the whole message instead of its first line: larger, and centred on all of its text. */
   icon?: LucideIcon;
   children?: ReactNode;
+  /** One small button beside the text. More than one go below it, as `children`. */
+  action?: AlertAction | null;
   /** Shows a close button. The owner of the message clears it. */
   onDismiss?: () => void;
   testID?: string;
+  /**
+   * "status" makes the box a polite live region: screen readers read its changes when idle
+   * instead of interrupting. Use it for progress lines whose text changes often.
+   */
+  role?: "alert" | "status";
 }
 
 const ThemedX = withUnistyles(X);
@@ -51,15 +65,14 @@ export function Alert({
   size = "md",
   icon: LeadingIcon,
   children,
+  action,
   onDismiss,
   testID,
+  role = "alert",
 }: AlertProps) {
   const { theme } = useUnistyles();
   const accentColor = resolveAccentColor(variant, theme);
-  const borderColor =
-    variant === "success" || !accentColor
-      ? theme.colors.border
-      : hexColorWithAlpha(accentColor, 0.5);
+  const borderColor = resolveBorderColor(variant, accentColor, theme);
 
   const sized = resolveSizeStyles(size);
   const containerStyle = [styles.container, sized.container, { borderColor }];
@@ -105,10 +118,21 @@ export function Alert({
   }
 
   return (
-    <View style={containerStyle} testID={testID} accessibilityRole="alert">
+    <View
+      style={containerStyle}
+      testID={testID}
+      {...(role === "status"
+        ? { role: "status" as const, accessibilityLiveRegion: "polite" as const }
+        : { accessibilityRole: "alert" as const })}
+    >
       <View style={[styles.lead, sized.lead]}>
         {leadIcon}
         {leadContent ? <View style={styles.leadText}>{leadContent}</View> : null}
+        {action ? (
+          <Button variant="outline" size="sm" onPress={action.onPress} testID={action.testID}>
+            {action.label}
+          </Button>
+        ) : null}
         {onDismiss ? (
           <AlertDismissButton
             onPress={onDismiss}
@@ -194,9 +218,19 @@ function resolveAccentColor(
 ): string | null {
   if (variant === "info") return theme.colors.palette.blue[300];
   if (variant === "success") return theme.colors.statusSuccess;
-  if (variant === "warning") return theme.colors.palette.amber[500];
-  if (variant === "error") return theme.colors.destructive;
+  if (variant === "warning") return theme.colors.statusWarning;
+  if (variant === "error") return theme.colors.statusDanger;
   return null;
+}
+
+function resolveBorderColor(
+  variant: AlertVariant,
+  accentColor: string | null,
+  theme: ReturnType<typeof useUnistyles>["theme"],
+): string {
+  return variant === "success" || !accentColor
+    ? theme.colors.border
+    : hexColorWithAlpha(accentColor, 0.5);
 }
 
 const styles = StyleSheet.create((theme) => {

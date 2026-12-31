@@ -5,8 +5,11 @@ import { useHostQuery } from "@/data/host-query";
 import { useAccessStatus } from "@/devices/access/use-access-status";
 import { useRelayPairing, type RelayEnabling } from "@/devices/use-relay-pairing";
 import { useHostRuntimeSnapshot } from "@/runtime/host-runtime";
-import { toErrorMessage } from "@/utils/error-messages";
-import type { InviteEndpoints } from "./invite-form-model";
+import {
+  inviteAccountErrorOf,
+  type InviteAccountError,
+  type InviteEndpoints,
+} from "./invite-form-model";
 
 /** A TCP listener is `host:port`; anything else (a socket path) has no address to share. */
 const TCP_ADDRESS = /^[^\s/]+:\d+$/;
@@ -49,7 +52,7 @@ export function useInviteEndpoints(serverId: string): {
   /** True once `currentAccountId` has been confirmed on the current connection. */
   accountCurrent: boolean;
   /** Set when the current connection failed to read the signed-in account. */
-  accountError: string | null;
+  accountError: InviteAccountError | null;
   /** Re-reads the signed-in account after a failed status check. */
   retryAccount: () => void;
   enableRelay: RelayEnabling;
@@ -93,10 +96,11 @@ export function useInviteEndpoints(serverId: string): {
     };
   }, [canExplainRelayOff, current, relayOffer, status, waitingOnRelay, waitingOnStatus]);
 
-  const accountError =
-    !accessQuery.isFetching && accessQuery.currentConnectionError !== null
-      ? toErrorMessage(accessQuery.currentConnectionError)
-      : null;
+  const failure = accessQuery.isFetching ? null : accessQuery.currentConnectionError;
+  const accountError = useMemo(
+    () => (failure === null ? null : inviteAccountErrorOf(failure)),
+    [failure],
+  );
   const accountCurrent = accessQuery.isCurrentConnection && accountError === null;
   const currentAccountId =
     accountError !== null ? null : (accessQuery.data?.currentAccount?.id ?? null);

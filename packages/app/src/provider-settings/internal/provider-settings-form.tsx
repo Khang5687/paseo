@@ -343,7 +343,7 @@ function DirectorySetting({
             autoCorrect={false}
             onChangeText={typePath}
             onSubmitEditing={onSubmit}
-            style={styles.dirBlock}
+            frameStyle={styles.dirBlock}
           />
         </View>
       ) : null}

@@ -10,19 +10,19 @@ import { renderSent, type Paint, type Pill } from "./presentation";
 // editor.
 //
 // The DOM reads back as the source: every child is either a text node holding a run of it, or a
-// pill that carries the run it stands for in `data-token-source`. Mapping a DOM range to source
-// offsets depends on that, so put nothing else between them. That includes the element
-// `withUnistyles` wraps around what it themes, so the whole text is themed from outside.
+// pill or `paintText` element that carries the run it stands for in `data-token-source`. Mapping a
+// DOM range to source offsets depends on that, so put nothing else between them. That includes the
+// element `withUnistyles` wraps around what it themes, so the whole text is themed from outside.
 
 /** Marks the element whose DOM reads back that way, apart from other message text. */
 const PROMPT_TEXT_DATASET = { ...MESSAGE_TEXT_DATASET, promptText: "true" };
 export const PROMPT_TEXT_SELECTOR = '[data-prompt-text="true"]';
 
 /** A run of plain text, or a pill at its offset, before the theme paints it. */
-type Run = string | { pill: Pill; start: number };
+type Run = { text: string; start: number } | { pill: Pill; start: number };
 
 const RUNS: Paint<Run> = {
-  text: (source) => source,
+  text: (text, start) => ({ text, start }),
   pill: (pill, start) => ({ pill, start }),
 };
 
@@ -32,10 +32,17 @@ type ThemedPromptProps = Omit<PromptTextProps, "style"> & {
   appearance: PillAppearance;
 };
 
-function PromptRuns({ source, prompt, textStyle, testID, appearance }: ThemedPromptProps) {
+function PromptRuns({
+  source,
+  prompt,
+  textStyle,
+  testID,
+  paintText,
+  appearance,
+}: ThemedPromptProps) {
   const runs = useMemo(() => renderSent(prompt, source, RUNS), [prompt, source]);
   const painted: ReactNode[] = runs.map((run) => {
-    if (typeof run === "string") return run;
+    if ("text" in run) return paintText ? paintText(run.text, run.start) : run.text;
     return <PillView key={run.start} surface="text" pill={run.pill} appearance={appearance} />;
   });
   return (

@@ -2,6 +2,23 @@ import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention
 import { i18n } from "@/i18n/i18next";
 import { isDaemonConnectionLostError } from "@/utils/daemon-connection-error";
 
+export function describeSendError(error: unknown, failedToSendMessage?: string): string {
+  // A lost connection reads as raw transport text ("Transport closed (code 1005)"), so say it in
+  // plain words. A message that never left (no "unknown" outcome) is not on the host; the text
+  // stays in the box. One that left may have run there, so its delivery is unconfirmed.
+  if (isDaemonConnectionLostError(error)) {
+    return error.outcome === "unknown"
+      ? i18n.t("composer.errors.sendConnectionLost")
+      : i18n.t("composer.errors.notSentHostReconnecting");
+  }
+  // The host's answer to a repeated send whose first try it cannot account for.
+  if (error instanceof Error && error.message === "agent_request_outcome_unknown") {
+    return i18n.t("composer.errors.sendConnectionLost");
+  }
+  if (error instanceof Error) return error.message;
+  return failedToSendMessage ?? i18n.t("composer.errors.failedToSend");
+}
+
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
 
 function collectManagedAttachmentIds(attachments: readonly unknown[]): string[] {
@@ -38,8 +55,19 @@ function collectManagedAttachmentIds(attachments: readonly unknown[]): string[] 
   return ids;
 }
 
+interface AgentInputDelivery<TAttachment> {
+  message: string;
+  /** `message` with the phone keyboard's last letter in it, once that is there. */
+  finalMessage?: Promise<string>;
+  attachments: TAttachment[];
+  /** Frees the box for the next message before this one's end: the to-send list has it. */
+  letGo: () => void;
+}
+
 export interface AgentInputSubmitActionInput<TAttachment> {
   message: string;
+  /** See `AgentInputDelivery`. */
+  finalMessage?: Promise<string>;
   attachments: TAttachment[];
   hasExternalContent?: boolean;
   allowEmptySubmit?: boolean;
@@ -48,11 +76,13 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   isAgentRunning: boolean;
   canSubmit: boolean;
   /** Resolves once the host has the message in its queue. */
-  queueMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
-  submitMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
+  queueMessage: (input: AgentInputDelivery<TAttachment>) => Promise<void>;
+  submitMessage: (input: AgentInputDelivery<TAttachment>) => Promise<void>;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
-  setUserInput: (text: string) => void;
-  setAttachments: (attachments: TAttachment[]) => void;
+  /** Empties the box: the message is on its way. */
+  clearInput: () => void;
+  /** Hands back a message that was not sent. The box may hold newer words, which stay. */
+  returnToInput: (input: { message: string; attachments: TAttachment[] }) => void;
   getDraftRevision: () => number;
   setSendError: (message: string | null) => void;
   setIsProcessing: (isProcessing: boolean) => void;
@@ -92,31 +122,41 @@ export async function submitAgentInput<TAttachment>(
   try {
     // Clear immediately so the submitted timeline row and composer state stay in sync.
     if (shouldClearOnSubmit) {
-      input.setUserInput("");
-      input.setAttachments([]);
+      input.clearInput();
     }
     const submittedRevision = shouldClearOnSubmit ? input.getDraftRevision() : null;
     input.setSendError(null);
     input.setIsProcessing(true);
+    // Once: by the end of this send the box may be busy with another.
+    let isHeld = true;
+    const letGo = () => {
+      if (isHeld) input.setIsProcessing(false);
+      isHeld = false;
+    };
 
     try {
       const deliver = shouldQueue ? input.queueMessage : input.submitMessage;
-      await deliver({ message: trimmedMessage, attachments });
+      await deliver({
+        message: trimmedMessage,
+        finalMessage: input.finalMessage,
+        attachments,
+        letGo,
+      });
       if (!shouldClearOnSubmit || input.getDraftRevision() === submittedRevision) {
         input.clearDraft("sent");
       }
-      input.setIsProcessing(false);
+      letGo();
       return shouldQueue ? "queued" : "submitted";
     } catch (error) {
       input.onSubmitError?.(error);
-      if (shouldClearOnSubmit && input.getDraftRevision() === submittedRevision) {
-        input.setUserInput(trimmedMessage);
-        input.setAttachments(attachments);
+      if (shouldClearOnSubmit) {
+        const message = (await input.finalMessage) ?? trimmedMessage;
+        input.returnToInput({ message, attachments });
       }
       if (!(error instanceof SubmitErrorShownByCaller)) {
         input.setSendError(describeSendError(error, input.failedToSendMessage));
       }
-      input.setIsProcessing(false);
+      letGo();
       return "failed";
     }
   } finally {
@@ -125,18 +165,8 @@ export async function submitAgentInput<TAttachment>(
     }
   }
 }
-
 /**
  * A rejection whose message the caller already shows through the composer's `error` prop. The
  * composer restores the draft and keeps no copy of the message.
  */
 export class SubmitErrorShownByCaller extends Error {}
-
-function describeSendError(error: unknown, fallback?: string): string {
-  if (isDaemonConnectionLostError(error)) {
-    return i18n.t("composer.errors.sendConnectionLost");
-  }
-  return error instanceof Error
-    ? error.message
-    : (fallback ?? i18n.t("composer.errors.failedToSend"));
-}

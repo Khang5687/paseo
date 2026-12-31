@@ -587,6 +587,28 @@ describe("workspace registries", () => {
     expect(await workspaceRegistry.listAll()).toEqual([]);
   });
 
+  test("loads a workspace record that still carries the removed settledAt field", async () => {
+    // Daemons that shipped the Settle feature wrote `settledAt` on workspace records.
+    const filePath = path.join(tmpDir, "projects", "workspaces.v2.json");
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    const record = createPersistedWorkspaceRecord({
+      workspaceId: "/tmp/repo",
+      projectId: "remote:github.com/acme/repo",
+      cwd: "/tmp/repo",
+      kind: "local_checkout",
+      displayName: "main",
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+    });
+    await writeJsonFileAtomic(filePath, [{ ...record, settledAt: "2026-03-02T00:00:00.000Z" }]);
+
+    await workspaceRegistry.initialize();
+
+    expect(await workspaceRegistry.get("/tmp/repo")).toEqual(record);
+    await workspaceRegistry.update("/tmp/repo", (current) => ({ ...current, title: "Renamed" }));
+    expect(await workspaceRegistry.get("/tmp/repo")).toEqual({ ...record, title: "Renamed" });
+  });
+
   test("an update that changes nothing writes nothing and notifies no one", async () => {
     let writes = 0;
     let queries = 0;
@@ -1173,6 +1195,35 @@ describe("workspace registry in paseo.db", () => {
     expect(ids(await registry.listArchived({ workspaceId: "wks_active", limit: 10 }))).toEqual([]);
   });
 
+  test("names the projects of many workspaces in one query, without their records", async () => {
+    const queries: string[] = [];
+    const registry = open(
+      interceptDatabase(database, { onQuery: (query) => queries.push(query.sql) }),
+    );
+    await registry.upsert(workspace("wks_active", { projectId: "prj_a" }));
+    await registry.upsert(
+      workspace("wks_archived", { projectId: "prj_b", archivedAt: "2026-07-01T00:00:00.000Z" }),
+    );
+    await registry.upsert(workspace("wks_projectless", { projectId: null }));
+    await registry.upsert(workspace("wks_unasked"));
+    queries.length = 0;
+
+    const projects = await registry.listProjectIds([
+      "wks_active",
+      "wks_archived",
+      "wks_projectless",
+      "wks_unknown",
+    ]);
+
+    expect(Object.fromEntries(projects)).toEqual({
+      wks_active: "prj_a",
+      wks_archived: "prj_b",
+      wks_projectless: null,
+    });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).not.toContain("record_json");
+  });
+
   test("finds workspaces by the spelling of their directory or checkout root", async () => {
     const registry = open();
     await registry.upsert(workspace("wks_cwd", { cwd: "/Code/App" }));
@@ -1586,6 +1637,27 @@ describe("workspace registry import from JSON", () => {
     expect(read(`${v2Path}.migrated`)).toBe(v2);
     expect(read(`${v1Path}.migrated`)).toBe(v1);
     expectTombstone("workspaces.v2.json.migrated");
+  });
+
+  test("a power cut right after the file is put away keeps the workspaces", async () => {
+    writeLegacy(v2Path, [active, archived]);
+    const live = openTestWorkspaceDatabase(path.join(home, "paseo.db"));
+    await open(live).initialize();
+    // A power cut can lose the write-ahead log, never what a checkpoint wrote to the file.
+    copyFileSync(path.join(home, "paseo.db"), path.join(home, "after.db"));
+    live.close();
+
+    const after = openTestWorkspaceDatabase(path.join(home, "after.db"));
+    try {
+      const restarted = open(after);
+      await restarted.initialize();
+      expect((await restarted.listAll()).map((record) => record.workspaceId).sort()).toEqual([
+        "wks_active",
+        "wks_archived",
+      ]);
+    } finally {
+      after.close();
+    }
   });
 
   test("writes the tombstone a crash interrupted after the rename", async () => {

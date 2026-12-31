@@ -1341,6 +1341,169 @@ const ru: McpServerStrings = {
   },
 };
 
+const vi: McpServerStrings = {
+  title: "MCP Server",
+  unavailable: "Hãy kết nối với máy chủ này để đổi cài đặt MCP Server.",
+  unsupported: "Hãy cập nhật máy chủ này để chạy MCP Server.",
+  loadFailed: "Không tải được MCP Server: {{message}}",
+  server: {
+    section: "Máy chủ",
+    enable: "Bật MCP Server",
+    enableHint: "Cho dùng công cụ Paseo qua HTTP tại /mcp trên máy chủ này",
+    statusListening: "Đang chạy",
+    statusStopped: "Đã dừng",
+    saveFailed: "Không lưu được: {{message}}",
+  },
+  urls: {
+    section: "Địa chỉ URL",
+    network: "Mạng này",
+    local: "Máy tính này",
+    none: "Bật MCP Server để có địa chỉ URL",
+    tunnel: "Đường hầm",
+    tunnelHint: "Địa chỉ HTTPS công khai cho ứng dụng trên đám mây",
+    tunnelAdd: "Thêm đường hầm",
+    tunnelRequiresAuth: "Bật Bearer token hoặc OAuth để dùng đường hầm",
+    tunnelConnecting: "Đang kết nối...",
+    tunnelReconnecting: "Đang kết nối lại...",
+    tunnelOpensWhenOn: "{{provider}} · Mở khi bật MCP Server",
+    tunnelEphemeral: "{{provider}} · Đổi mỗi khi khởi động lại",
+    tunnelFailed: "Không mở được đường hầm",
+    tunnelStop: "Dừng đường hầm",
+    tunnelActions: "Thao tác với đường hầm",
+    customUrl: "URL riêng",
+    customUrlHint: "Địa chỉ HTTPS của bạn chuyển tiếp về máy chủ này, ví dụ một reverse proxy",
+    customUrlAdd: "Thêm URL riêng",
+    customUrlEdit: "Sửa",
+    customUrlRemove: "Xóa",
+    customUrlActions: "Thao tác với URL riêng",
+    customUrlPlaceholder: "https://mcp.example.com",
+  },
+  guides: {
+    section: "Hướng dẫn cài đặt",
+    none: "Bật MCP Server để xem các bước cài đặt",
+    connect: "Kết nối ứng dụng",
+    connectHint: "Các bước cho Claude, ChatGPT, Claude Code, Codex, Cursor và nhiều ứng dụng khác",
+  },
+  auth: {
+    section: "Xác thực",
+    bearerTokens: "Bearer token",
+    bearerTokensHint: "Cho ứng dụng bạn đưa token, như Claude Code, Codex và Cursor",
+    oauth: "OAuth",
+    oauthHint: "Cho ứng dụng tự đăng nhập, như Claude và ChatGPT",
+    oauthActions: "Thao tác với OAuth",
+    lastWayInHint: "Cần có khi đang đặt đường hầm. Bật cách còn lại hoặc dừng đường hầm trước.",
+    noAuthTitle: "Bearer token và OAuth đang tắt",
+    noAuthDescription:
+      "Mọi ứng dụng tới được địa chỉ MCP đều có quyền mặc định bên dưới. Token và lượt đăng nhập liệt kê ở đây có hiệu lực lại khi bạn bật một trong hai cách.",
+    defaultAccess: "Quyền mặc định",
+    defaultAccessNone: "Không (không có công cụ)",
+    defaultAccessNoneHint: "Không có công cụ nào cho tới khi bạn chọn mức quyền",
+    defaultAccessCustom: "Tùy chỉnh",
+  },
+  access: {
+    empty: "Chưa có token hay lượt đăng nhập nào.",
+    lastUsed: "Dùng lần cuối {{time}}",
+    neverUsed: "Chưa dùng",
+    revoke: "Thu hồi",
+    revokeTitle: "Thu hồi {{label}}?",
+    revokeMessage: "{{label}} mất quyền ngay lập tức.",
+    revokeFailed: "Không thu hồi được: {{message}}",
+    createToken: "Tạo token",
+    createTokenHint: "Cho một ứng dụng hoặc script, với quyền riêng",
+    signedIn: "Đã đăng nhập",
+    createCode: "Tạo mã chấp thuận",
+    createCodeHint: "Chấp thuận một lượt đăng nhập trên trang trình duyệt của nó",
+    waiting: "Đang chờ chấp thuận",
+    waitingHint: "Trả về {{host}} · Mã {{code}}",
+    review: "Xem xét",
+    loadFailed: "Không tải được token và lượt đăng nhập: {{message}}",
+  },
+  presets: {
+    label: "Quyền",
+    read: "Chỉ đọc",
+    orchestrate: "Điều phối",
+    full: "Toàn quyền",
+    readHint: "Xem được máy chủ, workspace và agent.",
+    orchestrateHint: "Còn khởi chạy agent và gửi prompt cho chúng.",
+    fullHint: "Còn tạo, lưu trữ workspace và quản lý lịch chạy.",
+  },
+  token: {
+    title: "Tạo token",
+    name: "Tên",
+    namePlaceholder: "Ứng dụng của tôi",
+    create: "Tạo token",
+    copyNow: "Hãy sao chép token ngay. Paseo chỉ giữ dấu vân tay và không hiện lại được.",
+    failed: "Không tạo được token: {{message}}",
+  },
+  approval: {
+    title: "Chấp thuận đăng nhập",
+    description: "{{app}} muốn dùng công cụ Paseo trên {{host}}.",
+    returnsTo: "Trả về",
+    codeHint: "Chỉ chấp thuận nếu trang đăng nhập hiện đúng mã này.",
+    approve: "Chấp thuận",
+    deny: "Từ chối",
+    failed: "Không trả lời được lượt đăng nhập: {{message}}",
+  },
+  code: {
+    title: "Tạo mã chấp thuận",
+    hint: "Nhập mã trên trang đăng nhập, ở mục Enter an approval code. Mã dùng được một lần và hết hạn sau 10 phút.",
+    create: "Tạo mã",
+    failed: "Không tạo được mã: {{message}}",
+  },
+  connect: {
+    title: "Kết nối ứng dụng",
+    other: "Ứng dụng MCP khác",
+    url: "Địa chỉ MCP",
+    config: "Cài đặt",
+    noAuthNotice: "Bearer token và OAuth đang tắt. Ai tới được địa chỉ này đều có quyền mặc định.",
+    message: "Tin nhắn",
+    open: "Mở {{app}}",
+    docs: "Tài liệu MCP của {{app}}",
+    needsPublic: "{{app}} kết nối từ internet. Hãy thêm đường hầm hoặc URL riêng trước.",
+    needsSignIn: "{{app}} không gửi được token. Hãy bật OAuth trước.",
+    needsHostUpdate: "Hãy cập nhật máy chủ này để {{app}} đăng nhập được.",
+    tokenSteps: {
+      hermes:
+        "Tạo token bên dưới.\nThêm phần cài đặt bên dưới vào ~/.hermes/config.yaml.\nTrong Hermes, chạy /reload mcp hoặc mở phiên mới.",
+      openclaw: "Tạo token bên dưới.\nChạy lệnh bên dưới để lưu Paseo cùng token.",
+      "claude-code": "Tạo token bên dưới.\nChạy lệnh bên dưới trong terminal.",
+      codex:
+        "Tạo token bên dưới.\nChạy các lệnh bên dưới trong terminal.\nCodex đọc token từ PASEO_MCP_TOKEN khi khởi động, nên hãy đặt cả biến này trong shell profile.",
+      cursor: "Tạo token bên dưới.\nThêm phần cài đặt bên dưới vào ~/.cursor/mcp.json.",
+      other:
+        "Tạo token bên dưới.\nThêm một MCP server từ xa với địa chỉ MCP, và gửi token trong header Authorization dạng Bearer <token>.",
+    },
+    signInSteps: {
+      hermes:
+        "Thêm phần cài đặt bên dưới vào ~/.hermes/config.yaml.\nChạy hermes mcp login paseo trong terminal, rồi chấp thuận đăng nhập trong Paseo.\nTrong Hermes, chạy /reload mcp hoặc mở phiên mới.",
+      claude: "Chọn Mở Claude, rồi Add.\nChọn Connect, rồi chấp thuận đăng nhập trong Paseo.",
+      chatgpt:
+        "Sao chép địa chỉ MCP, rồi chọn Mở ChatGPT.\nChọn +, rồi Add custom MCP server. Dán địa chỉ và chọn OAuth.\nTạo nó dưới dạng plugin, cài đặt, rồi chấp thuận đăng nhập trong Paseo.",
+      poke: "Chọn Mở Poke, rồi thêm tích hợp.\nChấp thuận đăng nhập trong Paseo.",
+      grok: "Sao chép tin nhắn, rồi chọn Mở Grok Bot.\nGửi tin nhắn cho một Grok Bot của bạn, rồi chấp thuận đăng nhập trong Paseo.\nMọi Grok Bot của bạn dùng chung kết nối này.",
+      "claude-code":
+        "Chạy lệnh bên dưới trong terminal.\nTrong Claude Code, chạy /mcp, chọn paseo và đăng nhập.\nChấp thuận đăng nhập trong Paseo.",
+      cursor:
+        "Thêm phần cài đặt bên dưới vào ~/.cursor/mcp.json.\nTrong cài đặt MCP của Cursor, đăng nhập vào paseo.\nChấp thuận đăng nhập trong Paseo.",
+      openclaw:
+        "Chạy các lệnh ở nơi OpenClaw chạy.\nChấp thuận đăng nhập trong Paseo khi trang đăng nhập mở ra.",
+      codex:
+        "Chạy các lệnh bên dưới trong terminal.\nLệnh đăng nhập mở trình duyệt. Đăng nhập ở đó, rồi chấp thuận trong Paseo.",
+      other:
+        "Thêm một MCP server từ xa với địa chỉ MCP.\nĐăng nhập khi ứng dụng hỏi, rồi chấp thuận đăng nhập trong Paseo.",
+    },
+    noAuthSteps: {
+      hermes:
+        "Thêm phần cài đặt bên dưới vào ~/.hermes/config.yaml.\nTrong Hermes, chạy /reload mcp hoặc mở phiên mới.",
+      openclaw: "Chạy lệnh bên dưới để lưu Paseo.",
+      "claude-code": "Chạy lệnh bên dưới trong terminal.",
+      codex: "Chạy lệnh bên dưới trong terminal.",
+      cursor: "Thêm phần cài đặt bên dưới vào ~/.cursor/mcp.json.",
+      other: "Thêm một MCP server từ xa với địa chỉ MCP.",
+    },
+  },
+};
+
 const zhCN: McpServerStrings = {
   title: "MCP 服务器",
   unavailable: "连接到此主机后才能更改 MCP 服务器。",
@@ -1503,7 +1666,7 @@ const zhCN: McpServerStrings = {
 };
 
 export const mcpServer: Record<
-  "en" | "ar" | "es" | "fr" | "ja" | "ko" | "pt-BR" | "ru" | "zh-CN",
+  "en" | "ar" | "es" | "fr" | "ja" | "ko" | "pt-BR" | "ru" | "vi" | "zh-CN",
   McpServerStrings
 > = {
   en,
@@ -1514,5 +1677,6 @@ export const mcpServer: Record<
   ko,
   "pt-BR": ptBR,
   ru,
+  vi,
   "zh-CN": zhCN,
 };

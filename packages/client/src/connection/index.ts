@@ -142,6 +142,8 @@ export const DEFAULT_CLIENT_CAPABILITIES = {
   [CLIENT_CAPS.agentActiveTurnBehaviors]: true,
   [CLIENT_CAPS.terminalChunkedReplay]: true,
   [CLIENT_CAPS.binaryChunkingV1]: true,
+  [CLIENT_CAPS.backgroundOutput]: true,
+  [CLIENT_CAPS.messageProgress]: true,
   [CLIENT_CAPS.helloRejection]: true,
   [CLIENT_CAPS.evolvableHelloRejection]: true,
   [CLIENT_CAPS.ownedSubscriptions]: true,
@@ -167,6 +169,8 @@ export const DEFAULT_CLIENT_CAPABILITIES = {
   [CLIENT_CAPS.backgroundAgents]: true,
   [CLIENT_CAPS.explicitEventSubscriptions]: true,
   [CLIENT_CAPS.workspaceWaitingStatus]: true,
+  [CLIENT_CAPS.accessServiceAccounts]: true,
+  [CLIENT_CAPS.compactionOutcomes]: true,
   // A client sends the password it was given on every connection.
   [CLIENT_CAPS.keepsHostPassword]: true,
   // COMPAT(projectlessWorkspaces): opt-in per consumer, since a workspace may then have no project.

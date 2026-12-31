@@ -242,10 +242,8 @@ export function createArchivedAgentSource(
 
     onGone(listener) {
       const reported = new Set<string>();
-      let sessions = useSessionStore.getState().sessions;
-      return useSessionStore.subscribe((state) => {
-        if (state.sessions === sessions) return;
-        sessions = state.sessions;
+      return useSessionStore.subscribe((state, previous) => {
+        if (state.sessions === previous.sessions) return;
         for (const [key, agent] of emitted) {
           if (reported.has(key) || !isUnarchived(agent)) continue;
           reported.add(key);

@@ -1,0 +1,5 @@
+{
+  "pr": 722,
+  "title": "perf(app): follow a growing reply without drawing the window twice",
+  "tests": ["packages/app/src/agent-stream/strategy-web.browser.test.tsx"]
+}

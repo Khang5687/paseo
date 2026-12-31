@@ -2,6 +2,7 @@ import { createInstance, type BackendModule } from "i18next";
 import { initReactI18next } from "react-i18next";
 import { observeI18nInit } from "./init";
 import type { SupportedLocale } from "./locales";
+import { rememberPlainTranslations } from "./plain-translations";
 import { en } from "./resources/en";
 
 // English is the bundled fallback. Every other locale sits behind a literal dynamic
@@ -15,6 +16,7 @@ const localeLoaders: Record<Exclude<SupportedLocale, "en">, () => Promise<object
   ko: async () => (await import("./resources/ko")).ko,
   "pt-BR": async () => (await import("./resources/pt-BR")).ptBR,
   ru: async () => (await import("./resources/ru")).ru,
+  vi: async () => (await import("./resources/vi")).vi,
   "zh-CN": async () => (await import("./resources/zh-CN")).zhCN,
 };
 
@@ -53,6 +55,8 @@ observeI18nInit(
       },
     }),
 );
+
+rememberPlainTranslations(i18n);
 
 // The app loads a locale itself before selecting it. i18next remembers a failed backend read for
 // the life of the page, so going through it would make one dropped download permanent. A bundle
