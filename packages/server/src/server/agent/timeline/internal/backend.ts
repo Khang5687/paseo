@@ -319,8 +319,8 @@ export interface AgentTimelineBackend {
   /** The text of the earliest active user message, or null when there is none. */
   firstUserMessage(scope: TimelineScope): MaybePromise<string | null>;
   /**
-   * Hands every active assistant message to `visit`, newest first, until it returns true. `visit`
-   * runs inside the read, so it must not await.
+   * Hands every active assistant message to `visit`, newest first, until it returns true. A long
+   * chat is read in short batches with a turn of the event loop between them. `visit` must not await.
    */
   scanAssistantMessagesNewestFirst(
     scope: TimelineScope,
