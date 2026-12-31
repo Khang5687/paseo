@@ -7,6 +7,7 @@ import { isQuestionHeld, type QuestionHoldLine } from "@getpaseo/protocol/questi
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { ElsewhereQuestionsContext, type ElsewhereQuestionMark } from "./elsewhere-line";
+import { TapReplyTextContext, useTapReplyText } from "./question-tap";
 import { QuestionJumpContext } from "./withdrawn-line";
 
 /**
@@ -30,25 +31,32 @@ export function useHeldQuestionLabels(
 }
 
 /**
- * The chat's question contexts in one element: the withdraw line's jump, the held labels and the
- * lines asked in another chat.
+ * The chat's question contexts in one element: the withdraw line's jump, the held labels, the
+ * lines asked in another chat, and the tap that opens a question's card.
  */
 export function ChatQuestionsProvider({
   jumpToQuestion,
   heldLabels,
   elsewhere,
+  serverId,
+  agentId,
   children,
 }: {
   jumpToQuestion: (label: string) => void;
   heldLabels: ReadonlySet<string> | null;
   elsewhere: ReadonlyMap<string, ElsewhereQuestionMark> | null;
+  serverId: string;
+  agentId: string;
   children: ReactNode;
 }): ReactElement {
+  const tapReplyText = useTapReplyText(serverId, agentId);
   return (
     <QuestionJumpContext.Provider value={jumpToQuestion}>
       <HeldQuestionsContext.Provider value={heldLabels}>
         <ElsewhereQuestionsContext.Provider value={elsewhere}>
-          {children}
+          <TapReplyTextContext.Provider value={tapReplyText}>
+            {children}
+          </TapReplyTextContext.Provider>
         </ElsewhereQuestionsContext.Provider>
       </HeldQuestionsContext.Provider>
     </QuestionJumpContext.Provider>

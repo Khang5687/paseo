@@ -187,6 +187,115 @@ test.describe("phone width", () => {
   });
 });
 
+const ONE_QUESTION_REPLY = QUESTIONS_REPLY.split("\n---\n")[0];
+
+interface TextSizes {
+  uiBaseFontSize: number;
+  contentFontSize: number;
+}
+
+function setTextSizes(page: Page, sizes: TextSizes): Promise<void> {
+  return page.addInitScript((wanted) => {
+    const key = "@paseo:app-settings";
+    const settings = JSON.parse(localStorage.getItem(key) ?? "{}");
+    localStorage.setItem(key, JSON.stringify({ ...settings, ...wanted }));
+  }, sizes);
+}
+
+/** The card stands right under the list's top edge. */
+async function expectCardAtTop(page: Page, questionId: string) {
+  const list = page.getByTestId("open-questions-panel-scroll");
+  const card = page.getByTestId(`open-question-${questionId}`);
+  await expect
+    .poll(async () => {
+      const [listBox, cardBox] = await Promise.all([list.boundingBox(), card.boundingBox()]);
+      return listBox && cardBox ? Math.round(cardBox.y - listBox.y) : null;
+    })
+    .toBe(8);
+}
+
+/** How high the button is to a finger: with the room around it that takes a press too. */
+function pressHeight(button: Element): number {
+  const boxes = [button, ...button.children].map((part) => part.getBoundingClientRect());
+  const bottom = Math.max(...boxes.map((box) => box.bottom));
+  return bottom - Math.min(...boxes.map((box) => box.top));
+}
+
+// The app's sizes on a phone, and big ones (docs/qa.md).
+for (const sizes of [
+  { uiBaseFontSize: 15, contentFontSize: 16 },
+  { uiBaseFontSize: 18, contentFontSize: 18 },
+]) {
+  test.describe(`phone width, three helps, text size ${sizes.uiBaseFontSize}`, () => {
+    test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
+
+    test("a tap on a question opens its card, and the count goes on to the next open one", async ({
+      page,
+    }) => {
+      await setTextSizes(page, sizes);
+      const workspace = await seedMockAgentWorkspace({
+        repoPrefix: "open-questions-tapped-",
+        title: "Questions tapped",
+        initialPrompt: "Plan it all.",
+        featureValues: { mockAssistantResponses: [MANY_QUESTIONS_REPLY] },
+      });
+      try {
+        await workspace.client.waitForFinish(workspace.agentId, 30_000);
+        await openAgentRoute(page, workspace);
+        await expect(page.getByTestId("open-questions-pill")).toBeVisible({ timeout: 30_000 });
+
+        await page.getByTestId("assistant-message").getByText("Part 4", { exact: true }).tap();
+        await waitForSettledRow(page.getByTestId("open-questions-send"));
+        await expectCardAtTop(page, "Q203");
+        await page.screenshot({ path: test.info().outputPath("chat-to-card.png") });
+
+        await page.getByTestId("open-question-Q204-pick").tap();
+        const next = page.getByTestId("open-questions-next-open");
+        await expect(next).toHaveText(`${MANY - 1} stay open`);
+        expect(await next.evaluate(pressHeight)).toBeGreaterThanOrEqual(44);
+        await next.tap();
+        await expectCardAtTop(page, "Q205");
+        await page.screenshot({ path: test.info().outputPath("next-open.png") });
+      } finally {
+        await workspace.cleanup();
+      }
+    });
+
+    test("one open question takes one tap, and its words in the chat do nothing after", async ({
+      page,
+    }) => {
+      await setTextSizes(page, sizes);
+      const workspace = await seedMockAgentWorkspace({
+        repoPrefix: "open-questions-one-",
+        title: "One question",
+        initialPrompt: "Plan the sidebar.",
+        featureValues: { mockAssistantResponses: [ONE_QUESTION_REPLY, "Thanks, building now."] },
+      });
+      try {
+        await workspace.client.waitForFinish(workspace.agentId, 30_000);
+        await openAgentRoute(page, workspace);
+        await expect(page.getByTestId("open-questions-pill")).toBeVisible({ timeout: 30_000 });
+        await tapQuestionsPill(page);
+        const send = page.getByTestId("open-questions-send");
+        await expect(send).toHaveText("Send the pick");
+        await page.screenshot({ path: test.info().outputPath("one-question.png") });
+        await send.tap();
+        await expect(
+          page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" }),
+        ).toContainText('go with the agent\'s pick "square icons with the project letter"');
+        await expect(page.getByTestId("open-questions-pill")).toHaveCount(0, { timeout: 30_000 });
+
+        await page.getByTestId("assistant-message").getByText("Strip icons", { exact: true }).tap();
+        // Longer than a tap waits for a second one.
+        await page.waitForTimeout(500);
+        await expect(page.getByTestId("open-questions-panel")).toHaveCount(0);
+      } finally {
+        await workspace.cleanup();
+      }
+    });
+  });
+}
+
 test.describe("phone width, All picks", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

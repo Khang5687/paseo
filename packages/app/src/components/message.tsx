@@ -25,6 +25,8 @@ import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { ReplyPicturesProvider } from "@/markup/reply-pictures";
 import { MarkdownBlockStack } from "@/components/markdown/block-stack";
 import { splitQuestionLines } from "@/questions/question-lines";
+import { useQuestionTap } from "@/questions/use-question-tap";
+import { MarkdownTextPressContext } from "@/components/markdown/text-press";
 import { AnsweredQuestionLine } from "@/questions/answered-line";
 import { HeldQuestionLines, HeldQuestionsContext, HeldQuestionTag } from "@/questions/held-line";
 import { WithdrawnQuestionLines } from "@/questions/withdrawn-line";
@@ -1520,58 +1522,62 @@ export const AssistantMessage = memo(function AssistantMessage({
     />
   );
   const split = segments.some((segment) => segment.kind !== "markdown") ? segments : null;
+  const questionTap = useQuestionTap(revealedMessage);
   return (
     <View
+      ref={questionTap.ref}
       testID="assistant-message"
       dataSet={revealDataSet}
       style={assistantContainerStyle}
       onLayout={measureMessage}
     >
-      <ReplyPicturesProvider>
-        {split ? (
-          <MarkdownBlockStack>
-            {split.map((segment, index) => {
-              switch (segment.kind) {
-                case "markdown":
-                  return renderMarkdown(segment.text, `markdown-${index}`);
-                case "withdrawn":
-                  return (
-                    <WithdrawnQuestionLines
-                      key={`withdrawn-${segment.questions.map((question) => question.label).join("-")}`}
-                      questions={segment.questions}
-                    />
-                  );
-                case "held":
-                  return (
-                    <HeldQuestionLines
-                      key={`held-${segment.holds.map((hold) => hold.labels.join("-")).join("_")}`}
-                      holds={segment.holds}
-                    />
-                  );
-                case "answered":
-                  return (
-                    <AnsweredQuestionLine
-                      key={`answered-${segment.labels.join("-")}`}
-                      labels={segment.labels}
-                    />
-                  );
-                case "heldTag":
-                  return (
-                    <HeldQuestionTag key={`held-tag-${segment.label}`} label={segment.label} />
-                  );
-                case "elsewhere": {
-                  const mark = elsewhere?.get(segment.line);
-                  return mark ? (
-                    <ElsewhereQuestionLine key={`elsewhere-${segment.line}`} mark={mark} />
-                  ) : null;
+      <MarkdownTextPressContext.Provider value={questionTap.onTextPress}>
+        <ReplyPicturesProvider>
+          {split ? (
+            <MarkdownBlockStack>
+              {split.map((segment, index) => {
+                switch (segment.kind) {
+                  case "markdown":
+                    return renderMarkdown(segment.text, `markdown-${index}`);
+                  case "withdrawn":
+                    return (
+                      <WithdrawnQuestionLines
+                        key={`withdrawn-${segment.questions.map((question) => question.label).join("-")}`}
+                        questions={segment.questions}
+                      />
+                    );
+                  case "held":
+                    return (
+                      <HeldQuestionLines
+                        key={`held-${segment.holds.map((hold) => hold.labels.join("-")).join("_")}`}
+                        holds={segment.holds}
+                      />
+                    );
+                  case "answered":
+                    return (
+                      <AnsweredQuestionLine
+                        key={`answered-${segment.labels.join("-")}`}
+                        labels={segment.labels}
+                      />
+                    );
+                  case "heldTag":
+                    return (
+                      <HeldQuestionTag key={`held-tag-${segment.label}`} label={segment.label} />
+                    );
+                  case "elsewhere": {
+                    const mark = elsewhere?.get(segment.line);
+                    return mark ? (
+                      <ElsewhereQuestionLine key={`elsewhere-${segment.line}`} mark={mark} />
+                    ) : null;
+                  }
                 }
-              }
-            })}
-          </MarkdownBlockStack>
-        ) : (
-          renderMarkdown(revealedMessage)
-        )}
-      </ReplyPicturesProvider>
+              })}
+            </MarkdownBlockStack>
+          ) : (
+            renderMarkdown(revealedMessage)
+          )}
+        </ReplyPicturesProvider>
+      </MarkdownTextPressContext.Provider>
       {renderedMessage.capped && phase === "complete" ? (
         <Text
           testID="assistant-message-capped-notice"
