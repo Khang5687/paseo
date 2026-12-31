@@ -72,6 +72,37 @@ async function fetchPages(fetchPage) {
   return entries;
 }
 
+/**
+ * Ask in stages, cheapest first: agents and workspaces, then idle agents' queues, then schedules.
+ * A busy stage is the whole answer, so later requests are skipped.
+ */
+async function readDaemonState(client) {
+  const filter = { includeBackground: true };
+  const agentEntries = await fetchPages((page) =>
+    client.fetchAgents({ filter, sort: [{ key: "created_at", direction: "desc" }], page }),
+  );
+  const workspaces = await fetchPages((page) => client.fetchWorkspaces({ filter, page }));
+  const agents = agentEntries.map(({ agent }) => agent);
+  const schedules = [];
+  const state = { agents, workspaces, schedules };
+  if (busyReasons(state).length > 0) return state;
+
+  await Promise.all(
+    agents.map(async (agent) => {
+      agent.queue = await readQueue(client, agent);
+    }),
+  );
+  if (busyReasons(state).length > 0) return state;
+
+  for (const summary of (await client.scheduleList()).schedules) {
+    const { schedule } = await client.scheduleInspect({ id: summary.id });
+    if (!schedule) continue;
+    schedules.push(schedule);
+    if (schedule.runs?.some((run) => run.status === "running")) break;
+  }
+  return state;
+}
+
 async function loadState({ modules, home }) {
   const requireFrom = createRequire(path.join(modules, "package.json"));
   const load = (specifier) => import(pathToFileURL(requireFrom.resolve(specifier)).href);
@@ -103,22 +134,7 @@ async function loadState({ modules, home }) {
   });
   try {
     await client.connect();
-    const filter = { includeBackground: true };
-    const agentEntries = await fetchPages((page) =>
-      client.fetchAgents({ filter, sort: [{ key: "created_at", direction: "desc" }], page }),
-    );
-    const workspaces = await fetchPages((page) => client.fetchWorkspaces({ filter, page }));
-    const schedules = [];
-    for (const summary of (await client.scheduleList()).schedules) {
-      const { schedule } = await client.scheduleInspect({ id: summary.id });
-      if (schedule) schedules.push(schedule);
-    }
-    const agents = await Promise.all(
-      agentEntries.map(async ({ agent }) =>
-        Object.assign(agent, { queue: await readQueue(client, agent) }),
-      ),
-    );
-    return { agents, workspaces, schedules };
+    return await readDaemonState(client);
   } finally {
     await client.close();
   }
