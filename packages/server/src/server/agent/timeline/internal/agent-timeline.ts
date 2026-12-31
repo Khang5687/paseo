@@ -273,6 +273,14 @@ export class AgentTimeline {
     private readonly memory: AgentTimelineBackend = new MemoryTimelineBackend(),
   ) {}
 
+  /**
+   * Decides where the agent's histories go, before the first of them is written. An agent stays in
+   * memory until its history is deleted.
+   */
+  retain(scope: TimelineScope, options: TimelineRetention): void {
+    if (options.inMemory && scope.subagentId === undefined) this.memoryAgents.add(scope.agentId);
+  }
+
   describe(scope: TimelineScope): Promise<TimelineHead | null> {
     return this.run(scope, () => this.backendFor(scope).head(scope));
   }
@@ -1034,11 +1042,6 @@ export class AgentTimeline {
 
   private async prompts(scope: TimelineScope): Promise<TimelinePrompt[]> {
     return (await this.backendFor(scope).promptRows(scope)).map(toTimelinePrompt);
-  }
-
-  /** An agent stays in memory until its history is deleted. */
-  private retain(scope: TimelineScope, options: TimelineRetention): void {
-    if (options.inMemory && scope.subagentId === undefined) this.memoryAgents.add(scope.agentId);
   }
 
   private track(scope: TimelineScope, head: TimelineHead): TimelineHead {

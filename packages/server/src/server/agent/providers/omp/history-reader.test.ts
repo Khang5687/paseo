@@ -1,5 +1,6 @@
-import { chmod, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { createTempDir } from "../../../../test-utils/temp-dir.js";
@@ -90,15 +91,47 @@ test("a long history is read on another thread and replays the same", async () =
   expect(events.length).toBeGreaterThan(800);
 });
 
+test("a short history whose subagent wrote a long one is read on another thread", async () => {
+  const transcript = await longSession();
+  const sessionFile = join(await createTempDir("paseo-omp-short-history-"), "session.jsonl");
+  await mkdir(sessionFile.replace(".jsonl", ""));
+  await rename(transcript, sessionFile.replace(".jsonl", "/Builder.jsonl"));
+  const messages = [
+    { role: "assistant", content: [{ type: "toolCall", id: "t", name: "task", arguments: {} }] },
+    {
+      role: "toolResult",
+      toolName: "task",
+      toolCallId: "t",
+      content: [{ type: "text", text: "done" }],
+      details: { results: [{ id: "Builder", exitCode: 0 }] },
+    },
+  ];
+  const lines = messages.map((message, index) =>
+    JSON.stringify({ type: "message", id: `${index}`, parentId: index ? "0" : null, message }),
+  );
+  await writeFile(sessionFile, lines.join("\n"));
+
+  const parse = vi.spyOn(JSON, "parse");
+  const { events } = await readAll(
+    streamOmpHistoryWithTodos({ sessionFile, provider: "omp", readTodos: () => [] }),
+  );
+
+  expect(parse).not.toHaveBeenCalled();
+  const childEvents = events.filter((event) => event.type === "provider_subagent");
+  expect(childEvents.length).toBeGreaterThan(800);
+});
+
 test("a long history that cannot be read fails, and one left halfway ends its thread", async () => {
   const sessionFile = await longSession();
   const read = () =>
     streamOmpHistoryWithTodos({ sessionFile, provider: "omp", readTodos: () => [] });
 
+  const terminate = vi.spyOn(Worker.prototype, "terminate");
   for await (const event of read()) {
     expect(event).toMatchObject({ item: { type: "user_message", text: "ask 0" } });
     break;
   }
+  expect(terminate).toHaveBeenCalledOnce();
 
   await chmod(sessionFile, 0o000);
   await expect(readAll(read())).rejects.toThrow("EACCES");

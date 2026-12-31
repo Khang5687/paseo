@@ -1,9 +1,15 @@
 import { once } from "node:events";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AgentStreamEvent, AgentTimelineItem } from "../../agent-sdk-types.js";
 import { threadEntry } from "../../../thread-entry.js";
-import { streamOmpHistory, type OmpHistoryReplay, type OmpHistoryStreamInput } from "./history.js";
+import {
+  streamOmpHistory,
+  subagentDirectory,
+  type OmpHistoryReplay,
+  type OmpHistoryStreamInput,
+} from "./history.js";
 import type { OmpHistoryBatch } from "./history-worker.js";
 
 // Below this the whole read costs less than starting a thread.
@@ -11,9 +17,17 @@ const THREAD_MIN_BYTES = 4 * 1024 * 1024;
 
 const WORKER = threadEntry(import.meta.url, "history-worker");
 
-async function sizeOf(file: string): Promise<number> {
+/** Whether the session and its subagents' transcripts are worth a thread. */
+async function isLong(sessionFile: string): Promise<boolean> {
+  const directory = subagentDirectory(sessionFile);
   // The read itself decides what a missing file means.
-  return (await stat(file).catch(() => null))?.size ?? 0;
+  const names = await readdir(directory).catch(() => []);
+  const transcripts = names.filter((name) => name.endsWith(".jsonl"));
+  const files = [sessionFile, ...transcripts.map((name) => join(directory, name))];
+  const sizes = await Promise.all(
+    files.map(async (file) => (await stat(file).catch(() => null))?.size ?? 0),
+  );
+  return sizes.reduce((total, size) => total + size, 0) >= THREAD_MIN_BYTES;
 }
 
 /**
@@ -23,13 +37,14 @@ async function sizeOf(file: string): Promise<number> {
 async function* readOmpHistory(
   input: OmpHistoryStreamInput,
 ): AsyncGenerator<AgentStreamEvent, OmpHistoryReplay> {
-  if (!input.sessionFile || (await sizeOf(input.sessionFile)) < THREAD_MIN_BYTES) {
+  if (!input.sessionFile || !(await isLong(input.sessionFile))) {
     return yield* streamOmpHistory(input);
   }
   const worker = new Worker(WORKER.url, { workerData: input, execArgv: WORKER.execArgv });
-  const { promise: ended, reject } = Promise.withResolvers<never>();
-  worker.once("error", reject);
-  worker.once("exit", (code) => reject(new Error(`OMP history worker exited with ${code}`)));
+  const ended = new Promise<never>((_resolve, reject) => {
+    worker.once("error", reject);
+    worker.once("exit", (code) => reject(new Error(`OMP history worker exited with ${code}`)));
+  });
   // It also ends after the last batch, when nothing waits for it.
   ended.catch(() => {});
   try {

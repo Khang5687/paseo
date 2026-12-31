@@ -238,6 +238,12 @@ interface OmpSubagentTranscript {
   status: "completed" | "failed" | "canceled";
 }
 
+/** Where a session keeps the transcripts of its subagents. */
+export function subagentDirectory(sessionFile: string): string {
+  const extension = extname(sessionFile);
+  return extension ? sessionFile.slice(0, -extension.length) : sessionFile;
+}
+
 function readSubagentTranscripts(
   messages: readonly OmpAgentMessage[],
   parentSessionFile: string,
@@ -254,7 +260,7 @@ function readSubagentTranscripts(
         id: result.id,
         title: result.agent ?? call.title,
         toolCallId: message.toolCallId,
-        sessionFile: join(stripExtension(parentSessionFile), `${basename(result.id)}.jsonl`),
+        sessionFile: join(subagentDirectory(parentSessionFile), `${basename(result.id)}.jsonl`),
         status: taskResultStatus(result, message.isError === true),
       });
     }
@@ -363,11 +369,6 @@ function taskResultText(message: Extract<OmpAgentMessage, { role: "toolResult" }
         )
         .join("\n")
     : "";
-}
-
-function stripExtension(filePath: string): string {
-  const extension = extname(filePath);
-  return extension ? filePath.slice(0, -extension.length) : filePath;
 }
 
 interface OmpEntryLocation {

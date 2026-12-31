@@ -10191,6 +10191,56 @@ test("an internal agent's history stays out of the daemon database", async () =>
   expect(storedAgents).toEqual([visible.id]);
 });
 
+test("a history import stores the children before the history that marks it as done", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-import-children-"));
+  const child = { provider: "codex", type: "provider_subagent" } as const;
+  const item: AgentTimelineItem = { type: "assistant_message", text: "looked" };
+  class HistorySession extends TestAgentSession {
+    override async *streamHistory(): AsyncGenerator<AgentStreamEvent> {
+      yield { type: "timeline", provider: "codex", item: { type: "user_message", text: "go" } };
+      yield { ...child, event: { type: "upsert", id: "one", title: "One", status: "completed" } };
+      yield { ...child, event: { type: "timeline", id: "one", item } };
+    }
+  }
+  class HistoryClient extends TestAgentClient {
+    override async resumeSession(): Promise<AgentSession> {
+      return new HistorySession({ provider: "codex", cwd: workdir });
+    }
+  }
+  const database = openTestTimelineDatabase();
+  const timeline = createStoredAgentTimeline(database);
+  const manager = new AgentManager({ clients: { codex: new HistoryClient() }, timeline, logger });
+  const handle: AgentPersistenceHandle = { provider: "codex", sessionId: "session" };
+  onTestFinished(async () => {
+    await manager.closeAgent("00000000-0000-4000-8000-000000000001");
+    await manager.closeAgent("00000000-0000-4000-8000-000000000002");
+    await manager.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  });
+
+  // The daemon stops while it stores the children; the next start imports everything.
+  const stopped = vi.spyOn(timeline, "recordChild").mockRejectedValueOnce(new Error("stopped"));
+  const agentId = "00000000-0000-4000-8000-000000000001";
+  const resume = (id: string, config: Partial<AgentSessionConfig> = {}) =>
+    manager.resumeAgentFromPersistence(handle, { cwd: workdir, ...config }, id);
+  await expect(resume(agentId)).rejects.toThrow("stopped");
+  stopped.mockRestore();
+  await resume(agentId);
+  expect(await readAllAgentTimelineItems(manager, agentId)).toMatchObject([{ text: "go" }]);
+  expect(await manager.listProviderSubagents(agentId)).toMatchObject([
+    { id: "one", status: "completed" },
+  ]);
+
+  // An internal agent's children stay out of the database like its own history.
+  const internalId = "00000000-0000-4000-8000-000000000002";
+  await resume(internalId, { internal: true });
+  expect(await timeline.listChildren(internalId)).toHaveLength(1);
+  const stored = database.read((sql) =>
+    sql.all<{ agent_id: string }>("SELECT DISTINCT agent_id FROM timeline_scopes"),
+  );
+  expect(stored).toEqual([{ agent_id: agentId }]);
+});
+
 test("reopening an agent the provider never gave a session keeps its saved history", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-reopen-without-session-"));
   const storagePath = join(workdir, "agents");
