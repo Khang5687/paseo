@@ -14,6 +14,7 @@
     "packages/server/src/server/agent/text-questions.test.ts"
   ],
   "e2e": [
+    "packages/app/e2e/browser/control-board-wide.spec.ts",
     "packages/app/e2e/browser/needs-you.spec.ts",
     "packages/app/e2e/browser/open-questions-bar.spec.ts",
     "packages/app/e2e/browser/question-spoken-answer.spec.ts"
