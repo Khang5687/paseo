@@ -17,6 +17,7 @@ import { loadPersistedConfig } from "../persisted-config.js";
 import { resolveSpeechConfig } from "../speech/speech-config-resolver.js";
 import { summarizeVoiceTurns } from "../session/voice/voice-trace-read.js";
 import { ElevenLabsRecordingTranscriber } from "../speech/providers/elevenlabs/batch-stt.js";
+import type { Dictation } from "../speech/voice-term-candidates.js";
 import { NO_VOICE_TERMS, type VoiceTerms } from "../speech/voice-terms.js";
 import type {
   SpeechToTextProvider,
@@ -2002,7 +2003,7 @@ describe("DictationStreamManager (hearing the whole recording)", () => {
       wholeRecording?: boolean;
       timeoutMs?: number;
       loadTerms?: (agentId: string | null) => Promise<VoiceTerms>;
-      onFinal?: (agentId: string, text: string) => void;
+      onFinal?: (agentId: string, dictation: Dictation) => void;
     } = {},
   ) {
     const session = new FakeRealtimeSession();
@@ -2065,7 +2066,7 @@ describe("DictationStreamManager (hearing the whole recording)", () => {
 
   test("the chat's words reach both passes, and the box's text is reported for that chat", async () => {
     const { url, requests } = await scribe({ status: 200, body: { text: "send it to walt" } });
-    const finals: Array<[string, string]> = [];
+    const finals: Array<[string, Dictation]> = [];
     const loaded: Array<string | null> = [];
     const terms = { ...NO_VOICE_TERMS, terms: [{ word: "Pepetools", heard: [] }] };
     const run = setup(url, {
@@ -2073,7 +2074,7 @@ describe("DictationStreamManager (hearing the whole recording)", () => {
         loaded.push(agentId);
         return terms;
       },
-      onFinal: (agentId, text) => finals.push([agentId, text]),
+      onFinal: (agentId, dictation) => finals.push([agentId, dictation]),
     });
     await run.manager.handleStart("d-terms", FORMAT, { agentId: "agent-1" });
     await run.manager.handleChunk({
@@ -2090,7 +2091,9 @@ describe("DictationStreamManager (hearing the whole recording)", () => {
     expect(loaded).toEqual(["agent-1"]);
     expect(run.sessionTerms[0]?.()).toBe(terms);
     expect(requests[0]?.form).toContain('name="keyterms"\r\n\r\nPepetools\r\n');
-    expect(finals).toEqual([["agent-1", "send it to walt"]]);
+    expect(finals).toEqual([
+      ["agent-1", { text: "send it to walt", model: "scribe_v3", cleaned: false }],
+    ]);
   });
 
   it("sends the recording's text in place of the live text", async () => {

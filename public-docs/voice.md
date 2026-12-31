@@ -184,7 +184,11 @@ Maddisons
 
 The "written instead" forms are used by **Clean up my words**, which replaces one only when the sentence clearly means your word.
 
-When you dictate into the message box, fix a name, and send, Paseo notes the two words in `voice-terms/candidates.jsonl` in its home directory, so you can review them and add the good ones. It adds nothing by itself.
+## Edits of dictated text
+
+When you dictate into the message box, fix the text, and send, the host keeps what you changed, so speech-to-text can be improved from your own corrections: the words it wrote, the words you sent instead, and up to six words around them. It does not keep the whole message, or what you only typed before or after the dictation. For a message you mostly rewrote, it keeps only the word counts. It adds nothing to a word file by itself.
+
+The notes stay on the host, one file a day in `~/.local/state/paseo/voice-edits/`, for 14 days, and are never sent anywhere. Turning off **Settings > Voice > Keep turn audio** also stops them.
 
 ## Local speech
 

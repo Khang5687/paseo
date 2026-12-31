@@ -54,7 +54,7 @@ import { SEND_CUE_FORMAT, sendCuePcm, wakeCuePcm } from "./send-cue.js";
 import { isCancelCommand, type VoiceSendMode } from "./send-words.js";
 import { dropWakeWord } from "./wake-word-text.js";
 import type { SpokenTextCleaner, VoiceCleanupContext } from "./voice-cleanup.js";
-import type { VoiceTermsService } from "../../speech/voice-term-candidates.js";
+import type { Dictation, VoiceTermsService } from "../../speech/voice-term-candidates.js";
 import { voiceTermsTraceFields, type VoiceTerms } from "../../speech/voice-terms.js";
 import {
   DEFAULT_REPLY_WINDOW_MS,
@@ -616,7 +616,7 @@ export class VoiceSession {
         ? {
             loadTerms: async (agentId: string | null) =>
               terms.load((await this.readSpokenContext(agentId)).cwd ?? null),
-            onFinal: (agentId: string, text: string) => terms.noteDictation(agentId, text),
+            onFinal: (agentId: string, noted: Dictation) => terms.noteDictation(agentId, noted),
           }
         : {}),
       logger: this.sessionLogger,

@@ -173,7 +173,7 @@ export class VoiceSessions {
     }
   }
 
-  /** The owner sent a chat a message: a name they fixed in a dictation is a new word candidate. */
+  /** The owner sent a chat a message: what they changed in its dictations is noted. */
   noteOwnerMessage(agentId: string, text: string, readCwd: () => Promise<string | null>): void {
     void this.options.voice?.terms?.noteSent(agentId, text, readCwd);
   }

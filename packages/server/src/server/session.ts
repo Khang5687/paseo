@@ -13698,7 +13698,7 @@ export class Session {
     };
   }
 
-  /** What the owner typed or dictated, for the voice word candidates. */
+  /** What the owner typed or dictated, for the edits of dictated text. */
   private noteOwnerWords(agentId: string, text: string, notOwner: boolean): void {
     if (notOwner) return;
     this.voiceSessions.noteOwnerMessage(

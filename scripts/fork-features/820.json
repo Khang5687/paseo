@@ -1,0 +1,9 @@
+{
+  "pr": 820,
+  "title": "feat(server): keep every edit of dictated text for review",
+  "tests": [
+    "packages/server/src/server/dictation/dictation-stream-manager.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/speech/voice-term-candidates.test.ts"
+  ]
+}

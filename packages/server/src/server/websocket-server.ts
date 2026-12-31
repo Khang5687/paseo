@@ -324,7 +324,7 @@ import {
   MistralVoiceCleanup,
 } from "./session/voice/voice-cleanup.js";
 import { buildSttKeyterms } from "./speech/providers/cloud/keyterms.js";
-import { VoiceTermsService } from "./speech/voice-term-candidates.js";
+import { resolveVoiceEditsDir, VoiceTermsService } from "./speech/voice-term-candidates.js";
 import { VoiceTermsStore } from "./speech/voice-terms.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
 import {
@@ -1692,7 +1692,7 @@ export class VoiceAssistantWebSocketServer {
         settings: () => daemonConfigStore.voiceTermsSettings(),
         logger: this.logger.child({ component: "voice-terms" }),
       }),
-      paseoHome,
+      editsDir: resolveVoiceEditsDir(),
       trace: this.voiceTraceStore,
       logger: this.logger.child({ component: "voice-terms" }),
     });
