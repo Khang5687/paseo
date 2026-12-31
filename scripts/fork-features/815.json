@@ -1,0 +1,5 @@
+{
+  "pr": 815,
+  "title": "perf(server): search a long chat for a label in short steps",
+  "tests": ["packages/server/src/server/agent/timeline/sqlite-backend.test.ts"]
+}
