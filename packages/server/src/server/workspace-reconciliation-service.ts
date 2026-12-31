@@ -31,6 +31,9 @@ const resolveNativeRealpath = promisify(realpath.native);
 
 const DEFAULT_RESCAN_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_DEBOUNCE_MS = 100;
+// A `.git` that is not a repository yet is most often a `git init` still at work. Nothing inside it
+// wakes the watch, so its root is read again after these waits, then left to the rescan.
+const UNFINISHED_GIT_RETRY_MS = [1000, 2000, 4000];
 const INSPECTION_CONCURRENCY = 2;
 // Each checkout read runs ~15 Git commands. Reading every sibling at once
 // queued ~1,300 commands per rescan on a project with ~90 worktrees.
@@ -189,6 +192,10 @@ export class WorkspaceReconciliationService {
   private rootWatchSyncRequested = false;
   private rescanTimer: ReconciliationTimer | null = null;
   private debounceTimer: ReconciliationTimer | null = null;
+  private readonly unfinishedGitRoots = new Map<
+    string,
+    { reads: number; timer: ReconciliationTimer }
+  >();
   private started = false;
   private activePass: Promise<void> | null = null;
   private readonly disposeController = new AbortController();
@@ -274,6 +281,7 @@ export class WorkspaceReconciliationService {
     this.unsubscribeWorkspaceRegistry = null;
     if (this.rescanTimer) this.clock.clearInterval(this.rescanTimer);
     if (this.debounceTimer) this.clock.clearTimeout(this.debounceTimer);
+    for (const rootPath of this.unfinishedGitRoots.keys()) this.forgetUnfinishedGit(rootPath);
     for (const { watcher } of this.watchers) watcher.close();
     this.watchers.length = 0;
     await this.activePass;
@@ -732,6 +740,7 @@ export class WorkspaceReconciliationService {
         { recursive: false },
         (_event, filename) => {
           if (filename === null || filename.toString() === ".git") {
+            this.forgetUnfinishedGit(rootPath);
             this.changedRoots.add(rootPath);
             this.scheduleObservedReconciliation();
           }
@@ -759,6 +768,40 @@ export class WorkspaceReconciliationService {
     }, this.debounceMs);
   }
 
+  private forgetUnfinishedGit(rootPath: string): void {
+    const waiting = this.unfinishedGitRoots.get(rootPath);
+    if (waiting) this.clock.clearTimeout(waiting.timer);
+    this.unfinishedGitRoots.delete(rootPath);
+  }
+
+  private async retryUnfinishedGit(rootPaths: string[]): Promise<void> {
+    if (rootPaths.length === 0) return;
+    const [projects, workspaces] = await Promise.all([
+      this.projectRegistry.list(),
+      this.workspaceRegistry.listActive(),
+    ]);
+    const plainDirectories = [
+      ...projects.filter((project) => project.kind !== "git").map((project) => project.rootPath),
+      ...workspaces.filter(({ kind }) => kind === "directory").map((workspace) => workspace.cwd),
+    ];
+    for (const rootPath of rootPaths) {
+      const isPlain = plainDirectories.some((directory) => areEquivalentPaths(directory, rootPath));
+      const hasGit = isPlain && (await stat(join(rootPath, ".git")).catch(() => null)) !== null;
+      // An event during the reads above queued a pass of its own.
+      if (this.disposed || this.changedRoots.has(rootPath)) continue;
+      const reads = this.unfinishedGitRoots.get(rootPath)?.reads ?? 0;
+      this.forgetUnfinishedGit(rootPath);
+      const delayMs = UNFINISHED_GIT_RETRY_MS[reads];
+      if (!hasGit || delayMs === undefined) continue;
+      const timer = this.clock.setTimeout(() => {
+        this.changedRoots.add(rootPath);
+        return this.reconcileObservedGitMetadata();
+      }, delayMs);
+      timer.unref?.();
+      this.unfinishedGitRoots.set(rootPath, { reads: reads + 1, timer });
+    }
+  }
+
   private async reconcileObservedGitMetadata(
     mode: "metadata" | "full" = "metadata",
   ): Promise<void> {
@@ -784,6 +827,7 @@ export class WorkspaceReconciliationService {
       const result =
         mode === "full" ? await this.runOnce() : await this.reconcileGitMetadata({ rootPaths });
       await this.publishChangedWorkspaces(result);
+      await this.retryUnfinishedGit(rootPaths);
     } catch (error) {
       // A failed pass keeps its roots pending for the next pass.
       for (const rootPath of rootPaths) this.changedRoots.add(rootPath);

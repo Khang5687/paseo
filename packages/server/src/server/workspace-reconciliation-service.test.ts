@@ -2500,3 +2500,193 @@ describe("WorkspaceReconciliationService", () => {
     expect(workspaces.get(record.workspaceId)?.archivedAt).toEqual(expect.any(String));
   });
 });
+
+interface RetryTestTimer {
+  callback: () => void | Promise<void>;
+  dueAt: number;
+  intervalMs: number | null;
+  unref(): void;
+}
+
+class RetryTestClock {
+  private currentTime = 0;
+  private readonly timers = new Set<RetryTestTimer>();
+
+  setTimeout(callback: () => void | Promise<void>, delayMs: number): RetryTestTimer {
+    return this.add(callback, delayMs, null);
+  }
+
+  clearTimeout(timer: RetryTestTimer): void {
+    this.timers.delete(timer);
+  }
+
+  setInterval(callback: () => void | Promise<void>, delayMs: number): RetryTestTimer {
+    return this.add(callback, delayMs, delayMs);
+  }
+
+  clearInterval(timer: RetryTestTimer): void {
+    this.timers.delete(timer);
+  }
+
+  async advanceBy(elapsedMs: number): Promise<void> {
+    const target = this.currentTime + elapsedMs;
+    for (;;) {
+      const next = [...this.timers]
+        .filter((timer) => timer.dueAt <= target)
+        .sort((left, right) => left.dueAt - right.dueAt)[0];
+      if (!next) break;
+      this.currentTime = next.dueAt;
+      if (next.intervalMs === null) this.timers.delete(next);
+      else next.dueAt += next.intervalMs;
+      await next.callback();
+    }
+    this.currentTime = target;
+  }
+
+  private add(
+    callback: () => void | Promise<void>,
+    delayMs: number,
+    intervalMs: number | null,
+  ): RetryTestTimer {
+    const timer = {
+      callback,
+      dueAt: this.currentTime + delayMs,
+      intervalMs,
+      unref: () => undefined,
+    };
+    this.timers.add(timer);
+    return timer;
+  }
+}
+
+describe("a .git that is not a repository yet", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    tempDirs.length = 0;
+  });
+
+  function setup(options: {
+    withGitEntry: boolean;
+    checkouts: Array<ProjectCheckoutLitePayload | Error>;
+  }) {
+    const rootPath = realpathSync(mkdtempSync(path.join(tmpdir(), "reconcile-git-init-retry-")));
+    tempDirs.push(rootPath);
+    if (options.withGitEntry) mkdirSync(path.join(rootPath, ".git"));
+    const { projects, projectRegistry, workspaceRegistry } = createTestRegistries();
+    projects.set(
+      "p1",
+      createPersistedProjectRecord({
+        projectId: "p1",
+        rootPath,
+        kind: "non_git",
+        displayName: "project",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    );
+    const clock = new RetryTestClock();
+    const watches = new Map<string, (event: string, filename: string | Buffer | null) => void>();
+    const reads: string[] = [];
+    let readIndex = 0;
+    const service = new WorkspaceReconciliationService({
+      projectRegistry,
+      workspaceRegistry,
+      logger: createTestLogger(),
+      clock,
+      debounceMs: 100,
+      rescanIntervalMs: 5 * 60_000,
+      watchProjectRoot: (root, _options, onChange) => {
+        watches.set(root, onChange);
+        return { close: () => watches.delete(root) };
+      },
+      workspaceGitService: {
+        getCheckout: async (cwd) => {
+          reads.push(cwd);
+          const next = options.checkouts[Math.min(readIndex, options.checkouts.length - 1)]!;
+          readIndex += 1;
+          if (next instanceof Error) throw next;
+          return next.cwd === cwd ? next : { ...next, cwd };
+        },
+      },
+    });
+    return {
+      rootPath,
+      clock,
+      reads,
+      projects,
+      service,
+      gitChanged: () => watches.get(rootPath)?.("rename", ".git"),
+      async start() {
+        await service.start();
+        watches.get(rootPath)?.("rename", ".git");
+        await clock.advanceBy(100);
+      },
+    };
+  }
+
+  test("retries a not-Git read after 1 s until the project becomes Git", async () => {
+    const harness = setup({
+      withGitEntry: true,
+      checkouts: [
+        createCheckout("", { isGit: false }),
+        createCheckout("", { isGit: true, currentBranch: "main", worktreeRoot: "x" }),
+      ],
+    });
+    await harness.start();
+    expect(harness.reads).toHaveLength(1);
+    expect(harness.projects.get("p1")?.kind).toBe("non_git");
+
+    await harness.clock.advanceBy(1000);
+
+    expect(harness.reads).toHaveLength(2);
+    expect(harness.projects.get("p1")?.kind).toBe("git");
+    await harness.clock.advanceBy(60_000);
+    expect(harness.reads).toHaveLength(2);
+    await harness.service.dispose();
+  });
+
+  test("makes three retries for a .git that never becomes a repository, and three more after a new event", async () => {
+    const harness = setup({ withGitEntry: true, checkouts: [createCheckout("")] });
+    await harness.start();
+    expect(harness.reads).toHaveLength(1);
+
+    await harness.clock.advanceBy(1000);
+    expect(harness.reads).toHaveLength(2);
+    await harness.clock.advanceBy(2000);
+    expect(harness.reads).toHaveLength(3);
+    await harness.clock.advanceBy(4000);
+    expect(harness.reads).toHaveLength(4);
+
+    await harness.clock.advanceBy(60_000);
+    expect(harness.reads).toHaveLength(4);
+    harness.gitChanged();
+    await harness.clock.advanceBy(60_000);
+    expect(harness.reads).toHaveLength(8);
+    await harness.service.dispose();
+  });
+
+  test("does not retry a root without a .git entry", async () => {
+    const harness = setup({ withGitEntry: false, checkouts: [createCheckout("")] });
+    await harness.start();
+    expect(harness.reads).toHaveLength(1);
+
+    await harness.clock.advanceBy(60_000);
+    expect(harness.reads).toHaveLength(1);
+    await harness.service.dispose();
+  });
+
+  test("dispose while a retry waits performs no read", async () => {
+    const harness = setup({ withGitEntry: true, checkouts: [createCheckout("")] });
+    await harness.start();
+    expect(harness.reads).toHaveLength(1);
+
+    await harness.service.dispose();
+    await harness.clock.advanceBy(60_000);
+
+    expect(harness.reads).toHaveLength(1);
+  });
+});
