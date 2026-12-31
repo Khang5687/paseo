@@ -1,7 +1,8 @@
 #import "ENRMTextPress.h"
 #import "ENRMTextHitTest.h"
 
-static const NSTimeInterval kENRMDoubleTapInterval = 0.3;
+// UIKit takes two taps this close together for a double tap.
+static const NSTimeInterval kENRMDoubleTapInterval = 0.35;
 
 NSString *ENRMTextThroughLine(NSString *text, NSUInteger index)
 {

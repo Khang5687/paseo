@@ -24,11 +24,30 @@ function isPickLine(line: string, question: AskedQuestion): boolean {
   return firstLine !== "" && lettersOf(line).endsWith(firstLine);
 }
 
-function isAskedBy(line: string, question: AskedQuestion): boolean {
+function findAsked<Question extends AskedQuestion>(
+  line: string,
+  open: readonly Question[],
+): Question | undefined {
   const label = ASKED_LABEL.exec(line)?.[1].toUpperCase();
-  if (label) return question.label?.toUpperCase() === label;
-  const title = writtenLetters(question.title);
-  return !question.label && title !== "" && lettersOf(line).startsWith(title);
+  if (label) return open.find((question) => question.label?.toUpperCase() === label);
+  const letters = lettersOf(line);
+  // The longest title that fits: "Ship it" also starts the line of "Ship it now".
+  let asked: Question | undefined;
+  let longest = 0;
+  for (const question of open) {
+    const title = question.label ? "" : writtenLetters(question.title);
+    if (title.length <= longest || !letters.startsWith(title)) continue;
+    asked = question;
+    longest = title.length;
+  }
+  return asked;
+}
+
+/** Whether a line of the Markdown starts with the drawn line. Two lines may be drawn as one. */
+function hasLine(markdown: string, line: string): boolean {
+  const wanted = lettersOf(line);
+  const lines = stripMarkdownToText(markdown).split("\n").map(lettersOf);
+  return lines.some((_, index) => lines.slice(index).join("").startsWith(wanted));
 }
 
 /**
@@ -51,10 +70,10 @@ export function findTappedQuestion<Question extends AskedQuestion>(
     return picked.length === 1 ? picked[0] : null;
   }
 
-  const question = open.find((candidate) => isAskedBy(lines[askedAt], candidate));
+  const question = findAsked(lines[askedAt], open);
   if (!question || askedAt === lines.length - 1) return question ?? null;
   if (PICK.test(tapped)) return isPickLine(tapped, question) ? question : null;
   const isUnderPick = lines.slice(askedAt).some((line) => PICK.test(line));
   const part = isUnderPick ? question.pick : `${question.title}\n${question.body}`;
-  return writtenLetters(part ?? "").includes(lettersOf(tapped)) ? question : null;
+  return hasLine(part ?? "", tapped) ? question : null;
 }

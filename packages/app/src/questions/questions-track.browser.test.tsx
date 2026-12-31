@@ -478,6 +478,21 @@ describe("Send when nothing is answered", () => {
     expect(find("open-question-Q0-answered")).not.toBeNull();
   });
 
+  it("sends no answer that waits in the message box with it", async () => {
+    await openPanel(cards(2), room);
+    act(() => {
+      element("open-question-Q0-pick").click();
+      useDraftStore.getState().replaceDraftText({
+        draftKey: buildDraftStoreKey({ serverId, agentId }),
+        text: "Q0 (Question 0) go with your pick",
+      });
+    });
+    await expect.poll(() => send().textContent).toBe("Send the pick");
+    act(() => send().click());
+    const { questions } = vi.mocked(sendQuestionAnswers).mock.calls[0][0];
+    expect(questions.map(({ id }) => id)).toEqual(["Q1"]);
+  });
+
   it("only says Send, and is off, with more than one open", async () => {
     await openPanel(cards(2), room);
     expect(send().textContent).toBe("Send");

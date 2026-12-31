@@ -626,6 +626,19 @@ class LongPressSelectionInterceptTest {
     }
 
   @Test
+  fun tapBesideAShortLineCountsAsTheLine() =
+    with(PressableProse()) {
+      val (_, y) = pointInRoot(root, view, second)
+      val beside = view.layout.getLineRight(1) + 40f
+      assertTrue("The view must be wider than the line", beside < view.width)
+      val downTime = SystemClock.uptimeMillis()
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_DOWN, beside, y))
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_UP, beside, y))
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+      assertEquals(listOf("Example link\nSecond line"), recorder.pressed)
+    }
+
+  @Test
   fun linkTapAndLongPressAreNoTextPress() =
     with(PressableProse()) {
       tapChar(root, view, 2)

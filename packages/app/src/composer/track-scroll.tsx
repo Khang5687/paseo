@@ -20,6 +20,7 @@ import {
 import { getScrollOffsetToRevealItem } from "@/components/ui/scroll-reveal";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { focusedTextInput } from "@/components/ui/text-input/focused-input";
+import { isWeb } from "@/constants/platform";
 import { useDragScrollContainer } from "@/dnd";
 import { SPACING } from "@/styles/theme";
 
@@ -215,7 +216,8 @@ export function ComposerTrackScroll({
       const next = event.nativeEvent.contentOffset.y;
       const shown = shownAtTop.current;
       // A wheel starts no drag. Our own way to the view only ever comes nearer to it.
-      if (shown && Math.abs(next - shown.offset) > Math.abs(offset.current - shown.offset) + 1) {
+      const from = offset.current;
+      if (isWeb && shown && Math.abs(next - shown.offset) > Math.abs(from - shown.offset) + 1) {
         shown.until = 0;
       }
       offset.current = next;
@@ -233,6 +235,7 @@ export function ComposerTrackScroll({
       onScrollBeginDrag={forgetShownAtTop}
       scrollEventThrottle={16}
       bounces={false}
+      opensAnywhere
       keyboardShouldPersistTaps="handled"
       testID={testID ? `${testID}-scroll` : undefined}
     >

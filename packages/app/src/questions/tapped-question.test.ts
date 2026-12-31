@@ -81,6 +81,19 @@ describe("the question he tapped in a reply", () => {
     expect(findTappedQuestion("❓ Q10 - Strip icons", open)).toBeNull();
   });
 
+  it("tells two questions without a number apart when one title starts the other", () => {
+    const short = { ...plain, id: "short", title: "Ship it" };
+    const long = { ...plain, id: "long", title: "Ship it now" };
+    expect(findTappedQuestion("❓ Ship it now", [short, long])?.id).toBe("long");
+    expect(findTappedQuestion("❓ Ship it", [short, long])?.id).toBe("short");
+  });
+
+  it("is none on a later line whose words also stand inside the pick", () => {
+    const ship = { ...names, pick: "Yes, ship it today." };
+    const drawn = "❓ Q101 - Name of the release\n➡️ Yes, ship it today.\n\nShip it";
+    expect(findTappedQuestion(drawn, [ship])).toBeNull();
+  });
+
   it("reads the line breaks iOS draws", () => {
     const text = `${DRAWN[1]}\u2028${DRAWN[4]}`;
     expect(findTappedQuestion(text, open)?.id).toBe("Q100");

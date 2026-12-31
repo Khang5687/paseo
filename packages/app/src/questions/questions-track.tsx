@@ -395,7 +395,8 @@ function OpenQuestionsPanel({
       sendQuestionAnswers({
         serverId,
         agentId,
-        questions,
+        // This one only: an answer in the message box still stands on its card.
+        questions: pickToSend ? [pickToSend.question] : questions,
         answerFor: (question) =>
           pickToSend ? readAnswerOnCard({ serverId, agentId, question }) : answers.get(question.id),
         press,

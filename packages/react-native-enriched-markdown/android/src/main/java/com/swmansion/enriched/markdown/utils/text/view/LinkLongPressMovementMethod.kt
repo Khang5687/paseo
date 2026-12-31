@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewParent
+import android.widget.EditText
 import android.widget.TextView
 import com.swmansion.enriched.markdown.spans.CodeBlockSpan
 import com.swmansion.enriched.markdown.spans.ImageSpan
@@ -40,6 +41,7 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
   private var isTouchWithinTextBounds: Boolean = true
   private var disallowsParentIntercept = false
   private var hadSelectionOnDown = false
+  private var clearsSelection = false
   private var movedPastSlop = false
   private var textPressRunnable: Runnable? = null
 
@@ -53,6 +55,7 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
         startX = event.x
         startY = event.y
         hadSelectionOnDown = widget.hasSelection()
+        clearsSelection = hadSelectionOnDown || otherTextHasSelection(widget)
         movedPastSlop = false
         cancelTextPress()
 
@@ -191,9 +194,10 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
     event: MotionEvent,
   ) {
     val isHeld = event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
-    if (movedPastSlop || hadSelectionOnDown || isHeld) return
+    if (movedPastSlop || clearsSelection || isHeld) return
     val host = textPressHost(widget)?.takeIf { it.textPressEnabled } ?: return
-    val offset = charOffsetAt(widget, event) ?: return
+    // The room beside a short line counts as the line.
+    val offset = lineAt(widget, event)?.let(widget.layout::getLineStart) ?: return
     textPressRunnable =
       Runnable {
         textPressRunnable = null
@@ -201,6 +205,12 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
       }.also {
         handler.postDelayed(it, ViewConfiguration.getDoubleTapTimeout().toLong())
       }
+  }
+
+  /** A tap also puts away what is selected in another text, but not in a field he types in. */
+  private fun otherTextHasSelection(widget: TextView): Boolean {
+    val focused = widget.rootView.findFocus()
+    return focused is TextView && focused !is EditText && focused.hasSelection()
   }
 
   private fun cancelTextPress() {
@@ -221,13 +231,12 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
     widget.parent?.requestDisallowInterceptTouchEvent(false)
   }
 
-  private fun charOffsetAt(
+  private fun lineAt(
     widget: TextView,
     event: MotionEvent,
   ): Int? {
-    val x = event.x - widget.totalPaddingLeft + widget.scrollX
-    val y = event.y - widget.totalPaddingTop + widget.scrollY
     val layout = widget.layout ?: return null
+    val y = event.y - widget.totalPaddingTop + widget.scrollY
 
     // getLineForVertical clamps to the first/last line for out-of-range
     // values, so taps in vertical padding would silently map to a real
@@ -235,8 +244,16 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
     if (y < 0f || y > layout.height) {
       return null
     }
+    return layout.getLineForVertical(y.toInt())
+  }
 
-    val line = layout.getLineForVertical(y.toInt())
+  private fun charOffsetAt(
+    widget: TextView,
+    event: MotionEvent,
+  ): Int? {
+    val line = lineAt(widget, event) ?: return null
+    val layout = widget.layout
+    val x = event.x - widget.totalPaddingLeft + widget.scrollX
 
     // getOffsetForHorizontal snaps to the nearest character even when the
     // tap is outside the actual text content (e.g. empty space after the
@@ -292,10 +309,8 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
     buffer: Spannable,
     event: MotionEvent,
   ): CodeBlockSpan? {
-    val layout = widget.layout ?: return null
-    val y = event.y - widget.totalPaddingTop + widget.scrollY
-    if (y < 0f || y > layout.height) return null
-    val line = layout.getLineForVertical(y.toInt())
+    val line = lineAt(widget, event) ?: return null
+    val layout = widget.layout
     val lineStart = layout.getLineStart(line)
     val lineEnd = layout.getLineEnd(line)
     return buffer.getSpans(lineStart, lineEnd, CodeBlockSpan::class.java).firstOrNull()

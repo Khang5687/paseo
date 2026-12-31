@@ -11,15 +11,19 @@ interface QuestionPanel {
 
 const panels = new Set<QuestionPanel>();
 
-/** Opens the chat's questions panel at a card. The same chat can stand in two panes. */
+/**
+ * Opens the chat's questions panel at a card. The same chat can stand in two panes, and in a
+ * workspace that is out of sight. A chat without a bar (Board, a plugin's) opens nothing.
+ */
 export function openQuestionPanelAt(
   { serverId, agentId }: { serverId: string; agentId: string },
   questionId: string,
 ): void {
-  const here = [...panels].filter(
-    (panel) => panel.serverId === serverId && panel.agentId === agentId,
-  );
-  (here.find((panel) => panel.isInteractive) ?? here[0])?.openAt(questionId);
+  for (const panel of panels) {
+    if (!panel.isInteractive || panel.serverId !== serverId || panel.agentId !== agentId) continue;
+    panel.openAt(questionId);
+    return;
+  }
 }
 
 /** Makes the chat's panel reachable while its bar is on the screen. */

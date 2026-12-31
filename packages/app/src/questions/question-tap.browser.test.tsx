@@ -47,6 +47,8 @@ const REPLY = [
   "",
   "❓ **Q4** - **Later**",
   "",
+  "> ❓ **Q1** - Quoted again",
+  "",
   "Goal: the strip.",
 ].join("\n");
 
@@ -153,7 +155,7 @@ it.each([
   expect(opened).toHaveBeenCalledOnce();
 });
 
-it.each(["Before I go on", "Closed long ago", "Later", "Goal: the strip"])(
+it.each(["Before I go on", "Closed long ago", "Later", "Quoted again", "Goal: the strip"])(
   "a click on words no open question holds does nothing: %s",
   async (words) => {
     await click(words);

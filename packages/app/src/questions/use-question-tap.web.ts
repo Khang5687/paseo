@@ -8,7 +8,7 @@ const DOUBLE_CLICK_MS = 300;
 const BLOCKS = "p, li, h1, h2, h3, h4, h5, h6";
 /** What does something else on a click, or is no part of a question's text. */
 const NOT_TEXT =
-  "a, button, input, textarea, summary, pre, table, img, svg, [role=button], [role=link]";
+  "a, button, input, textarea, summary, pre, table, blockquote, img, svg, [role=button], [role=link]";
 
 const hasSelection = () => window.getSelection()?.isCollapsed === false;
 
@@ -35,7 +35,8 @@ function textThroughClick(reply: Element, event: MouseEvent): string | null {
   const before: string[] = [];
   for (const earlier of reply.querySelectorAll(BLOCKS)) {
     if (earlier === block) break;
-    if (!earlier.contains(block)) before.push(linesThrough(earlier, Infinity));
+    if (earlier.contains(block) || earlier.closest("blockquote")) continue;
+    before.push(linesThrough(earlier, Infinity));
   }
   return [...before, linesThrough(block, event.clientY)].join("\n");
 }
