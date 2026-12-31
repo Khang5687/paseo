@@ -208,6 +208,7 @@ export function useAnchoredPosition({
       alignment: align,
       offset,
       flipHorizontal: flipHorizontal && heldSide === null,
+      obstructions: viewport.occlusions,
     });
     if (flipHorizontal) heldSideRef.current = result.actualPlacement;
 
@@ -223,6 +224,7 @@ export function useAnchoredPosition({
     align,
     offset,
     flipHorizontal,
+    viewport.occlusions,
   ]);
 
   const onContentLayout = useCallback(
