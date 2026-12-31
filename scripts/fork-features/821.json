@@ -1,0 +1,10 @@
+{
+  "pr": 821,
+  "title": "feat(omp): a visible stand-in when a chat's model cannot be used",
+  "tests": [
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/providers/omp/agent.test.ts",
+    "packages/server/src/server/agent/providers/omp/integration-extension.test.ts",
+    "packages/server/src/server/agent/providers/omp/stand-in.test.ts"
+  ]
+}

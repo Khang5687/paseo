@@ -91,6 +91,11 @@ export class FakeOmp implements OmpRuntime {
   private sessionSetup: ((session: FakeOmpSession, input: OmpStartSessionInput) => void) | null =
     null;
   private readonly removedModels = new Set<string>();
+  /** OMP's `retry.fallbackChains` default list. */
+  fallbackModels: string[] = [];
+  async readFallbackModels(): Promise<string[]> {
+    return this.fallbackModels;
+  }
   private readonly sessionFileModels = new Map<string, string>();
   private nextStartError: Error | null = null;
   private nextSessionId = 0;
@@ -128,6 +133,14 @@ export class FakeOmp implements OmpRuntime {
     );
     const sessionFile = session.state.sessionFile;
     if (!launch.noSession && sessionFile) this.sessionIdsByFile.set(sessionFile, sessionId);
+    if (input.standsInFor) {
+      const first = launch.model?.split(",").find((id) => !this.removedModels.has(id)) ?? "";
+      const [provider = "", ...id] = first.split("/");
+      session.state = {
+        ...session.state,
+        model: { provider, id: id.join("/"), name: id.join("/") },
+      };
+    }
     const queuedCommands = this.queuedCommands.shift();
     if (queuedCommands) session.commands = queuedCommands;
     for (const [level, error] of this.queuedSubagentSubscriptionErrors) {
@@ -145,7 +158,8 @@ export class FakeOmp implements OmpRuntime {
     if (launch.session && !existsSync(launch.session)) {
       throw new Error(`Session "${launch.session}" not found.`);
     }
-    if (launch.model && this.removedModels.has(launch.model)) {
+    // `--model a,b,c` starts on the first one OMP has.
+    if (launch.model && launch.model.split(",").every((id) => this.removedModels.has(id))) {
       throw new Error(`Model "${launch.model}" not found`);
     }
     // A headless OMP restores the model recorded in the session file and exits when it is gone.

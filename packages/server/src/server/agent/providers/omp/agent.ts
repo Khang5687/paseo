@@ -189,6 +189,18 @@ import {
   mapOmpRpcUiPermissionRequest,
 } from "./rpc-ui-permission-mapper.js";
 import { DEFAULT_OMP_THINKING_LEVEL, mapOmpModel } from "./map-omp-model.js";
+import { modelDisplayLabel } from "../model-label.js";
+import {
+  describeOmpReturn,
+  describeOmpStandIn,
+  describeOmpUnavailableModel,
+  isOmpNoCredentialError,
+  isOmpUnknownModelError,
+  type OmpStandIn,
+  readOmpSessionStandIn,
+  type OmpSessionStandIn,
+  stripOmpThinkingSuffix,
+} from "./stand-in.js";
 import {
   OmpMountNoticeLedger,
   OmpMountNoticeLedgers,
@@ -305,8 +317,16 @@ interface OmpAgentSessionOptions {
     runtimeSession: OmpRuntimeSession;
     hostTools?: OmpHostToolRouter;
     canStopBackgroundJobs: boolean;
+    /** The chat's model, when OMP no longer has it and started on its fallback list. */
+    standsInFor?: string | null;
   }>;
   config: AgentSessionConfig;
+  /** `provider/id` the chat is set to; unset when it takes OMP's default. */
+  chosenModel?: string;
+  /** Who is answering for another model as the session opens. */
+  standIn?: OmpStandIn | null;
+  /** Say so at the first reply: OMP will not, and nobody has yet. */
+  announceStandIn?: boolean;
   initialState: OmpSessionState;
   canStopBackgroundJobs: boolean;
   currentModeId?: string | null;
@@ -502,6 +522,35 @@ function parsePersistenceMetadata(metadata: AgentMetadata | undefined): OmpPersi
 function writtenSessionFile(sessionFile: string | null | undefined): string | undefined {
   return sessionFile && existsSync(sessionFile) ? sessionFile : undefined;
 }
+
+function replyModelId(message: Extract<OmpAgentMessage, { role: "assistant" }>): string | null {
+  return message.provider && message.model ? `${message.provider}/${message.model}` : null;
+}
+
+// The chat's model and who is answering for it, as a session opens.
+function openingStandIn(input: {
+  requested: string | undefined;
+  standsInFor: string | null;
+  answering: string | null;
+  recorded?: OmpSessionStandIn;
+}): Pick<OmpAgentSessionOptions, "chosenModel" | "standIn" | "announceStandIn"> {
+  const { requested, standsInFor, answering, recorded } = input;
+  if (!requested) return { standIn: recorded?.standIn ?? null };
+  if (standsInFor) {
+    if (!answering) return { chosenModel: standsInFor };
+    return {
+      chosenModel: standsInFor,
+      standIn: { for: standsInFor, model: answering },
+      announceStandIn: recorded?.lastReplyModel !== answering,
+    };
+  }
+  const chosenModel = answering ?? requested;
+  return {
+    chosenModel,
+    // A record for another model is from before the user picked this one.
+    standIn: recorded?.standIn?.for === chosenModel ? recorded.standIn : null,
+  };
+}
 function buildResumeStartInput(input: {
   resumeConfig: AgentSessionConfig;
   sessionFile: string;
@@ -516,6 +565,8 @@ function buildResumeStartInput(input: {
     env: input.launchContext?.env,
     wrap: input.launchContext?.wrap,
     session: writtenSessionFile(input.sessionFile),
+    // OMP would otherwise restore the model that last answered, which can be a stand-in.
+    model: input.resumeConfig.model,
     thinkingOptionId:
       normalizeOmpThinkingOption(input.resumeConfig.thinkingOptionId) ??
       (input.authoritativeConfig ? DEFAULT_OMP_THINKING_LEVEL : undefined),
@@ -942,6 +993,14 @@ export class OmpAgentSession implements AgentSession {
 
   private backgroundWorkItems: AgentBackgroundWorkInput[] | null = null;
   private publishedBackgroundWork: AgentBackgroundWorkInput[] | null = null;
+  private chosenModel: string | undefined;
+  private standIn: OmpStandIn | null = null;
+  private announceStandIn = false;
+  // Who is writing the current reply, until it has said something that did not fail.
+  private replyModel: string | null = null;
+  private modelBeforePrompt: string | null = null;
+  private modelChangedInPrompt = false;
+  private readonly modelLabels = new Map<string, string>();
   private readonly backgroundWorkWaiters = new Set<() => void>();
   private backgroundJobKillsInFlight = 0;
   private readonly backgroundJobKillRequestIds = new Set<string>();
@@ -971,6 +1030,10 @@ export class OmpAgentSession implements AgentSession {
     this.restartRuntime = options.restartRuntime;
     this.config = options.config;
     this.state = options.initialState;
+    this.chosenModel = options.chosenModel;
+    this.standIn = options.standIn ?? null;
+    this.announceStandIn = options.announceStandIn ?? false;
+    this.rememberModelLabel(options.initialState.model);
     this.openOptionsPatch = this.fastModeDifference(options.config.providerOptions?.fast_mode);
     // A replacement runtime starts from the Fast this one opened with, not the one it was asked for.
     if (typeof this.openOptionsPatch.fast_mode === "boolean")
@@ -1253,6 +1316,8 @@ export class OmpAgentSession implements AgentSession {
     this.outOfBandTurnStartAnnounced = false;
     this.activeTurnHasUserMessage = false;
     this.activePromptRequestId = null;
+    this.modelBeforePrompt = modelToId(this.state.model);
+    this.modelChangedInPrompt = false;
     this.clearNoTurnBuffers();
     const payload = await convertPromptInput(prompt, { model: this.state.model });
     if (this.closed) throw new Error("OMP session is closed");
@@ -1526,6 +1591,12 @@ export class OmpAgentSession implements AgentSession {
         this.hostTools = restarted.hostTools;
         this.canStopBackgroundJobs = restarted.canStopBackgroundJobs;
         this.installState(state);
+        const answering = modelToId(state.model);
+        const { standsInFor } = restarted;
+        if (standsInFor && answering && this.standIn?.model !== answering) {
+          this.standIn = { for: standsInFor, model: answering };
+          this.announceStandIn = true;
+        }
         this.currentModeId = modeId;
         this.config.modeId = modeId;
         this.runtimeDead = false;
@@ -1941,7 +2012,7 @@ export class OmpAgentSession implements AgentSession {
     }
 
     const model = await this.runtimeSession.setModel(parsedReference.provider, parsedReference.id);
-    this.config.model = `${model.provider}/${model.id}`;
+    this.chooseModel(`${model.provider}/${model.id}`);
     await this.refreshState();
     return { model: modelToId(this.state.model) };
   }
@@ -1958,7 +2029,106 @@ export class OmpAgentSession implements AgentSession {
     };
   }
 
+  /** The chat's model is now this one, by the user's own pick. */
+  private chooseModel(modelId: string): void {
+    this.chosenModel = modelId;
+    this.config.model = modelId;
+    this.standIn = null;
+    this.announceStandIn = false;
+  }
+
+  private rememberModelLabel(model: OmpSessionState["model"]): void {
+    if (model) this.modelLabels.set(`${model.provider}/${model.id}`, modelDisplayLabel(model));
+  }
+
+  private modelLabel(modelId: string): string {
+    return this.modelLabels.get(modelId) ?? modelDisplayLabel({ id: modelId });
+  }
+
+  private emitModelChanged(): void {
+    this.emit({
+      type: "model_changed",
+      provider: this.provider,
+      runtimeInfo: this.runtimeInfoFromState(),
+      configuredModel: this.chosenModel ?? null,
+    });
+  }
+
+  private notice(level: "info" | "warning", message: string): AgentStreamEvent {
+    return {
+      type: "timeline",
+      provider: this.provider,
+      turnId: this.currentTurnIdForEvent(),
+      item: { type: "notification", level, message },
+    };
+  }
+
+  private standInNotice({ for: unusable, model }: OmpStandIn): AgentStreamEvent {
+    return this.notice(
+      "warning",
+      describeOmpStandIn(this.modelLabel(unusable), this.modelLabel(model)),
+    );
+  }
+
+  private fallbackStatusLine(event: OmpRuntimeEvent): AgentStreamEvent[] {
+    const mapped = mapOmpRuntimeEventToTimelineItem(event);
+    return mapped.handled && mapped.item
+      ? [{ type: "timeline", provider: this.provider, item: mapped.item }]
+      : [];
+  }
+
+  // OMP walks `retry.fallbackChains` itself; Paseo only says who is standing in.
+  private handleFallbackApplied(
+    event: Extract<OmpRuntimeEvent, { type: "retry_fallback_applied" }>,
+  ): void {
+    const from = stripOmpThinkingSuffix(event.from);
+    const to = stripOmpThinkingSuffix(event.to);
+    this.emitAsync(async () => {
+      await this.refreshState().catch(() => undefined);
+      // An advisor or a Fast tier can fail over without another model taking the chat.
+      if (modelToId(this.state.model) !== to || event.role === "fireworks-fast") {
+        return this.fallbackStatusLine(event);
+      }
+      const unusable = this.standIn?.model === from ? this.standIn.for : from;
+      const said = this.standIn?.for === unusable && this.standIn.model === to;
+      this.standIn = { for: unusable, model: to };
+      this.announceStandIn = false;
+      return said ? [] : [this.standInNotice(this.standIn)];
+    });
+  }
+
+  // The chat's own model has answered again, whatever brought it back.
+  private noteReply(): void {
+    const model = this.replyModel;
+    if (!model) return;
+    this.replyModel = null;
+    // A fallback still being written down may be what this reply ends.
+    if (!this.standIn && !this.pendingOutput) return;
+    this.emitAsync(async () => {
+      if (this.standIn?.for !== model) return [];
+      this.standIn = null;
+      return [this.notice("info", describeOmpReturn(this.modelLabel(model)))];
+    });
+  }
+
+  // `/model` typed into the chat picks a model the same way the picker does.
+  private async adoptPickedModel(): Promise<void> {
+    await this.refreshState().catch(() => undefined);
+    const picked = modelToId(this.state.model);
+    // OMP going back to the chat's own model is not a pick.
+    if (!picked || picked === this.modelBeforePrompt || picked === this.standIn?.for) return;
+    this.chooseModel(picked);
+    this.emitModelChanged();
+  }
+
   private emit(event: AgentStreamEvent, delivery?: TimelineDelivery): void {
+    if (event.type === "turn_failed" && isOmpNoCredentialError(event.error)) {
+      const chosen = this.chosenModel ?? modelToId(this.state.model);
+      event = {
+        ...event,
+        error: describeOmpUnavailableModel(chosen ? this.modelLabel(chosen) : "This model"),
+      };
+    }
     if (this.pendingOutput) {
       this.emitAsync(async () => [event], delivery);
       return;
@@ -2036,6 +2206,11 @@ export class OmpAgentSession implements AgentSession {
       return;
     }
     const error = this.activePromptError;
+    if (!error && this.modelChangedInPrompt) {
+      await this.adoptPickedModel();
+      if (this.closed || this.activeTurnId !== turnId) return;
+    }
+    this.modelChangedInPrompt = false;
     this.emitBufferedNoTurnOutputs(turnId);
     if (error) {
       this.usagePoller.stopTurn();
@@ -2518,22 +2693,41 @@ export class OmpAgentSession implements AgentSession {
     return true;
   }
 
-  private handleExtraRuntimeEvent(event: OmpRuntimeEvent): boolean {
-    if (this.handleThinkingLevelChanged(event)) {
-      return true;
-    }
+  // The model changing, by the user's pick or by OMP's own fallback.
+  private handleModelEvent(event: OmpRuntimeEvent): boolean {
     if (event.type === "model_changed") {
+      this.modelChangedInPrompt = true;
       void this.refreshState()
-        .then(() =>
-          this.emit({
-            type: "model_changed",
-            provider: this.provider,
-            runtimeInfo: this.runtimeInfoFromState(),
-          }),
-        )
+        .then(() => this.emitModelChanged())
         .catch((error: unknown) =>
           this.logger.debug({ err: error }, "OMP state unavailable after model change"),
         );
+      return true;
+    }
+    if (event.type === "retry_fallback_applied") {
+      this.handleFallbackApplied(
+        event as Extract<OmpRuntimeEvent, { type: "retry_fallback_applied" }>,
+      );
+      return true;
+    }
+    if (event.type === "retry_fallback_succeeded") {
+      this.emitAsync(async () => {
+        const model =
+          "model" in event && typeof event.model === "string"
+            ? stripOmpThinkingSuffix(event.model)
+            : null;
+        // The stand-in line already says this.
+        return model !== null && model === this.standIn?.model
+          ? []
+          : this.fallbackStatusLine(event);
+      });
+      return true;
+    }
+    return false;
+  }
+
+  private handleExtraRuntimeEvent(event: OmpRuntimeEvent): boolean {
+    if (this.handleThinkingLevelChanged(event) || this.handleModelEvent(event)) {
       return true;
     }
     if (handleOmpHostToolRuntimeEvent(event, this.hostTools, this.runtimeSession, this.logger)) {
@@ -3038,6 +3232,7 @@ export class OmpAgentSession implements AgentSession {
     if (event.message && event.message.role !== "assistant") {
       return;
     }
+    this.noteReply();
     const message = event.message?.role === "assistant" ? event.message : undefined;
     const update = event.assistantMessageEvent;
     this.emitMessageContentChunks(
@@ -3092,6 +3287,11 @@ export class OmpAgentSession implements AgentSession {
   ): void {
     if (event.message.role === "assistant") {
       this.flushActiveAssistantContent(turnId);
+      this.replyModel = replyModelId(event.message);
+      if (this.announceStandIn && this.standIn) {
+        this.announceStandIn = false;
+        this.emit(this.standInNotice(this.standIn));
+      }
       this.activeAssistantMessageId = event.message.responseId || null;
       this.activeAssistantContent.begin({ holdsThinking: canNarrateInThinking(event.message.api) });
     }
@@ -3109,6 +3309,12 @@ export class OmpAgentSession implements AgentSession {
     turnId: string | undefined,
   ): void {
     if (event.message.role === "assistant") {
+      const { stopReason } = event.message;
+      if (stopReason !== "error" && stopReason !== "aborted") {
+        this.replyModel ??= replyModelId(event.message);
+        this.noteReply();
+      }
+      this.replyModel = null;
       this.flushActiveAssistantContent(turnId, event.message.responseId);
       this.activeAssistantMessageId = null;
       this.questionUi.observeMessage(event.message);
@@ -3428,6 +3634,7 @@ export class OmpAgentSession implements AgentSession {
   private installState(state: OmpSessionState): void {
     const before = this.state.fastModeEnabled;
     this.state = state;
+    this.rememberModelLabel(state.model);
     if (this.state.fastModeEnabled !== before && typeof this.state.fastModeEnabled === "boolean") {
       this.rememberFastMode(this.state.fastModeEnabled);
       this.emit({
@@ -3584,7 +3791,8 @@ export class OmpAgentClient implements AgentClient {
       env: launchContext?.env,
       wrap: launchContext?.wrap,
     };
-    const runtimeSession = await this.resolveRuntime(config.providerOptions).startSession(
+    const { runtimeSession, standsInFor } = await this.startOnChosenModel(
+      this.resolveRuntime(config.providerOptions),
       startInput,
     );
     let hostTools: OmpHostToolRouter | undefined;
@@ -3608,6 +3816,11 @@ export class OmpAgentClient implements AgentClient {
         restartRuntime: this.buildRestartRuntime(startInput, config, launchContext, outputStyles),
         config,
         initialState,
+        ...openingStandIn({
+          requested: config.model,
+          standsInFor,
+          answering: modelToId(initialState.model),
+        }),
         canStopBackgroundJobs: await supportsOmpBackgroundJobKill(runtimeSession, this.logger),
         currentModeId: launchMode.modeId,
         logger: this.logger,
@@ -3672,7 +3885,8 @@ export class OmpAgentClient implements AgentClient {
       outputStyles,
       authoritativeConfig,
     });
-    const { runtimeSession, missingModel } = await this.startResumeRuntime({
+    const recorded = await readOmpSessionStandIn(sessionFile, resumeConfig.model);
+    const { runtimeSession, standsInFor, missingModel } = await this.startResumeRuntime({
       resumeConfig,
       startInput,
     });
@@ -3686,17 +3900,21 @@ export class OmpAgentClient implements AgentClient {
       );
       const resumedState = await this.applyResumeModel(
         runtimeSession,
-        resumeConfig.model,
-        authoritativeConfig
-          ? {
-              runtime: this.resolveRuntime(resumeConfig.providerOptions),
-              startInput,
-            }
-          : undefined,
+        resumeConfig,
+        authoritativeConfig ? startInput : undefined,
       );
+      const opening = openingStandIn({
+        requested: resumeConfig.model,
+        standsInFor,
+        answering: modelToId(resumedState.model),
+        recorded,
+      });
       const config = {
         ...resumeConfig,
-        model: modelToId(resumedState.model) ?? resumeConfig.model,
+        // A chat with no chosen model is not pinned to whoever is standing in.
+        model:
+          opening.chosenModel ??
+          (opening.standIn ? undefined : (modelToId(resumedState.model) ?? undefined)),
       };
       const initialState = await this.restoreFastMode(runtimeSession, config, resumedState, {
         authoritativeConfig,
@@ -3713,6 +3931,7 @@ export class OmpAgentClient implements AgentClient {
         restartRuntime: this.buildRestartRuntime(startInput, config, launchContext, outputStyles),
         config,
         initialState,
+        ...opening,
         ...(resumeNotice ? { resumeNotice } : {}),
         canStopBackgroundJobs: await supportsOmpBackgroundJobKill(runtimeSession, this.logger),
         currentModeId: launchMode.modeId,
@@ -3733,42 +3952,76 @@ export class OmpAgentClient implements AgentClient {
     }
   }
 
-  // OMP resumes a session on the model it recorded. When that model is gone, a headless
-  // OMP exits at startup (SessionModelRestoreError) instead of falling back, so retry on a
-  // model that exists: the one requested for the resume, or else OMP's default. The caller
-  // tells the user which model went missing.
+  // OMP walks its own `retry.fallbackChains` when a model has no login, but exits at startup
+  // when the model is gone from its catalog. Then start it on that same list, in order.
+  private async startOnChosenModel(
+    runtime: OmpRuntime,
+    startInput: OmpStartSessionInput,
+  ): Promise<{ runtimeSession: OmpRuntimeSession; standsInFor: string | null }> {
+    try {
+      return { runtimeSession: await runtime.startSession(startInput), standsInFor: null };
+    } catch (error) {
+      const chosen = startInput.model;
+      if (!chosen || !isOmpUnknownModelError(error)) throw error;
+      const unavailable = new Error(
+        describeOmpUnavailableModel(modelDisplayLabel({ id: chosen })),
+        { cause: error },
+      );
+      const { cwd, env, wrap } = startInput;
+      const fallbacks = await runtime.readFallbackModels({ cwd, env, wrap, model: chosen });
+      if (fallbacks.length === 0) throw unavailable;
+      this.logger.warn({ chosen, fallbacks }, "OMP no longer has the chat's model");
+      try {
+        const runtimeSession = await runtime.startSession({
+          ...startInput,
+          model: fallbacks.join(","),
+          standsInFor: chosen,
+        });
+        return { runtimeSession, standsInFor: chosen };
+      } catch (retryError) {
+        throw isOmpUnknownModelError(retryError) ? unavailable : retryError;
+      }
+    }
+  }
+
+  // A chat with no chosen model resumes on the model OMP recorded. When that one is gone, a
+  // headless OMP exits at startup (SessionModelRestoreError), so retry on OMP's default. The
+  // caller tells the user which model went missing.
   private async startResumeRuntime(input: {
     resumeConfig: AgentSessionConfig;
     startInput: OmpStartSessionInput;
-  }): Promise<{ runtimeSession: OmpRuntimeSession; missingModel: string | null }> {
+  }): Promise<{
+    runtimeSession: OmpRuntimeSession;
+    standsInFor: string | null;
+    missingModel: string | null;
+  }> {
     const { resumeConfig, startInput } = input;
     const runtime = this.resolveRuntime(resumeConfig.providerOptions);
+    if (resumeConfig.model) {
+      return { ...(await this.startOnChosenModel(runtime, startInput)), missingModel: null };
+    }
     try {
-      return { runtimeSession: await runtime.startSession(startInput), missingModel: null };
+      const runtimeSession = await runtime.startSession(startInput);
+      return { runtimeSession, standsInFor: null, missingModel: null };
     } catch (error) {
       const missingModel = readMissingSessionModel(error);
       if (missingModel === null) throw error;
-      const fallbackModel = await this.findResumeFallbackModel({
-        runtime,
-        startInput,
-        requestedModel: resumeConfig.model,
-      });
+      const fallbackModel = await this.findResumeFallbackModel({ runtime, startInput });
       if (!fallbackModel) throw error;
       this.logger.warn(
-        { missingModel, requestedModel: resumeConfig.model, fallbackModel },
-        "OMP could not start the session on its recorded model, resuming on a model that exists",
+        { missingModel, fallbackModel },
+        "OMP could not start the session on its recorded model, resuming on its default",
       );
       const runtimeSession = await runtime.startSession({ ...startInput, model: fallbackModel });
-      return { runtimeSession, missingModel };
+      return { runtimeSession, standsInFor: null, missingModel };
     }
   }
 
   private async findResumeFallbackModel(input: {
     runtime: OmpRuntime;
     startInput: OmpStartSessionInput;
-    requestedModel: string | undefined;
   }): Promise<string | null> {
-    const { runtime, startInput, requestedModel } = input;
+    const { runtime, startInput } = input;
     let probe: OmpRuntimeSession | undefined;
     try {
       probe = await runtime.startSession({
@@ -3780,17 +4033,6 @@ export class OmpAgentClient implements AgentClient {
         modeId: startInput.modeId,
         extraArgs: [...(startInput.extraArgs ?? []), "--no-skills", "--no-title"],
       });
-      const requested = parseResumeModelReference(requestedModel ?? null);
-      if (requested?.provider) {
-        const available = await probe.getAvailableModels();
-        if (
-          available.some(
-            (model) => model.provider === requested.provider && model.id === requested.id,
-          )
-        ) {
-          return `${requested.provider}/${requested.id}`;
-        }
-      }
       return modelToId((await probe.getState()).model);
     } catch {
       return null;
@@ -3919,23 +4161,23 @@ export class OmpAgentClient implements AgentClient {
     await removeOmpSessionFiles(file);
   }
 
-  // Switching to the requested model after the session is up keeps the stored model in
-  // step with what the user chose.
+  // A chosen model was named at launch. A chat without one goes to OMP's default when its own
+  // settings are authoritative, which is when `defaultStartInput` is given.
   private async applyResumeModel(
     runtimeSession: OmpRuntimeSession,
-    requestedModel: string | undefined,
-    defaultProbe?: { runtime: OmpRuntime; startInput: OmpStartSessionInput },
+    resumeConfig: AgentSessionConfig,
+    defaultStartInput?: OmpStartSessionInput,
   ): Promise<OmpSessionState> {
+    if (resumeConfig.model) return runtimeSession.getState();
     return reconcileResumedModel({
       providerLabel: "OMP",
       runtimeSession,
-      requestedModel,
-      resolveDefaultModel: defaultProbe
+      requestedModel: undefined,
+      resolveDefaultModel: defaultStartInput
         ? () =>
             this.findResumeFallbackModel({
-              runtime: defaultProbe.runtime,
-              startInput: defaultProbe.startInput,
-              requestedModel: undefined,
+              runtime: this.resolveRuntime(resumeConfig.providerOptions),
+              startInput: defaultStartInput,
             })
         : undefined,
       logger: this.logger,
@@ -3950,15 +4192,18 @@ export class OmpAgentClient implements AgentClient {
   ): OmpAgentSessionOptions["restartRuntime"] {
     return async (sessionFile, modeId) => {
       const launchMode = this.resolveLaunchMode(modeId, config.providerOptions);
-      const next = await this.resolveRuntime(config.providerOptions).startSession({
-        ...startInput,
-        model: config.model,
-        thinkingOptionId: normalizeOmpThinkingOption(config.thinkingOptionId) ?? undefined,
-        modeId: launchMode.modeId,
-        extraArgs: launchMode.extraArgs,
-        systemPrompt: composeOmpSystemPrompt(config, outputStyles),
-        ...(!startInput.noSession ? { session: writtenSessionFile(sessionFile) } : {}),
-      });
+      const { runtimeSession: next, standsInFor } = await this.startOnChosenModel(
+        this.resolveRuntime(config.providerOptions),
+        {
+          ...startInput,
+          model: config.model,
+          thinkingOptionId: normalizeOmpThinkingOption(config.thinkingOptionId) ?? undefined,
+          modeId: launchMode.modeId,
+          extraArgs: launchMode.extraArgs,
+          systemPrompt: composeOmpSystemPrompt(config, outputStyles),
+          ...(!startInput.noSession ? { session: writtenSessionFile(sessionFile) } : {}),
+        },
+      );
       let hostTools: OmpHostToolRouter | undefined;
       try {
         hostTools = await this.configureNativePaseoTools(
@@ -3970,7 +4215,7 @@ export class OmpAgentClient implements AgentClient {
         const state = await next.getState();
         await this.restoreFastMode(next, config, state);
         const canStopBackgroundJobs = await supportsOmpBackgroundJobKill(next, this.logger);
-        return { runtimeSession: next, hostTools, canStopBackgroundJobs };
+        return { runtimeSession: next, hostTools, canStopBackgroundJobs, standsInFor };
       } catch (error) {
         await hostTools?.close();
         await next.close().catch(() => undefined);
@@ -4069,13 +4314,15 @@ export class OmpAgentClient implements AgentClient {
       input.providerHandleId,
       descriptorOptions,
     );
-    return importSessionFromPersistence({
+    const imported = await importSessionFromPersistence({
       provider: this.provider,
       request: input,
       context,
       resumeSession: this.resumeSession.bind(this),
       config: importConfig,
     });
+    // The session can be answered by a stand-in, which is not the chat's model.
+    return importConfig.model ? { ...imported, chosenModel: importConfig.model } : imported;
   }
 
   async isAvailable(): Promise<boolean> {

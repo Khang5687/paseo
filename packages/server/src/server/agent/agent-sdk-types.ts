@@ -199,7 +199,16 @@ export type AgentStreamEvent =
       currentModeId: string | null;
       availableModes: AgentMode[];
     }
-  | { type: "model_changed"; provider: AgentProvider; runtimeInfo: AgentRuntimeInfo }
+  | {
+      type: "model_changed";
+      provider: AgentProvider;
+      runtimeInfo: AgentRuntimeInfo;
+      /**
+       * The model the chat is set to, when a provider can answer with another one.
+       * `runtimeInfo.model` says who is answering and is then never saved; null is no choice.
+       */
+      configuredModel?: string | null;
+    }
   | {
       type: "thinking_option_changed";
       provider: AgentProvider;
@@ -388,6 +397,8 @@ export interface ImportedTimelineEntry {
 export interface ImportedProviderSession {
   session: AgentSession;
   config: AgentSessionConfig;
+  /** Set when the session knows the chat's model apart from the one answering it. */
+  chosenModel?: string;
   persistence: AgentPersistenceHandle;
   timeline: ImportedTimelineEntry[];
   sessionMetrics?: AgentMetric[];

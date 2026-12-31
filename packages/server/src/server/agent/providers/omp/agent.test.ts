@@ -367,7 +367,7 @@ test.each([
   },
 );
 
-test("OMP resumes a session whose recorded model was removed on OMP's default model", async () => {
+test("OMP resumes a chat with no chosen model on OMP's default when its recorded one is removed", async () => {
   const { dir, file } = await writeSessionFile();
   const runtime = new FakeOmp();
   runtime.removeModel("9router/deepseek-v4-flash");
@@ -384,7 +384,7 @@ test("OMP resumes a session whose recorded model was removed on OMP's default mo
     provider: "omp",
     sessionId: "omp-session-1",
     nativeHandle: file,
-    metadata: { cwd: dir, model: "9router/deepseek-v4-flash" },
+    metadata: { cwd: dir },
   });
   onTestFinished(() => session.close());
 
@@ -429,7 +429,7 @@ test("OMP resume reports the original error when no replacement model can be fou
       provider: "omp",
       sessionId: "omp-session-1",
       nativeHandle: file,
-      metadata: { cwd: dir, model: "9router/deepseek-v4-flash" },
+      metadata: { cwd: dir },
     }),
   ).rejects.toThrow("Could not restore model 9router/deepseek-v4-flash");
 });
@@ -450,14 +450,8 @@ test("OMP resume rethrows a start failure that is not a removed recorded model",
   expect(runtime.recordedLaunches).toHaveLength(0);
 });
 
-test("OMP resumes a session on the requested model when it differs from the session's", async () => {
+test("OMP resumes a chat by naming its model at launch, so OMP does not restore its own record", async () => {
   const runtime = new FakeOmp();
-  const requestedModel = { provider: "openrouter", id: "requested" };
-  runtime.queueSessionSetup((session) => {
-    session.state = { ...session.state, model: { provider: "openrouter", id: "recorded" } };
-    session.models = [requestedModel];
-    session.setModelResult = requestedModel;
-  });
   const client = new OmpAgentClient({ logger: createTestLogger(), runtime });
 
   const session = await client.resumeSession({
@@ -468,10 +462,8 @@ test("OMP resumes a session on the requested model when it differs from the sess
   });
   onTestFinished(() => session.close());
 
-  expect(runtime.latestSession().setModelRequests).toEqual([
-    { provider: "openrouter", modelId: "requested" },
-  ]);
-  await expect(session.getRuntimeInfo()).resolves.toMatchObject({ model: "openrouter/requested" });
+  expect(runtime.recordedLaunches[0]?.model).toBe("openrouter/requested");
+  expect(runtime.latestSession().setModelRequests).toEqual([]);
   expect(session.describePersistence()?.metadata?.model).toBe("openrouter/requested");
 });
 
@@ -559,7 +551,7 @@ test("OMP resumes a session whose recorded model is gone by retrying on its defa
     provider: "omp",
     sessionId: "omp-session-1",
     nativeHandle: file,
-    metadata: { cwd: dir, model: "kiro/gpt-5.6-sol" },
+    metadata: { cwd: dir },
   });
   onTestFinished(() => session.close());
 
@@ -2669,13 +2661,9 @@ describe("OMP agent client and session", () => {
       await omp.start();
 
       await expect(
-        omp.runPromptRejectedBeforeAgentRuns(
-          "Reply with ok.",
-          "No API key found for anthropic.",
-          order,
-        ),
-      ).rejects.toThrow("No API key found for anthropic.");
-      expect(omp.turnFailures()).toEqual(["No API key found for anthropic."]);
+        omp.runPromptRejectedBeforeAgentRuns("Reply with ok.", "Prompt is too long.", order),
+      ).rejects.toThrow("Prompt is too long.");
+      expect(omp.turnFailures()).toEqual(["Prompt is too long."]);
       expect(omp.completedTurnCount()).toBe(0);
     },
   );
