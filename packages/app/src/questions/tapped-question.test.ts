@@ -88,6 +88,13 @@ describe("the question he tapped in a reply", () => {
     expect(findTappedQuestion("❓ Ship it", [short, long])?.id).toBe("short");
   });
 
+  it.each(["1) round", "    1. round", "- [x] round"])("knows the option in %j", (option) => {
+    const shapes = { ...names, body: `Which one?\n\n${option}\n2) square` };
+    const asked = "❓ Q101 - Name of the release: Which one?";
+    expect(findTappedQuestion(`${asked}\nround`, [shapes])).toBe(shapes);
+    expect(findTappedQuestion(`${asked}\n2) square`, [shapes])).toBe(shapes);
+  });
+
   it("is none on a later line whose words also stand inside the pick", () => {
     const ship = { ...names, pick: "Yes, ship it today." };
     const drawn = "❓ Q101 - Name of the release\n➡️ Yes, ship it today.\n\nShip it";

@@ -8,6 +8,8 @@ const LINE_BREAK = /[\n\u2028]/;
 const ASKED = /^❓/;
 const ASKED_LABEL = /^❓\uFE0F?\s*(Q\d+)\b/iu;
 const PICK = /^➡/;
+/** A list draws its mark beside the text, except where it is no list to the renderer. */
+const LIST_MARK = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\[[ x]\]\s+)?/i;
 
 /** Letters and digits only: the chat draws the question's Markdown, the question holds its source. */
 function lettersOf(text: string): string {
@@ -45,8 +47,9 @@ function findAsked<Question extends AskedQuestion>(
 
 /** Whether a line of the Markdown starts with the drawn line. Two lines may be drawn as one. */
 function hasLine(markdown: string, line: string): boolean {
-  const wanted = lettersOf(line);
-  const lines = stripMarkdownToText(markdown).split("\n").map(lettersOf);
+  const lettersInLine = (text: string) => lettersOf(text.replace(LIST_MARK, ""));
+  const wanted = lettersInLine(line);
+  const lines = stripMarkdownToText(markdown).split("\n").map(lettersInLine);
   return lines.some((_, index) => lines.slice(index).join("").startsWith(wanted));
 }
 
