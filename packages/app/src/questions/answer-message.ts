@@ -7,7 +7,7 @@ import type { TFunction } from "i18next";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import { formatAnswerLine, fromKeptAnswer } from "@getpaseo/protocol/question-answer-line";
 import { answersThisWording } from "@getpaseo/protocol/question-version";
-import { wrapPartlySpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import { wrapSpokenAnswers } from "@getpaseo/protocol/voice/spoken-input";
 
 /** Files one answer may carry (owner decision Q105). */
 export const MAX_ANSWER_FILES = 100;
@@ -82,7 +82,7 @@ export function answerFilesAsAttachments(files: readonly AgentQuestionAnswerFile
 export interface AnswerMessage {
   /** The answers as he reads and copies them. */
   text: string;
-  /** What the agent gets: `text`, and which of the answers were spoken, so may be misheard. */
+  /** What the agent gets: `text`, with the spoken answers, which may be misheard, tagged. */
   agentText: string;
   files: AgentQuestionAnswerFile[];
   /** Questions this message answers; the rest stay open. */
@@ -98,35 +98,27 @@ export function buildAnswerMessage(
   /** `features.questionGoWithPick` of the host that takes the message. */
   goWithPick: boolean,
 ): AnswerMessage | null {
-  const lines: string[] = [];
+  const lines: { line: string; spoken: boolean }[] = [];
   const files: AgentQuestionAnswerFile[] = [];
   const questionIds: string[] = [];
-  const spoken: string[] = [];
   for (const question of questions) {
     const answer = answerFor(question);
     if (!answer || !isQuestionAnswered(answer)) continue;
-    lines.push(formatAnswerLine(question, answer, goWithPick));
+    lines.push({
+      line: formatAnswerLine(question, answer, goWithPick),
+      spoken: answer.spoken === true,
+    });
     files.push(...(answer.files ?? []));
     questionIds.push(question.id);
-    // By place without a label: a title can name another question.
-    if (answer.spoken) spoken.push(question.label ?? `answer ${lines.length}`);
   }
   if (lines.length === 0) return null;
-  const text = lines.join("\n");
   return {
-    text,
-    agentText: taggedAsSpoken(text, spoken, lines.length),
+    text: lines.map(({ line }) => line).join("\n"),
+    agentText: wrapSpokenAnswers(lines),
     files,
     questionIds,
-    isSpoken: spoken.length > 0,
+    isSpoken: lines.some(({ spoken }) => spoken),
   };
-}
-
-function taggedAsSpoken(text: string, spoken: readonly string[], answers: number): string {
-  if (spoken.length === 0) return text;
-  return spoken.length === answers
-    ? wrapSpokenInput(text, "dictation")
-    : wrapPartlySpokenAnswers(text, spoken);
 }
 
 /**
