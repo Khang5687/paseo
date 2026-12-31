@@ -1,9 +1,12 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { Readable } from "node:stream";
 import type { VoiceSpeakHandler } from "../../voice-types.js";
 import { EventEmitter } from "node:events";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { createTempDir } from "../../../test-utils/temp-dir.js";
 import { VoiceSession, type VoiceArrival, type VoiceSessionHost } from "./voice-session.js";
 import { OVER_REMINDER_MS, SHORT_WORD_CONFIRM_MS, VOICE_SEND_HOLD_MS } from "./send-gate.js";
 import { sendCuePcm, wakeCuePcm } from "./send-cue.js";
@@ -31,6 +34,8 @@ import type { AgentPermissionRequest, AgentSessionConfig } from "../../agent/age
 import { answerFromToolPolicy } from "../../agent/tool-policy.js";
 import type { VoiceTraceAudio, VoiceTraceRecord, VoiceTraceStore } from "./voice-trace.js";
 import type { SpokenTextCleaner, VoiceCleanupContext } from "./voice-cleanup.js";
+import { VoiceTermsService } from "../../speech/voice-term-candidates.js";
+import { VoiceTermsStore } from "../../speech/voice-terms.js";
 import { buildVoiceModeToolPolicy } from "../../voice-config.js";
 import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
 import type { SessionOutboundMessage } from "../../messages.js";
@@ -192,14 +197,19 @@ function createVoiceSession(
     replyWindowMs?: () => number;
     trace?: VoiceTraceStore;
     cleanup?: SpokenTextCleaner;
+    terms?: VoiceTermsService;
   } = {},
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
   const detector = new FakeVoiceTurnDetectionSession();
   const sttSession = new FakeVoiceSttSession();
+  const sttSessionParams: Array<Parameters<SpeechToTextProvider["createSession"]>[0]> = [];
   const stt: SpeechToTextProvider = {
     id: "local",
-    createSession: vi.fn(() => sttSession),
+    createSession: vi.fn((params) => {
+      sttSessionParams.push(params);
+      return sttSession;
+    }),
   };
   const turnDetection: TurnDetectionProvider = {
     id: "local",
@@ -228,6 +238,7 @@ function createVoiceSession(
       replyWindowMs: options.replyWindowMs,
       trace: options.trace,
       cleanup: options.cleanup,
+      terms: options.terms,
     },
     navMemory: options.navMemory,
   });
@@ -235,6 +246,7 @@ function createVoiceSession(
     voiceSession,
     detector,
     sttSession,
+    sttSessionParams,
     host,
     speak: (args: Parameters<VoiceSpeakHandler>[0]) => {
       if (!speakHandler) throw new Error("Voice speak handler not registered");
@@ -3121,6 +3133,51 @@ describe("VoiceSession word cleanup", () => {
 
     expect(calls).toEqual([]);
     expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession word files", () => {
+  test("voice mode gives speech-to-text and cleanup the words of the chat's repo", async () => {
+    const home = await createTempDir("voice-session-terms-");
+    const repo = path.join(home, "repo");
+    await mkdir(path.join(repo, ".git"), { recursive: true });
+    await mkdir(path.join(repo, ".agents"), { recursive: true });
+    await writeFile(path.join(repo, ".agents", "voice-terms.txt"), "Pepetools: peppy\n");
+    const logger = pino({ level: "silent" });
+    const terms = new VoiceTermsService({
+      store: new VoiceTermsStore({ settings: () => undefined, logger, homeDir: home }),
+      paseoHome: home,
+      logger,
+    });
+    const cleaned: VoiceCleanupContext[] = [];
+    const cleanup: SpokenTextCleaner = {
+      budgetMs: () => 1000,
+      clean: async ({ text, context }) => {
+        cleaned.push(context);
+        return text;
+      },
+    };
+    const setup = createVoiceSession(null, { terms, cleanup });
+    const { voiceSession, detector, sttSession, host, sttSessionParams } = setup;
+    host.describeSpokenContext = async () => ({
+      chatTitle: "Login bug",
+      workspaceName: "repo",
+      cwd: repo,
+    });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Send it to peppy.", "segment-1");
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1), { timeout: 5000 });
+
+    expect(sttSessionParams[0]?.terms?.()?.terms).toEqual([
+      { word: "Pepetools", heard: ["peppy"] },
+    ]);
+    expect(cleaned[0]).toEqual({
+      chatTitle: "Login bug",
+      workspaceName: "repo",
+      terms: expect.objectContaining({ terms: [{ word: "Pepetools", heard: ["peppy"] }] }),
+    });
     await voiceSession.cleanup();
   });
 });

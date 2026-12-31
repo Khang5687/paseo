@@ -8,6 +8,7 @@ import type {
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
 } from "../../speech-provider.js";
+import { NO_VOICE_TERMS } from "../../voice-terms.js";
 import { ElevenLabsRealtimeSTT, ElevenLabsSttError } from "./realtime-stt.js";
 import type { ElevenLabsSttConfig } from "./stt-config.js";
 
@@ -116,6 +117,32 @@ describe("ElevenLabs Scribe realtime speech-to-text", () => {
     expect(url.searchParams.has("language_code")).toBe(false);
     expect(url.search).not.toContain("test-key");
     expect(request.headers["xi-api-key"]).toBe("test-key");
+    session.close();
+  });
+
+  test("each segment asks for the chat's words as they are when it opens", async () => {
+    const scribe = await startScribe({});
+    let word = "Pepetools";
+    const session = new ElevenLabsRealtimeSTT(scribe.config, logger).createSession({
+      logger,
+      terms: () => ({ ...NO_VOICE_TERMS, terms: [{ word, heard: [] }] }),
+    });
+    await session.connect();
+    session.appendPcm16(speech);
+    await until(() => scribe.requests.length === 1);
+    word = "Maddisons";
+    session.clear();
+    session.appendPcm16(speech);
+    await until(() => scribe.requests.length === 2);
+
+    expect(
+      scribe.requests.map((request) =>
+        new URL(request.url!, "ws://localhost").searchParams.getAll("keyterms"),
+      ),
+    ).toEqual([
+      ["over", "Pepetools", "Paseo", "Omen", "subagent"],
+      ["over", "Maddisons", "Paseo", "Omen", "subagent"],
+    ]);
     session.close();
   });
 

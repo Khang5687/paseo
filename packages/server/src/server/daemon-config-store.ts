@@ -24,6 +24,7 @@ import type { AgentSkillSelection } from "@getpaseo/protocol/messages";
 import type { SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
 import type { SpendWarningConfig } from "@getpaseo/protocol/spend/schemas";
 import { mergeSpeechSettingsPatch, type SpeechSettingsOwner } from "./speech/speech-settings.js";
+import type { VoiceTermsSettings } from "./speech/voice-terms.js";
 import {
   applyRelaySettingsChange,
   assertRelayChangeUnlocked,
@@ -85,6 +86,7 @@ const SPEECH_LIVE_PATHS = [
   "features.voiceMode.listenMode",
   "features.voiceMode.replyWindowSeconds",
   "features.voiceMode.sideHelperModel",
+  "features.voiceMode.terms",
   "features.voiceMode.speechSpeed",
   "features.voiceMode.sendBeep",
   "features.voiceMode.noTextWarning",
@@ -861,6 +863,11 @@ export class DaemonConfigStore {
     }
 
     return this.current;
+  }
+
+  /** Where the voice word files are, as config.json says now (`speech/voice-terms.ts`). */
+  voiceTermsSettings(): VoiceTermsSettings | undefined {
+    return this.lastKnownPersisted.features?.voiceMode?.terms;
   }
 
   private readSpeech(

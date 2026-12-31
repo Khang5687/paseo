@@ -1347,6 +1347,20 @@
               "type": "string",
               "minLength": 3
             },
+            "terms": {
+              "type": "object",
+              "properties": {
+                "sharedFile": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "projectFile": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            },
             "wakeWord": {
               "type": "boolean"
             },

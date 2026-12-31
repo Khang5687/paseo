@@ -13,6 +13,7 @@ import {
   VOICE_CLEANUP_SYSTEM_PROMPT,
   type VoiceCleanupSettings,
 } from "./voice-cleanup.js";
+import { NO_VOICE_TERMS } from "../../speech/voice-terms.js";
 import { VoiceTrace, type VoiceTraceRecord, type VoiceTraceStore } from "./voice-trace.js";
 
 const AGENT = "754c01bc-1111-2222-3333-444455556666";
@@ -301,5 +302,41 @@ describe("MistralVoiceCleanup", () => {
 
     expect(cleanup.budgetMs()).toBe(2000);
     expect(await cleanup.clean({ text: VIETNAMESE_RAW, context: {}, trace })).toBe(VIETNAMESE_RAW);
+  });
+});
+
+describe("MistralVoiceCleanup with word files", () => {
+  const terms = {
+    ...NO_VOICE_TERMS,
+    terms: [
+      { word: "Quốc", heard: ["walt"] },
+      { word: "Pepetools", heard: ["peppy"] },
+    ],
+    blocked: new Set(["omen"]),
+  };
+
+  async function userPrompt(text: string): Promise<string> {
+    answer({ content: text });
+    await createCleanup({ keyterms: ["Paseo", "Omen"] }).clean({
+      text,
+      context: { workspaceName: "paseo", terms },
+      trace,
+    });
+    const messages = gateway.requests.at(-1)?.messages as Array<{ content: string }>;
+    return messages[1]!.content;
+  }
+
+  test("spells the chat's words and lists only the pairs heard in this transcript", async () => {
+    const prompt = await userPrompt("send it to peppy");
+
+    expect(prompt).toContain("VOCABULARY: paseo, over, Quốc, Pepetools\n");
+    expect(prompt).toContain(
+      "MISHEARD (replace only when the sentence clearly means the right word): peppy -> Pepetools\n",
+    );
+    expect(prompt).not.toContain("walt");
+  });
+
+  test("no MISHEARD block when no heard form is in the transcript", async () => {
+    expect(await userPrompt("send it to the shop")).not.toContain("MISHEARD");
   });
 });

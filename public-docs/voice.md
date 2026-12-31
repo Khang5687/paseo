@@ -153,6 +153,39 @@ Dictation in the message box uses the same speech-to-text as voice mode's listen
 
 In config this is `features.dictation.stt` unset, or `{ "provider": "voice" }` (`PASEO_DICTATION_STT_PROVIDER=voice`). Any other provider there gives dictation its own speech-to-text, as before. While dictation follows, the dictation-only env vars `PASEO_DICTATION_LOCAL_STT_MODEL` and `PASEO_DICTATION_LANGUAGE` give way to their voice mode ones.
 
+## Word files
+
+Speech-to-text gets names wrong. Put yours in a plain text file and Paseo tells speech-to-text to expect them, and tells **Clean up my words** how to spell them. It works for voice mode and dictation, with ElevenLabs Scribe or Mistral Voxtral. Local speech takes no word list, so there only cleanup uses the files.
+
+One entry per line, most important first:
+
+```text
+# Right word: what it gets written as instead
+Pepetools: peppy, pepe
+Maddisons
+# never send or suggest this one
+!Jarvis
+```
+
+- **Project words** go in `.agents/voice-terms.txt` at the root of a git repository. A chat working in that repository uses them.
+- **Words for every chat** go in one shared file that you name in `config.json`:
+
+```json
+{
+  "features": {
+    "voiceMode": {
+      "terms": { "sharedFile": "/home/me/voice-terms.txt" }
+    }
+  }
+}
+```
+
+`terms.projectFile` changes the project file's path inside a repository. An edit to a word file applies without a restart. Project words come first, then shared words, then the built-in list and `keyterms`; when the list is too long for the provider, the end is left out.
+
+The "written instead" forms are used by **Clean up my words**, which replaces one only when the sentence clearly means your word.
+
+When you dictate into the message box, fix a name, and send, Paseo notes the two words in `voice-terms/candidates.jsonl` in its home directory, so you can review them and add the good ones. It adds nothing by itself.
+
 ## Local speech
 
 Local speech defaults to `parakeet-tdt-0.6b-v2-int8` for speech-to-text and `kokoro-en-v0_19` (`speakerId: 0`) for text-to-speech.
@@ -301,7 +334,7 @@ Choose **ElevenLabs** under **Settings > Voice > Listening** (voice mode) or **S
 - **It needs `ELEVENLABS_API_KEY`** in the host's environment. OpenRouter has no live Scribe, so `OPENROUTER_API_KEY` does not work here. Settings shows "API key missing" when the daemon does not find the key, and the local model listens until it does.
 - **The local model stands by.** If Scribe fails (no network, no credits, an error) or gives no answer within 3 seconds, the local model hears that turn instead, from its first word, so nothing you said is lost. Paseo then uses the local model for 30 seconds before it tries Scribe again. Choosing ElevenLabs downloads the local model so it is ready.
 - **Dictation hears the whole recording again.** Live text is heard in pieces, and a word at the edge of a piece can come out wrong. When you stop dictating, Paseo sends the whole recording to Scribe v3 and its text replaces the live text. It takes a few seconds and costs about $0.20 per hour of audio on top of the live price. If that request fails or takes too long, you get the live text. Voice mode does not do this. It is on by default; turn it off with **Settings > Voice > Dictation > Hear the whole recording** or `features.dictation.wholeRecording: false`.
-- **`keyterms`** are extra words Scribe should expect, such as names. Paseo already sends a short list (Paseo, Omen, Jarvis, subagent, worktree, fork, OMP, Claude, Opus, FitUp, Fretz, Codex, APK, daemon); yours are added to it, up to 100 words.
+- **`keyterms`** are extra words Scribe should expect, such as names. Paseo already sends a short list (Paseo, Omen, Jarvis, subagent, worktree, fork, OMP, Claude, Opus, FitUp, Fretz, Codex, APK, daemon); yours are added to it, up to 100 words. [Word files](#word-files) do the same per project, without a restart.
 - **`language`** sets one language, such as `"en"`. Leave it out to let Scribe detect it.
 - **The voice trace says who heard each turn.** `stt.final` has `provider`, and a turn the local model heard after Scribe failed has an `stt.fallback` line with the reason.
 

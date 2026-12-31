@@ -1,6 +1,8 @@
+import { buildChatKeyterms } from "../cloud/keyterms.js";
 import { CloudSttError } from "../cloud/segmented-stt.js";
 import type { RecordingTranscriber } from "../../speech-provider.js";
-import type { ElevenLabsSttConfig } from "./stt-config.js";
+import type { VoiceTerms } from "../../voice-terms.js";
+import { limitElevenLabsKeyterms, type ElevenLabsSttConfig } from "./stt-config.js";
 
 /** Scribe's non-live model: it hears a recording whole, so no word is cut at a segment's edge. */
 export const ELEVENLABS_BATCH_STT_MODEL = "scribe_v3";
@@ -27,7 +29,7 @@ export class ElevenLabsRecordingTranscriber implements RecordingTranscriber {
     return this.timeoutMs(audioSeconds);
   }
 
-  async transcribe(pcm16: Buffer[], sampleRate: number): Promise<string> {
+  async transcribe(pcm16: Buffer[], sampleRate: number, chat?: VoiceTerms): Promise<string> {
     if (sampleRate !== 16_000) {
       throw new CloudSttError(`Scribe takes 16 kHz audio, not ${sampleRate}`, "sample rate");
     }
@@ -35,7 +37,10 @@ export class ElevenLabsRecordingTranscriber implements RecordingTranscriber {
     form.set("model_id", this.model);
     form.set("file_format", "pcm_s16le_16");
     form.set("tag_audio_events", "false");
-    for (const term of this.config.keyterms) form.append("keyterms", term);
+    const keyterms = chat
+      ? limitElevenLabsKeyterms(buildChatKeyterms(this.config.keyterms, chat))
+      : this.config.keyterms;
+    for (const term of keyterms) form.append("keyterms", term);
     // As the live session: only a site that sets a language sends one, else Scribe detects it.
     if (this.config.language) form.set("language_code", this.config.language);
     // The chunks are never backed by shared memory, which is all `BlobPart` rules out.

@@ -267,6 +267,15 @@ const FeatureVoiceModeSchema = z
     smartEnd: z.boolean().optional(),
     // The model that answers "Paseo, ..." questions: "<provider>/<model>".
     sideHelperModel: z.string().min(3).optional(),
+    // Word files for dictation and voice (`speech/voice-terms.ts`): the shared file's absolute
+    // path, and the project file's path inside a repo (default `.agents/voice-terms.txt`).
+    terms: z
+      .object({
+        sharedFile: z.string().trim().min(1).optional(),
+        projectFile: z.string().trim().min(1).optional(),
+      })
+      .strict()
+      .optional(),
     // "Hey Jarvis" wakes a sleeping mic and stops the agent's voice. On unless `false`.
     wakeWord: z.boolean().optional(),
     // The detector score that counts as "Hey Jarvis" (default 0.3, measured in

@@ -28,17 +28,31 @@ export interface ElevenLabsSttSiteConfigs {
   dictation?: ElevenLabsSttConfig;
 }
 
-/** `buildSttKeyterms`, cut to the realtime limits. */
-export function buildElevenLabsKeyterms(extra: readonly string[] | undefined): string[] {
+/** One term Scribe accepts; it refuses the whole request over a single bad one. */
+function isScribeKeyterm(term: string): boolean {
+  return term.length <= 50 && term.split(/\s+/).length <= 5 && !/[<>{}[\]\\]/.test(term);
+}
+
+/**
+ * The terms Scribe takes, cut to the realtime limits. The batch request gets the same list: past
+ * 100 terms it is billed at least 20 s.
+ */
+export function limitElevenLabsKeyterms(candidates: readonly string[]): string[] {
   const terms: string[] = [];
   let chars = 0;
-  for (const term of buildSttKeyterms(extra)) {
+  for (const term of candidates) {
+    if (!isScribeKeyterm(term)) continue;
     if (terms.length >= ELEVENLABS_REALTIME_MAX_KEYTERMS) break;
     if (chars + term.length > ELEVENLABS_REALTIME_MAX_KEYTERM_CHARS) break;
     terms.push(term);
     chars += term.length;
   }
   return terms;
+}
+
+/** `buildSttKeyterms`, cut to the realtime limits. */
+export function buildElevenLabsKeyterms(extra: readonly string[] | undefined): string[] {
+  return limitElevenLabsKeyterms(buildSttKeyterms(extra));
 }
 
 /** `https://api.elevenlabs.io` (the TTS base URL) as the realtime API's `wss://` origin. */

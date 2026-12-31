@@ -13,6 +13,7 @@ import type {
   StreamingTranscriptionSession,
 } from "../speech/speech-provider.js";
 import { describeSttError } from "../speech/providers/cloud/fallback-stt.js";
+import { NO_VOICE_TERMS, voiceTermsTraceFields, type VoiceTerms } from "../speech/voice-terms.js";
 import { toResolver, type Resolvable } from "../speech/provider-resolver.js";
 import { DEFAULT_SILENCE_PEAK_THRESHOLD, pcm16lePeakAbs } from "../speech/audio.js";
 import { MicLevelMeter, VoiceTrace, type VoiceTraceStore } from "../session/voice/voice-trace.js";
@@ -105,6 +106,9 @@ interface DictationStreamState {
   sessionId: string;
   inputFormat: string;
   stt: StreamingTranscriptionSession;
+  sttSource: SpeechToTextProvider;
+  /** The chat's words, loaded before the first audio goes out; undefined without word files. */
+  chat: { terms: VoiceTerms | undefined };
   inputRate: number;
   outputRate: number;
   resampler: Pcm16MonoResampler | null;
@@ -211,6 +215,8 @@ export class DictationStreamManager {
   private readonly traceStore: VoiceTraceStore | undefined;
   private readonly cleanup: DictationCleanup | undefined;
   private readonly wholeRecording: (() => boolean) | undefined;
+  private readonly loadTerms: ((agentId: string | null) => Promise<VoiceTerms>) | undefined;
+  private readonly onFinal: ((agentId: string, text: string) => void) | undefined;
   private readonly streams = new Map<string, DictationStreamState>();
 
   constructor(params: {
@@ -230,10 +236,16 @@ export class DictationStreamManager {
     cleanup?: DictationCleanup;
     /** False: a provider that can hear the whole recording is not asked to. None: it is. */
     wholeRecording?: () => boolean;
+    /** The words speech-to-text should expect in this chat (`speech/voice-terms.ts`). */
+    loadTerms?: (agentId: string | null) => Promise<VoiceTerms>;
+    /** The text a chat's message box was given. */
+    onFinal?: (agentId: string, text: string) => void;
   }) {
     this.onIdle = params.onIdle;
     this.cleanup = params.cleanup;
     this.wholeRecording = params.wholeRecording;
+    this.loadTerms = params.loadTerms;
+    this.onFinal = params.onFinal;
     this.logger = params.logger.child({ component: "dictation-stream-manager" });
     this.emit = params.emit;
     this.sessionId = params.sessionId;
@@ -291,12 +303,14 @@ export class DictationStreamManager {
     // Keep context opt-in so it does not bias speech or introduce unspoken text.
     const transcriptionPrompt = readTranscriptionPromptOverride(process.env);
 
+    const chat: DictationStreamState["chat"] = { terms: undefined };
     let stt: ReturnType<SpeechToTextProvider["createSession"]>;
     try {
       stt = sttProvider.createSession({
         logger: this.logger.child({ dictationId }),
         language: this.language,
         ...(transcriptionPrompt ? { prompt: transcriptionPrompt } : {}),
+        ...(this.loadTerms ? { terms: () => chat.terms } : {}),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -326,6 +340,8 @@ export class DictationStreamManager {
       sessionId: this.sessionId,
       inputFormat: format,
       stt,
+      sttSource: sttProvider,
+      chat,
       inputRate,
       outputRate: stt.requiredSampleRate,
       resampler: null,
@@ -453,6 +469,9 @@ export class DictationStreamManager {
   private async connectStt(state: DictationStreamState): Promise<void> {
     try {
       await state.stt.connect();
+      if (this.loadTerms && this.isActiveStream(state)) {
+        state.chat.terms = await this.loadTerms(state.agentId);
+      }
       if (!this.isActiveStream(state)) {
         return;
       }
@@ -476,6 +495,7 @@ export class DictationStreamManager {
       state.trace.event("dictation.start", {
         dictationId: state.dictationId,
         format: state.inputFormat,
+        ...this.termsTraceFields(state),
       });
 
       const previousAckSeq = state.ackSeq;
@@ -991,7 +1011,11 @@ export class DictationStreamManager {
     if (!recording || state.maxPeak < DICTATION_SILENCE_PEAK_THRESHOLD) return null;
     const startedAt = Date.now();
     try {
-      return await recording.transcribe(state.audioChunks, state.outputRate);
+      return await recording.transcribe(
+        state.audioChunks,
+        state.outputRate,
+        this.loadTerms ? (state.chat.terms ?? NO_VOICE_TERMS) : undefined,
+      );
     } catch (error) {
       const reason = describeSttError(error);
       const ms = Date.now() - startedAt;
@@ -1111,6 +1135,7 @@ export class DictationStreamManager {
       audioMs: Math.round(audioSeconds * 1000),
       waitMs: state.finishRequestedAt === null ? null : Date.now() - state.finishRequestedAt,
       segments,
+      ...this.termsTraceFields(state),
       audio: state.trace.saveTurnAudio(state.turn, state.audioChunks, state.outputRate),
     });
     let text = heard;
@@ -1120,6 +1145,21 @@ export class DictationStreamManager {
       text = await this.cleanup.clean(text, state.agentId, state.trace);
       if (this.streams.get(dictationId) !== state) return;
     }
+    this.deliverFinal(state, text, debugRecordingPath);
+    this.cleanupDictationStream(dictationId);
+  }
+
+  private termsTraceFields(state: DictationStreamState) {
+    return state.chat.terms ? voiceTermsTraceFields(state.sttSource, state.chat.terms) : {};
+  }
+
+  private deliverFinal(
+    state: DictationStreamState,
+    text: string,
+    debugRecordingPath: string | null,
+  ): void {
+    const { dictationId, agentId } = state;
+    if (text && agentId) this.onFinal?.(agentId, text);
     this.emit({
       type: "dictation_stream_final",
       payload: {
@@ -1140,7 +1180,6 @@ export class DictationStreamManager {
         },
       });
     }
-    this.cleanupDictationStream(dictationId);
   }
 }
 

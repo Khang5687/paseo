@@ -54,6 +54,8 @@ import { SEND_CUE_FORMAT, sendCuePcm, wakeCuePcm } from "./send-cue.js";
 import { isCancelCommand, type VoiceSendMode } from "./send-words.js";
 import { dropWakeWord } from "./wake-word-text.js";
 import type { SpokenTextCleaner, VoiceCleanupContext } from "./voice-cleanup.js";
+import type { VoiceTermsService } from "../../speech/voice-term-candidates.js";
+import { voiceTermsTraceFields, type VoiceTerms } from "../../speech/voice-terms.js";
 import {
   DEFAULT_REPLY_WINDOW_MS,
   VoiceMicFlow,
@@ -387,8 +389,11 @@ export interface VoiceSessionHost {
   }): Promise<SideHelperReply>;
   /** Runs an action the owner confirmed out loud; resolves to what to say ("Sent."). */
   runSideHelperAction?(action: VoiceHelperAction): Promise<string>;
-  /** The chat's title and workspace, a spelling reference for word cleanup. */
-  describeSpokenContext?(agentId: string): Promise<VoiceCleanupContext>;
+  /**
+   * The chat's title and workspace, a spelling reference for word cleanup, and its folder, which
+   * picks the word files.
+   */
+  describeSpokenContext?(agentId: string): Promise<VoiceCleanupContext & { cwd?: string }>;
   /**
    * Asks a chat's "By the way" copy (docs/by-the-way.md) and resolves once it answered: a new
    * topic when `topicId` is null, a follow-up in that topic otherwise. `answer` is null when the
@@ -441,6 +446,8 @@ export interface VoiceSessionOptions {
      * on. None: the raw words go on.
      */
     cleanup?: SpokenTextCleaner;
+    /** The owner's word files, for speech-to-text and cleanup. None: the built-in words only. */
+    terms?: VoiceTermsService;
   };
   voiceBridge?: {
     registerVoiceSpeakHandler?: (agentId: string, handler: VoiceSpeakHandler) => void;
@@ -596,11 +603,22 @@ export class VoiceSession {
   /** Picked and uploaded; they go with the next spoken message. */
   private pendingMediaAttachments: UploadedFileAttachment[] = [];
   private readonly wordCleanup: SpokenTextCleaner | undefined;
+  private readonly voiceTerms: VoiceTermsService | undefined;
+  /** The voice chat's words, read again at every utterance so an edited file applies. */
+  private chatTerms: VoiceTerms | undefined;
 
   private createDictationStreamManager(options: VoiceSessionOptions): DictationStreamManager {
     const { dictation, voice } = options;
     const cleanup = voice?.cleanup;
+    const terms = voice?.terms;
     return new DictationStreamManager({
+      ...(terms
+        ? {
+            loadTerms: async (agentId: string | null) =>
+              terms.load((await this.readSpokenContext(agentId)).cwd ?? null),
+            onFinal: (agentId: string, text: string) => terms.noteDictation(agentId, text),
+          }
+        : {}),
       logger: this.sessionLogger,
       sessionId: this.sessionId,
       emit: (msg) => this.handleDictationManagerMessage(msg),
@@ -630,6 +648,7 @@ export class VoiceSession {
     this.abortController = new AbortController();
     this.trace = new VoiceTrace(voice?.trace, () => this.voiceModeAgentId);
     this.wordCleanup = voice?.cleanup;
+    this.voiceTerms = voice?.terms;
 
     this.resolveVoiceTurnDetection = toResolver(voice?.turnDetection ?? null);
     this.registerVoiceSpeakHandler = voiceBridge?.registerVoiceSpeakHandler;
@@ -868,7 +887,11 @@ export class VoiceSession {
           "set_voice_mode voice turn controller started",
         );
         this.isVoiceMode = !this.closed;
-        this.trace.event("voice.on", { sendMode: this.resolveSendMode() }, { turn: null });
+        this.trace.event(
+          "voice.on",
+          { sendMode: this.resolveSendMode(), ...this.chatTermsTraceFields() },
+          { turn: null },
+        );
         this.setNavigation(options);
         this.stopListeningPending = false;
         this.startMicFlow(options.micFlow);
@@ -1123,6 +1146,8 @@ export class VoiceSession {
       throw new Error("Voice speech-to-text is not configured");
     }
 
+    if (this.voiceTerms) await this.refreshChatTerms();
+
     this.sessionLogger.info(
       { providerId: turnDetection.id },
       "startVoiceTurnController creating controller",
@@ -1133,10 +1158,12 @@ export class VoiceSession {
       turnDetection,
       stt,
       sttLanguage: this.sttLanguage,
+      ...(this.voiceTerms ? { terms: () => this.chatTerms } : {}),
       captureAudio: () => this.trace.wantsAudio,
       callbacks: {
         onSpeechStarted: async ({ turnId }) => {
           this.sessionLogger.debug("Voice VAD speech_started");
+          if (this.voiceTerms) void this.refreshChatTerms();
           const now = Date.now();
           this.trace.event(
             "vad.speech_start",
@@ -1220,6 +1247,7 @@ export class VoiceSession {
             waitMs,
             partials: partialCount,
             outcome,
+            ...this.chatTermsTraceFields(),
             ...(usedPartial ? { usedPartial } : {}),
             ...(isLowConfidence ? { lowConfidence: true, avgLogprob } : {}),
             audio: audioPath,
@@ -2545,16 +2573,37 @@ export class VoiceSession {
     const cleanup = this.wordCleanup;
     if (!cleanup) return text;
     let context: VoiceCleanupContext = {};
-    if (agentId && this.host.describeSpokenContext && cleanup.budgetMs() > 0) {
-      context = await this.host.describeSpokenContext(agentId).catch((error: unknown) => {
-        this.sessionLogger.warn(
-          { err: error, agentId },
-          "Failed to read the voice cleanup context",
-        );
-        return {};
-      });
+    if (cleanup.budgetMs() > 0) {
+      const { cwd, ...chat } = await this.readSpokenContext(agentId);
+      context = this.voiceTerms
+        ? { ...chat, terms: await this.voiceTerms.load(cwd ?? null) }
+        : chat;
     }
     return cleanup.clean({ text, context, trace });
+  }
+
+  /** The chat's title, workspace and folder; empty with no chat yet or when it cannot be read. */
+  private async readSpokenContext(
+    agentId: string | null,
+  ): Promise<VoiceCleanupContext & { cwd?: string }> {
+    if (!agentId || !this.host.describeSpokenContext) return {};
+    return this.host.describeSpokenContext(agentId).catch((error: unknown) => {
+      this.sessionLogger.warn({ err: error, agentId }, "Failed to read the spoken chat context");
+      return {};
+    });
+  }
+
+  private async refreshChatTerms(): Promise<void> {
+    const agentId = this.voiceModeAgentId;
+    const { cwd } = await this.readSpokenContext(agentId);
+    const terms = await this.voiceTerms?.load(cwd ?? null);
+    // A slow read for the chat voice has since left must not replace the new chat's words.
+    if (this.voiceModeAgentId === agentId) this.chatTerms = terms;
+  }
+
+  private chatTermsTraceFields(): { termsCount?: number; termsFiles?: string[] } {
+    const stt = this.sttManager.getProvider();
+    return stt && this.chatTerms ? voiceTermsTraceFields(stt, this.chatTerms) : {};
   }
 
   private async deliverSpokenMessage(rawText: string): Promise<void> {

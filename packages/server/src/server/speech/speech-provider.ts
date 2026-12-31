@@ -1,6 +1,8 @@
 import type pino from "pino";
 import type { Readable } from "node:stream";
 
+import type { VoiceTerms } from "./voice-terms.js";
+
 export interface LogprobToken {
   token: string;
   logprob: number;
@@ -65,7 +67,7 @@ export interface RecordingTranscriber {
   /** The longest `transcribe` takes for this much audio before it rejects. */
   budgetMs(audioSeconds: number): number;
   /** Mono PCM16LE chunks in order. Resolves with words, never `""`; rejects otherwise. */
-  transcribe(pcm16: Buffer[], sampleRate: number): Promise<string>;
+  transcribe(pcm16: Buffer[], sampleRate: number, terms?: VoiceTerms): Promise<string>;
 }
 
 export interface SpeechToTextProvider {
@@ -74,10 +76,14 @@ export interface SpeechToTextProvider {
   readonly model?: string;
   /** Only on a site that can also hear a whole recording (dictation on Scribe). */
   readonly recordingTranscriber?: RecordingTranscriber;
+  /** The words a session for a chat with these word files is told to expect; absent: none. */
+  keytermsFor?(terms: VoiceTerms): string[];
   createSession(params: {
     logger: pino.Logger;
     language?: string;
     prompt?: string;
+    /** The chat's words, read whenever the provider opens a new stretch of speech. */
+    terms?: () => VoiceTerms | undefined;
   }): StreamingTranscriptionSession;
 }
 
