@@ -144,7 +144,7 @@ The store path is `PASEO_USAGE_DB`, default `~/.local/state/agent-home/usage/usa
 owns the schema (agent-home `docs/usage.md`). A missing table reads as empty.
 
 The daemon opens the file read-only on each request; only the tap writer opens it to write, and
-only `taps`. Periods are cut by the app: it sends its local midnight, Monday, the 1st of the month
+only `taps`, on a worker thread because its syncs wait for the disk. Periods are cut by the app: it sends its local midnight, Monday, the 1st of the month
 and the last seven midnights, so the numbers follow the device's time zone. An hour row counts in a
 period when its hour starts inside it, as on the Spend page. For the time of day the app also sends
 its time zone name, and the daemon turns each stored UTC hour into that zone's hour (UTC when the

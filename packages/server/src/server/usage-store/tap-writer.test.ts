@@ -58,12 +58,12 @@ function newWriter(retryMs?: number): UsageTapWriter {
 }
 
 describe("UsageTapWriter", () => {
-  test("adds each batch to one row per hour, name, platform and form", () => {
+  test("adds each batch to one row per hour, name, platform and form", async () => {
     createStore();
     const taps = newWriter();
-    expect(taps.record([tap("send", 2), tap("screen_chat", 1)])).toBe(3);
+    expect(await taps.record([tap("send", 2), tap("screen_chat", 1)])).toBe(3);
     expect(
-      taps.record([
+      await taps.record([
         tap("send", 3),
         tap("send", 1, { platform: "ios", form: "tablet" }),
         tap("chat_opened", 1, { hourMs: THIS_HOUR - HOUR }),
@@ -89,25 +89,25 @@ describe("UsageTapWriter", () => {
     ]);
   });
 
-  test("a host without the store drops taps and never creates the file", () => {
-    expect(newWriter().record([tap("send", 1)])).toBe(0);
+  test("a host without the store drops taps and never creates the file", async () => {
+    expect(await newWriter().record([tap("send", 1)])).toBe(0);
     expect(existsSync(file)).toBe(false);
   });
 
-  test("a store the collector has not given a taps table yet drops taps", () => {
+  test("a store the collector has not given a taps table yet drops taps", async () => {
     createStore("CREATE TABLE spend (hour TEXT)");
-    expect(newWriter().record([tap("send", 1)])).toBe(0);
+    expect(await newWriter().record([tap("send", 1)])).toBe(0);
     const db = new DatabaseSync(file, { readOnly: true });
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
     db.close();
     expect(tables.map((row) => row.name)).toEqual(["spend"]);
   });
 
-  test("an hour from a clock days off is skipped", () => {
+  test("an hour from a clock days off is skipped", async () => {
     createStore();
     const taps = newWriter();
     expect(
-      taps.record([
+      await taps.record([
         tap("send", 1, { hourMs: THIS_HOUR - 8 * 24 * HOUR }),
         tap("send", 1, { hourMs: THIS_HOUR + 2 * HOUR }),
         tap("send", 1),
@@ -121,8 +121,8 @@ describe("UsageTapWriter", () => {
     const collector = new DatabaseSync(file);
     collector.exec("BEGIN IMMEDIATE");
     const taps = newWriter(20);
-    expect(taps.record([tap("send", 2)])).toBe(2);
-    expect(taps.record([tap("send", 1)])).toBe(1);
+    expect(await taps.record([tap("send", 2)])).toBe(2);
+    expect(await taps.record([tap("send", 1)])).toBe(1);
     collector.exec("COMMIT");
     collector.close();
     await expect
@@ -130,5 +130,23 @@ describe("UsageTapWriter", () => {
       .toEqual([
         { hour: "2026-12-20T09:00Z", event: "send", platform: "android", form: "phone", count: 3 },
       ]);
+  });
+  test("the daemon's thread keeps running while the store is busy", async () => {
+    createStore();
+    const collector = new DatabaseSync(file);
+    collector.exec("BEGIN IMMEDIATE");
+    let turned = false;
+    setImmediate(() => (turned = true));
+    await newWriter().record([tap("send", 1)]);
+    expect(turned).toBe(true);
+    collector.close();
+  });
+
+  test("batches recorded at once are each added", async () => {
+    createStore();
+    const taps = newWriter();
+    const accepted = Promise.all([1, 2, 3].map((count) => taps.record([tap("send", count)])));
+    await expect(accepted).resolves.toEqual([1, 2, 3]);
+    expect(rows()).toMatchObject([{ event: "send", count: 6 }]);
   });
 });

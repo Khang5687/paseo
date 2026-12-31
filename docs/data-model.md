@@ -97,7 +97,8 @@ Restoring the `.migrated` names alone is not enough for a build from before v0.2
 A power loss can drop the commits of about the last second.
 The first write after a checkpoint still waits for the disk: it starts the WAL over, and SQLite syncs
 the new header on the writing thread. So the worker checkpoints only once the WAL holds 4,000 pages or
-commits have waited 30 s, and syncs the WAL itself every second in between.
+commits have waited 5 minutes, then waits until no sync took over 20 ms for 10 seconds (or the WAL
+holds 12,000 pages), and syncs the WAL itself every second in between.
 
 ### Config: `files.copies`
 
