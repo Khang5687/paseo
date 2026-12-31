@@ -471,7 +471,10 @@ test.describe("the owner's round on the wide board", () => {
       await expect(page.getByTestId("board-all-picks-all-chats")).toBeVisible();
       await shoot(page, "round-review");
       await review.getByTestId("board-review-Q703-change").click();
+      // Change takes the pick back, so the question is his to answer again.
       await expect(site.getByTestId("board-question-Q703")).toBeVisible();
+      await expect(legend).toContainText("8 answers");
+      await takePick(site, "Q703");
       await site.getByTestId("board-ask-Q704").click();
       await takePick(site, "Q704");
       await expect(legend).toContainText("10 answers");
