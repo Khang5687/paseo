@@ -35,6 +35,18 @@ test("rule: only the owner's app starts a hidden chat, or work in a hidden chat'
   assertProperty(run);
 });
 
+test("an agent's client never learns who relayed a message, also when no chat is hidden", () => {
+  const nothingHidden = { isHiddenFromAgents: () => false, hasHiddenChats: () => false };
+  const message = {
+    type: "relayed",
+    payload: { items: [{ text: "Ship it", ownerRelay: { agentId: "visible-chat" } }] },
+  } as unknown as SessionOutboundMessage;
+  expect(createSocketAgentView(nothingHidden, () => true).visible(message)).toEqual({
+    type: "relayed",
+    payload: { items: [{ text: "Ship it", ownerRelay: {} }] },
+  });
+});
+
 test("only the owner's app turns on 'Tell the agent when it ends'", () => {
   const message: SessionInboundMessage = {
     type: "agent.run_tell.set.request",

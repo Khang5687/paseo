@@ -140,6 +140,21 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
     return this.read(workspaceId);
   }
 
+  async getMany(workspaceIds: readonly string[]): Promise<Map<string, PersistedWorkspaceRecord>> {
+    await this.initialize();
+    const active = this.requireActive();
+    const records = new Map<string, PersistedWorkspaceRecord>();
+    const unread: string[] = [];
+    for (const workspaceId of workspaceIds) {
+      const record = active.get(workspaceId);
+      if (record) records.set(workspaceId, record);
+      else unread.push(workspaceId);
+    }
+    if (unread.length === 0) return records;
+    for (const record of this.table.getMany(unread)) records.set(record.workspaceId, record);
+    return records;
+  }
+
   peekSync(workspaceId: string): PersistedWorkspaceRecord | null | undefined {
     return this.peek(() => this.read(workspaceId));
   }

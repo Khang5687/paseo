@@ -650,6 +650,15 @@ type FetchAgentsResponsePayload = Extract<
   { type: "fetch_agents_response" }
 >["payload"];
 type FetchAgentsResponseEntry = FetchAgentsResponsePayload["entries"][number];
+/** Where an agent is filed. `workspace` is null when the caller knew the project already. */
+interface AgentPlacement {
+  project: ProjectPlacementPayload | null;
+  workspace: PersistedWorkspaceRecord | null;
+}
+/** The placement of each workspace in turn, null when it or its project is gone. */
+type AgentPlacementLookup = (
+  workspaceIds: readonly (string | undefined)[],
+) => Promise<(AgentPlacement | null)[]>;
 /** An entry of a page, with the agent as it was listed: the next page continues from that. */
 interface MatchedAgent {
   listed: ListedAgent;
@@ -3625,7 +3634,14 @@ export class Session {
     workspace: PersistedWorkspaceRecord;
   } | null> {
     const workspace = await this.workspaceRegistry.get(workspaceId);
-    if (!workspace) return null;
+    return workspace && this.placeWorkspace(workspace);
+  }
+
+  /** Null when the workspace's project is gone. */
+  private async placeWorkspace(workspace: PersistedWorkspaceRecord): Promise<{
+    project: ProjectPlacementPayload | null;
+    workspace: PersistedWorkspaceRecord;
+  } | null> {
     if (workspace.projectId === null) {
       return { project: null, workspace };
     }
@@ -8785,15 +8801,12 @@ export class Session {
   private async collectFetchAgentsEntries(params: {
     candidates: ListedAgent[];
     limit: number;
-    getPlacement: (workspaceId: string | undefined) => Promise<{
-      project: ProjectPlacementPayload | null;
-      workspace: PersistedWorkspaceRecord | null;
-    } | null>;
+    getPlacements: AgentPlacementLookup;
     filter: AgentUpdatesFilter | undefined;
     includeProjectless: boolean;
     search?: string;
   }): Promise<MatchedAgent[]> {
-    const { candidates, limit, getPlacement, filter, includeProjectless, search } = params;
+    const { candidates, limit, getPlacements, filter, includeProjectless, search } = params;
     const matchesSearch = search
       ? prepareAgentHistoryQuery(search, { oneWorkspace: Boolean(filter?.workspaceId) })
       : null;
@@ -8807,9 +8820,10 @@ export class Session {
         start + Math.min(25, limit + 1 - matchedEntries.length),
       );
       start += batch.length;
-      const batchEntries = await Promise.all(
-        batch.map(async (candidate) => {
-          const resolved = await getPlacement(candidate.workspaceId);
+      const placements = await getPlacements(batch.map((candidate) => candidate.workspaceId));
+      const placed = await Promise.all(
+        batch.map(async (candidate, index) => {
+          const resolved = placements[index];
           if (!resolved || (!includeProjectless && !resolved.project)) return null;
           // Search reads names only, so it rules an agent out before its record is read.
           if (matchesSearch) {
@@ -8817,21 +8831,23 @@ export class Session {
             const named = { title: candidate.title ?? null };
             if (!matchesSearch({ agent: named, project: resolved.project, workspace })) return null;
           }
-          const agent = await candidate.load();
-          return agent && { listed: candidate, entry: { agent, project: resolved.project } };
+          return { listed: candidate, project: resolved.project };
         }),
       );
+      const wanted = placed.filter((item): item is NonNullable<typeof item> => item !== null);
+      const agents = await this.agentDirectory.load(wanted.map(({ listed }) => listed));
+      const batchEntries = wanted.flatMap(({ listed, project }, index): MatchedAgent[] => {
+        const agent = agents[index];
+        return agent ? [{ listed, entry: { agent, project } }] : [];
+      });
       // Archived records come from the database, so a long page of them lets other work in between.
       // Active agents are in memory. Their list is a sequenced snapshot, which a pause could reorder.
-      archivedReads += batchEntries.filter((match) => match?.entry.agent.archivedAt).length;
+      archivedReads += batchEntries.filter((match) => match.entry.agent.archivedAt).length;
       if (archivedReads >= 25) {
         archivedReads = 0;
         await yieldToEventLoop();
       }
       for (const match of batchEntries) {
-        if (!match) {
-          continue;
-        }
         if (
           !matchesAgentUpdatesFilter({
             agent: match.entry.agent,
@@ -8945,13 +8961,13 @@ export class Session {
       cursor: cursorToken ? this.decodeAgentCursor(cursorToken, sort) : null,
       firstBatchSize: limit + 1,
     });
-    const getPlacement = this.createAgentPlacementLookup(null);
+    const getPlacements = this.createAgentPlacementLookup(null);
     const matched: MatchedAgent[] = [];
     for await (const candidates of scan) {
       const found = await this.collectFetchAgentsEntries({
         candidates,
         limit: limit - matched.length,
-        getPlacement,
+        getPlacements,
         filter,
         includeProjectless,
         search,
@@ -9056,35 +9072,29 @@ export class Session {
     }
   }
 
+  /** Reads the workspaces it does not know yet together, and each of them once. */
   private createAgentPlacementLookup(
     activePlacementsByWorkspaceId: Map<string, ProjectPlacementPayload | null> | null,
-  ): (workspaceId: string | undefined) => Promise<{
-    project: ProjectPlacementPayload | null;
-    workspace: PersistedWorkspaceRecord | null;
-  } | null> {
-    const placementByWorkspaceId = new Map<
-      string,
-      Promise<{
-        project: ProjectPlacementPayload | null;
-        workspace: PersistedWorkspaceRecord | null;
-      } | null>
-    >();
-    return (workspaceId) => {
-      if (!workspaceId) return Promise.resolve(null);
-      if (activePlacementsByWorkspaceId) {
-        if (!activePlacementsByWorkspaceId.has(workspaceId)) {
-          return Promise.resolve(null);
+  ): AgentPlacementLookup {
+    const known = new Map<string, AgentPlacement | null>();
+    for (const [workspaceId, project] of activePlacementsByWorkspaceId ?? []) {
+      known.set(workspaceId, { project, workspace: null });
+    }
+    return async (workspaceIds) => {
+      if (!activePlacementsByWorkspaceId) {
+        const unread = new Set<string>();
+        for (const id of workspaceIds) if (id && !known.has(id)) unread.add(id);
+        if (unread.size > 0) {
+          const workspaces = await this.workspaceRegistry.getMany([...unread]);
+          await Promise.all(
+            Array.from(unread, async (id) => {
+              const workspace = workspaces.get(id);
+              known.set(id, workspace ? await this.placeWorkspace(workspace) : null);
+            }),
+          );
         }
-        return Promise.resolve({
-          project: activePlacementsByWorkspaceId.get(workspaceId) ?? null,
-          workspace: null,
-        });
       }
-      const existing = placementByWorkspaceId.get(workspaceId);
-      if (existing) return existing;
-      const placementPromise = this.resolveWorkspacePlacementEntry(workspaceId);
-      placementByWorkspaceId.set(workspaceId, placementPromise);
-      return placementPromise;
+      return workspaceIds.map((id) => (id && known.get(id)) || null);
     };
   }
 
@@ -9093,12 +9103,9 @@ export class Session {
     filter: AgentUpdatesFilter | undefined;
     activePlacementsByWorkspaceId: Map<string, ProjectPlacementPayload | null> | null;
     includeProjectless: boolean;
-    getPlacement: (workspaceId: string | undefined) => Promise<{
-      project: ProjectPlacementPayload | null;
-      workspace: PersistedWorkspaceRecord | null;
-    } | null>;
+    getPlacements: AgentPlacementLookup;
   }): Promise<AgentDirectoryCandidate[]> {
-    const { candidates, filter, activePlacementsByWorkspaceId, includeProjectless, getPlacement } =
+    const { candidates, filter, activePlacementsByWorkspaceId, includeProjectless, getPlacements } =
       input;
     const prefiltered = filter
       ? candidates.filter((agent) => matchesAgentSnapshotFilters(agent.facts, filter))
@@ -9124,15 +9131,16 @@ export class Session {
       });
     }
 
+    const placements = await getPlacements(prefiltered.map((agent) => agent.workspaceId));
     const matched: AgentDirectoryCandidate[] = [];
-    for (const agent of prefiltered) {
+    for (const [index, agent] of prefiltered.entries()) {
       if (
         await this.matchesSortedAgentCandidate({
           agent: agent.facts,
           projectKeys,
           queryText,
           includeProjectless,
-          getPlacement,
+          resolved: placements[index] ?? null,
         })
       ) {
         matched.push(agent);
@@ -9144,10 +9152,7 @@ export class Session {
   /** A workspace without a project has no placement, so a search reads its names from the record. */
   private async workspaceForAgentSearch(
     workspaceId: string | undefined,
-    resolved: {
-      project: ProjectPlacementPayload | null;
-      workspace: PersistedWorkspaceRecord | null;
-    },
+    resolved: AgentPlacement,
   ): Promise<PersistedWorkspaceRecord | null> {
     if (resolved.workspace) return resolved.workspace;
     if (resolved.project || !workspaceId) return null;
@@ -9159,13 +9164,9 @@ export class Session {
     projectKeys: ReadonlySet<string> | null;
     queryText: string;
     includeProjectless: boolean;
-    getPlacement: (workspaceId: string | undefined) => Promise<{
-      project: ProjectPlacementPayload | null;
-      workspace: PersistedWorkspaceRecord | null;
-    } | null>;
+    resolved: AgentPlacement | null;
   }): Promise<boolean> {
-    const { agent, projectKeys, queryText, includeProjectless, getPlacement } = input;
-    const resolved = await getPlacement(agent.workspaceId);
+    const { agent, projectKeys, queryText, includeProjectless, resolved } = input;
     if (!resolved) return false;
     if (!includeProjectless && !resolved.project) return false;
     if (projectKeys?.size && (!resolved.project || !projectKeys.has(resolved.project.projectKey))) {
@@ -9231,14 +9232,14 @@ export class Session {
       activePlacementsByWorkspaceId,
       sort,
     });
-    const getPlacement = this.createAgentPlacementLookup(activePlacementsByWorkspaceId);
+    const getPlacements = this.createAgentPlacementLookup(activePlacementsByWorkspaceId);
 
     candidates = await this.filterSortedAgentCandidates({
       candidates,
       filter,
       activePlacementsByWorkspaceId,
       includeProjectless,
-      getPlacement,
+      getPlacements,
     });
     const totalCount = candidates.length;
 
@@ -9251,7 +9252,7 @@ export class Session {
     const matched = await this.collectFetchAgentsEntries({
       candidates,
       limit,
-      getPlacement,
+      getPlacements,
       filter,
       includeProjectless,
     });

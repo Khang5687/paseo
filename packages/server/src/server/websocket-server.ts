@@ -708,6 +708,7 @@ function createNoopWorkspaceRegistry(): WorkspaceRegistry {
     listNearDirectories: async () => [],
     peekNearDirectories: () => [],
     get: async () => null,
+    getMany: async () => new Map(),
     update: async () => null,
     upsert: async () => {},
     archive: async () => false,

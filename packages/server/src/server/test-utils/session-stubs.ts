@@ -75,7 +75,7 @@ export function asAgentManager(stub: {
 /** The row reads of a storage whose stub lists whole records. */
 export function rowReadsFromRecordLists(
   lists: () => Pick<AgentStorage, "listActive" | "listByWorkspaces">,
-): Pick<AgentStorage, "listRows" | "peek" | "readSearchableMessages"> {
+): Pick<AgentStorage, "listRows" | "peek" | "getMany" | "readSearchableMessages"> {
   const listed = new Map<string, StoredAgentRecord>();
   return {
     listRows: async (options) => {
@@ -86,6 +86,13 @@ export function rowReadsFromRecordLists(
       return records.map(toAgentRow);
     },
     peek: (agentId) => listed.get(agentId) ?? null,
+    getMany: async (agentIds) =>
+      new Map(
+        agentIds.flatMap((id) => {
+          const record = listed.get(id);
+          return record ? [[id, record]] : [];
+        }),
+      ),
     readSearchableMessages: async (agentIds) =>
       new Map(
         agentIds.map((id) => [

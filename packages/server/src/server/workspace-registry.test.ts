@@ -1224,6 +1224,27 @@ describe("workspace registry in paseo.db", () => {
     expect(queries[0]).not.toContain("record_json");
   });
 
+  test("gets many workspaces with one query for the archived ones", async () => {
+    const queries: string[] = [];
+    const registry = open(
+      interceptDatabase(database, { onQuery: (query) => queries.push(query.sql) }),
+    );
+    await registry.upsert(workspace("wks_active"));
+    for (const id of ["wks_old", "wks_older"]) {
+      await registry.upsert(workspace(id, { archivedAt: "2026-07-01T00:00:00.000Z" }));
+    }
+    const asked = ["wks_active", "wks_old", "wks_older", "wks_unknown"];
+    const single = await Promise.all(asked.map((id) => registry.get(id)));
+    queries.length = 0;
+
+    const many = await registry.getMany(asked);
+
+    expect(asked.map((id) => many.get(id) ?? null)).toEqual(single);
+    expect(queries).toHaveLength(1);
+    await registry.getMany(["wks_active"]);
+    expect(queries).toHaveLength(1);
+  });
+
   test("finds workspaces by the spelling of their directory or checkout root", async () => {
     const registry = open();
     await registry.upsert(workspace("wks_cwd", { cwd: "/Code/App" }));

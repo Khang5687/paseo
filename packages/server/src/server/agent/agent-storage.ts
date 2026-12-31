@@ -658,7 +658,7 @@ export class AgentStorage {
    * loaded ids, so filters on hot paths stay cheap. False before the store has loaded.
    */
   isHiddenFromAgents(agentId: string): boolean {
-    return this.hiddenIds.has(agentId);
+    return this.hiddenIds.size > 0 && this.hiddenIds.has(agentId);
   }
 
   /** True when any chat is hidden; agent-facing filters skip all work otherwise. */
@@ -679,6 +679,21 @@ export class AgentStorage {
   async get(agentId: string): Promise<StoredAgentRecord | null> {
     const table = await this.load();
     return this.read(table, agentId);
+  }
+
+  /** `get` for several agents, by id: one query for those not in memory. */
+  async getMany(agentIds: readonly string[]): Promise<Map<string, StoredAgentRecord>> {
+    const table = await this.load();
+    const records = new Map<string, StoredAgentRecord>();
+    const unread: string[] = [];
+    for (const agentId of agentIds) {
+      const record = this.active.get(agentId);
+      if (record) records.set(agentId, record);
+      else unread.push(agentId);
+    }
+    if (unread.length === 0) return records;
+    for (const record of table.getMany(unread)) records.set(record.id, record);
+    return records;
   }
 
   /** A synchronous read, or undefined when the database is not loaded or has closed. */

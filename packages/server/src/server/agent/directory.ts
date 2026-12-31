@@ -67,8 +67,8 @@ export interface ListedAgent {
   readonly title: string | null | undefined;
   /** What the listing ordered it by. The record may have moved on by the time it is loaded. */
   sortValue(key: FetchAgentsSortKey): number | string;
-  /** Null once the record is gone. */
-  load(): Promise<AgentSnapshotPayload | null>;
+  /** Null once the record is gone, undefined while it is unread. `AgentDirectory.load` reads it. */
+  readonly payload?: AgentSnapshotPayload | null;
 }
 
 interface OrderedAgent extends ListedAgent {
@@ -93,10 +93,7 @@ function orderTime(
 
 /** A stored agent known by the columns a listing orders and filters by. */
 class StoredRowAgent implements OrderedAgent {
-  constructor(
-    private readonly row: AgentListRow,
-    readonly load: () => Promise<AgentSnapshotPayload | null>,
-  ) {}
+  constructor(private readonly row: AgentListRow) {}
   get id() {
     return this.row.id;
   }
@@ -189,8 +186,8 @@ class DirectoryCandidate implements OrderedAgent {
   get title() {
     return this.source.title;
   }
-  async load(): Promise<AgentSnapshotPayload | null> {
-    return this.snapshot();
+  get payload(): AgentSnapshotPayload | null | undefined {
+    return "lastStatus" in this.source ? this.projected : this.source;
   }
   orderValue(key: AgentOrderKey): number {
     return orderTime(this.source, key);
@@ -273,7 +270,7 @@ export function createFetchAgentsPager() {
     label: "fetch_agents",
     getId: (row) => row.id,
     getSortValue: (row, key) =>
-      "load" in row ? row.sortValue(key) : DirectoryCandidate.sortValue(row, key),
+      "sortValue" in row ? row.sortValue(key) : DirectoryCandidate.sortValue(row, key),
   });
 }
 
@@ -573,7 +570,7 @@ export class AgentDirectory {
       manager: Pick<AgentManager, "listAgents">;
       storage: Pick<
         AgentStorage,
-        "get" | "peek" | "listRows" | "listOrdered" | "lastUserMessageAtByWorkspace"
+        "get" | "getMany" | "peek" | "listRows" | "listOrdered" | "lastUserMessageAtByWorkspace"
       >;
       workspaces: Pick<WorkspaceRegistry, "get">;
       listWorkspaceProjectKeys?(
@@ -782,7 +779,6 @@ export class AgentDirectory {
       ? live.filter((agent) => agent.workspaceId === filter.workspaceId)
       : live;
     const providers = new Set(this.deps.registeredProviders());
-    const project = (record: StoredAgentRecord) => this.projectStored(record, providers);
     const liveBackground = await this.backgroundWorkspaceIds(
       selectedLive,
       filter.includeBackground ?? false,
@@ -819,7 +815,7 @@ export class AgentDirectory {
             admitsIn(row, background, filter.includeBackground ?? false) &&
             this.listsStored(row, listing),
         )
-        .map((row) => new StoredRowAgent(row, () => this.loadStored(row.id, project)));
+        .map((row) => new StoredRowAgent(row));
 
       // Live agents that sort no later than where this batch ends belong to it.
       const end = batch.next?.sortValue;
@@ -843,12 +839,17 @@ export class AgentDirectory {
     }
   }
 
-  private async loadStored(
-    agentId: string,
-    project: (record: StoredAgentRecord) => AgentSnapshotPayload,
-  ): Promise<AgentSnapshotPayload | null> {
-    const record = await this.deps.storage.get(agentId);
-    return record && project(record);
+  /** The payloads of listed agents, their records read together. Null for one that is gone by now. */
+  async load(agents: readonly ListedAgent[]): Promise<(AgentSnapshotPayload | null)[]> {
+    const unread = agents.filter((agent) => agent.payload === undefined).map((agent) => agent.id);
+    if (unread.length === 0) return agents.map((agent) => agent.payload ?? null);
+    const records = await this.deps.storage.getMany(unread);
+    const providers = new Set(this.deps.registeredProviders());
+    return agents.map((agent) => {
+      if (agent.payload !== undefined) return agent.payload;
+      const record = records.get(agent.id);
+      return record ? this.projectStored(record, providers) : null;
+    });
   }
 
   async queryAgents(input: QueryAgentsInput = {}): Promise<QueryAgentsResult> {
@@ -896,10 +897,11 @@ export class AgentDirectory {
     getPlacement: (workspaceId: string | undefined) => Promise<ProjectPlacementPayload | null>,
   ): Promise<QueryAgentsEntry[]> {
     const entries: QueryAgentsEntry[] = [];
-    for (const [index, candidate] of page.entries()) {
-      if (index > 0 && index % PAGE_BATCH_SIZE === 0) await yieldToEventLoop();
-      const agent = candidate.snapshot();
-      if (agent) entries.push({ agent, project: await getPlacement(agent.workspaceId) });
+    for (let start = 0; start < page.length; start += PAGE_BATCH_SIZE) {
+      if (start > 0) await yieldToEventLoop();
+      for (const agent of await this.load(page.slice(start, start + PAGE_BATCH_SIZE))) {
+        if (agent) entries.push({ agent, project: await getPlacement(agent.workspaceId) });
+      }
     }
     return entries;
   }
@@ -1127,12 +1129,11 @@ function matchesDirectoryFilter(
   view: AgentView,
 ): boolean {
   if (view.hides(agent.id)) return false;
+  if (!filter?.includeArchived && agent.archivedAt) return false;
+  if (!admitsIn(agent, backgroundWorkspaceIds, filter?.includeBackground ?? false)) return false;
+  if (!filter?.labels) return true;
   const labels = agent.labels ? visibleLabels(agent.labels, view) : undefined;
-  return (
-    (filter?.includeArchived || !agent.archivedAt) &&
-    admitsIn(agent, backgroundWorkspaceIds, filter?.includeBackground ?? false) &&
-    Object.entries(filter?.labels ?? {}).every(([key, value]) => labels?.[key] === value)
-  );
+  return Object.entries(filter.labels).every(([key, value]) => labels?.[key] === value);
 }
 
 function admitsIn(

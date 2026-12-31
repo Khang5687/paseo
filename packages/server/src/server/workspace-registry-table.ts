@@ -114,6 +114,14 @@ export class WorkspaceRegistryTable {
     return record ?? null;
   }
 
+  getMany(workspaceIds: readonly string[]): PersistedWorkspaceRecord[] {
+    return this.readRecords(
+      "SELECT record_json FROM workspaces " +
+        "WHERE workspace_id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(workspaceIds),
+    );
+  }
+
   has(workspaceId: string): boolean {
     return this.database.read(
       (sql) =>
