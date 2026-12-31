@@ -6663,13 +6663,14 @@ test("updateProviderRegistry disables a previously enabled provider", async () =
 });
 
 describe("models disabled in Provider settings", () => {
-  function createManager(disabledModels: string[]) {
+  function createManager(disabledModels: string[], keptModels?: AgentModelDefinition[]) {
     const workdir = mkdtempSync(join(tmpdir(), "agent-manager-disabled-models-"));
     const storage = new AgentStorage(join(workdir, "agents"), logger);
     const client = new TestAgentClient();
     const manager = new AgentManager({
       clients: { codex: client },
       providerDefinitions: { codex: { enabled: true, disabledModels } },
+      readKeptModels: async () => keptModels,
       registry: storage,
       logger,
     });
@@ -6680,6 +6681,51 @@ describe("models disabled in Provider settings", () => {
     }
     return { workdir, storage, client, manager, cleanup };
   }
+
+  const keptModel = (id: string, aliases?: string[]) => ({
+    provider: "codex",
+    id,
+    label: id,
+    ...(aliases ? { aliases } : {}),
+  });
+
+  test("createAgent takes a model the kept catalogue offers without asking the provider", async () => {
+    const { workdir, client, manager, cleanup } = createManager(["gpt-5.4"], [keptModel("kept")]);
+    const fetchCatalog = vi.spyOn(client, "fetchCatalog");
+    try {
+      const agent = await manager.createAgent(
+        { provider: "codex", cwd: workdir, model: "kept" },
+        undefined,
+        { workspaceId: undefined },
+      );
+      expect(agent.config.model).toBe("kept");
+      expect(fetchCatalog).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test.each([
+    ["does not list the model", [keptModel("other")]],
+    ["is empty", []],
+    ["names a disabled model by that alias", [keptModel("gpt-5.4", ["fast"])]],
+  ])("createAgent asks the provider when the kept catalogue %s", async (_name, kept) => {
+    const { workdir, client, manager, cleanup } = createManager(["gpt-5.4"], kept);
+    const fetchCatalog = vi
+      .spyOn(client, "fetchCatalog")
+      .mockResolvedValue({ models: [{ ...keptModel("new", ["fast"]) }], modes: [] } as never);
+    try {
+      const agent = await manager.createAgent(
+        { provider: "codex", cwd: workdir, model: "fast" },
+        undefined,
+        { workspaceId: undefined },
+      );
+      expect(agent.config.model).toBe("fast");
+      expect(fetchCatalog).toHaveBeenCalledTimes(1);
+    } finally {
+      await cleanup();
+    }
+  });
 
   test("createAgent rejects an explicitly chosen disabled model without creating a session", async () => {
     const { workdir, storage, client, manager, cleanup } = createManager(["gpt-5.4-mini"]);

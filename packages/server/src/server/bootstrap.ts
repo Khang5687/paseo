@@ -1410,6 +1410,7 @@ async function assemblePaseoDaemon({
     resolvePaseoToolPolicy: (provider) =>
       resolvePaseoToolPolicy(provider, daemonConfigStore.get().providers),
     resolveFeatureDefaults: (provider) => resolveFeatureDefaults(daemonConfigStore.get(), provider),
+    readKeptModels: (provider, cwd) => providerSnapshotManager.readKeptModels(provider, cwd),
     resolveWorkspaceProjectResourceApproval: async (workspaceId, cwd) => {
       const workspace = await workspaceRegistry.get(workspaceId);
       return (
