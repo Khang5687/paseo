@@ -13,7 +13,7 @@ import {
   type SendCard,
 } from "../shared/approval";
 import { subjectOf } from "../shared/mail";
-import { applyChanges, checkJob, checkMail, newRecord, type SendRequest, type Stage } from "./ask";
+import { applyChanges, checkJob, checkMail, checkShows, newRecord, type SendRequest, type Stage } from "./ask";
 import {
   bindingDigest,
   bindingOf,
@@ -171,7 +171,10 @@ export class Sends {
         for (const message of keptOf(record)) {
           const heavy = tooMuchMail(record.platform, filesOf(message).map(({ size }) => size));
           if (heavy !== null) throw new Error(`${heavy}. Make them smaller and run the fill again`);
-          if (message.mail && !subjectOf(message.text)) throw new Error("the subject of an email is one line, so a blank in it takes no line break. Run the fill again");
+          if (message.mail) {
+            if (!subjectOf(message.text)) throw new Error("the subject of an email is one line, so a blank in it takes no line break. Run the fill again");
+            checkShows(message.text);
+          }
           message.parts = partCount(record.platform, message);
         }
         if (record.job) record.job.done = true;
@@ -362,6 +365,8 @@ export class Sends {
   private goAhead(record: SendRecord, input: DecideInput, unclear: SendMessage | undefined): Refusal | null {
     const now = this.options.now();
     const approved = isApproved(record.state);
+    // An app that still runs the card from before emails cannot have shown him who gets it.
+    if (!input.knowsMail && record.messages.some(({ mail }) => mail !== null)) return "changed";
     // What is in the chat already, also in part, never goes out again.
     if (!unclear && unsentOf(record).length === 0) return "gone";
     if (input.action === "send") {

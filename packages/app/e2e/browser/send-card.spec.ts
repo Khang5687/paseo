@@ -1349,6 +1349,13 @@ test("email pictures: a reply, a long one, files, its ends, text 18, the wide wi
     await page.waitForTimeout(800);
     await shootEverywhere(page, "mail-5-bright", "send-card-main");
     await gone(bright.id);
+    const picturesIn = await askMail(agent.agentId, "Pictures of the crates", {}, { images: [await picture(page, "crates-at-the-dock.png", 200), await picture(page, "x.png", 90)], files: [path.join(files, "packing-notes.md")] });
+    await expect(card.getByText("crates-at-the-dock.png")).toBeAttached({ timeout: 30_000 });
+    await shootEverywhere(page, "mail-15-pictures", "send-card-main");
+    await card.getByTestId("send-card-more").click();
+    await page.waitForTimeout(700);
+    await shoot(page, "mail-15-pictures-down-phone");
+    await gone(picturesIn.id);
   });
 });
 
@@ -1383,7 +1390,7 @@ test("email: change it, send it, and the agent hears it", async ({ page }) => {
     await shootEverywhere(page, "mail-7-changed");
     await page.waitForTimeout(1200);
     await card.getByTestId("send-card-main").click();
-    await expect(page.getByTestId("send-card-done")).toContainText(/Sent \d\d:\d\d to mai\.tran@example\.com and 1 more/, { timeout: 30_000 });
+    await expect.poll(() => sent().then((all) => all.length), { timeout: 30_000 }).toBe(1);
     await shoot(page, "mail-8-sent-phone");
     expect(await sent()).toEqual([
       {

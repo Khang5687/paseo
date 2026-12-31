@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -26,6 +27,15 @@ export class Mailboxes {
       }
     }
     throw new Error(`no mailbox ${name} on this machine; it has ${this.names().join(", ") || "none"}`);
+  }
+
+  /**
+   * Tells the email sender that this yes is the plugin's. The sender finds the plugin by a port, and an agent could name
+   * another one, with a server on it that says yes to all.
+   */
+  prove(name: string, token: string): string {
+    this.find(name); // a good name, of a box that is there
+    return createHmac("sha256", Buffer.from(readFileSync(join(this.dir, name, "card.key"), "utf8"), "hex")).update(token).digest("hex");
   }
 
   private names(): string[] {

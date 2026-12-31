@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { z } from "zod";
 import { MAX_MESSAGES } from "../shared/approval";
 import { EMAIL } from "../shared/mail";
-import type { SendRequest } from "./ask";
+import { isPlainName, type SendRequest } from "./ask";
 import { gapsOf } from "./content";
 import type { Mailboxes } from "./mailboxes";
 import { editCommand, notedOf } from "./rewrite";
@@ -18,7 +18,9 @@ const MAIL_VERSION = 5;
 const MAX_BODY = 4 * 1024 * 1024;
 
 const absolute = z.string().startsWith("/");
-const fileName = z.string().min(1).max(200).refine((name) => !/[/\p{C}]/u.test(name) && name !== "." && name !== "..", "must be a plain file name");
+const fileName = z.string().refine(isPlainName, "must be a plain file name");
+/** Unix seconds, up to the year 9999. A bigger number is no date, and no app could read the list with it. */
+const unixTime = z.number().min(0).max(253_402_300_799);
 const askBody = z.object({
   v: z.literal(ASK_VERSION),
   platform: z.string().min(1),
@@ -28,7 +30,7 @@ const askBody = z.object({
   profile: z.string().min(1),
   agent_id: z.string().min(1).nullable(),
   /** Unix seconds: the time the agent proposes. */
-  at: z.number().nullable(),
+  at: unixTime.nullable(),
   /** Goes out when the agent's job is done. */
   job: z.object({ sentence: z.string().nullable(), wait: z.number().min(0).max(7 * 24 * 3600).nullable() }).nullable(),
   messages: z
@@ -49,8 +51,7 @@ const thread = z.object({
   /** Goes into a request to Gmail, so nothing but an id. */
   id: z.string().regex(/^[\w-]{1,200}$/, "must be the id of a Gmail thread"),
   from: z.string().min(1).max(300),
-  /** Unix seconds. */
-  at: z.number(),
+  at: unixTime,
   text: z.string().min(1).max(4000),
 });
 const mailBody = askBody.extend({
@@ -106,6 +107,8 @@ const consumeBody = z.object({
   mail: z
     .strictObject({ from: z.string(), to: z.array(z.string()), cc: z.array(z.string()), thread: z.string().nullable(), signature: z.boolean() })
     .optional(),
+  /** The short name of the mailbox: its key proves to the sender whose yes this is. */
+  ref: z.string().optional(),
 });
 
 class BadRequest extends Error {}
@@ -237,9 +240,8 @@ export function startServer(sends: Sends, port: number, boxes: Mailboxes): Promi
     }
     if (route === "POST /consume") {
       const b = parse(consumeBody, await readJson(req));
-      return reply(res, 200, {
-        ok: sends.consume(b.token, { platform: b.platform, chatId: b.chat_id, text: b.text, images: b.images, files: b.files, mail: b.mail }),
-      });
+      const ok = sends.consume(b.token, { platform: b.platform, chatId: b.chat_id, text: b.text, images: b.images, files: b.files, mail: b.mail });
+      return reply(res, 200, { ok, ...(ok && b.mail && b.ref ? { proof: boxes.prove(b.ref, b.token) } : {}) });
     }
     return reply(res, 404, { error: "not found" });
   }

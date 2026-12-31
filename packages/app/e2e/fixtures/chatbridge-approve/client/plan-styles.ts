@@ -34,6 +34,9 @@ export function makePlanStyles(theme: PluginTheme) {
     countdown: { flex: 1, minWidth: 0, color: c.foreground, fontSize: base, fontWeight: "600", fontVariant: ["tabular-nums"] },
     hint: { color: c.foregroundMuted, fontSize: small, paddingHorizontal: 12, paddingTop: 8 },
     ended: { color: c.foregroundMuted, fontSize: small, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 12 },
+    // A picture of an email, with its name: as wide as `picture` and `pictureAlone` in styles.ts.
+    named: { width: 84, gap: 2 },
+    namedAlone: { width: 200, gap: 2 },
     // Gives way before the buttons do, and scrolls then.
     panel: { flexGrow: 0, flexShrink: 1 },
     panelContent: { gap: 8, paddingTop: 8 },

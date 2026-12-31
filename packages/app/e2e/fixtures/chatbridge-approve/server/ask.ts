@@ -1,4 +1,5 @@
 // From what an agent asks for to the record of a new send.
+import { basename } from "node:path";
 import { type Change, type JobTerms, type Refusal } from "../shared/approval";
 import { blanksOf } from "../shared/blanks";
 import { EMAIL, addressFault, sameList, shortTo, splitMail, subjectOf, type Mail } from "../shared/mail";
@@ -45,6 +46,23 @@ export function checkJob(req: SendRequest): void {
   }
 }
 
+export const isPlainName = (name: string): boolean =>
+  name.length > 0 && name.length <= 200 && !/[/\p{C}\p{Zl}\p{Zp}]/u.test(name) && name !== "." && name !== "..";
+
+/**
+ * Signs that an email would carry and the card cannot show: control signs, those that turn the reading direction, and
+ * letters with no shape. The joiners in emoji and in some scripts are none of them.
+ */
+const HIDDEN = /[\0-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/u;
+
+/** Throws when an agent wrote what the owner would not see. */
+export function checkShows(text: string): void {
+  const found = HIDDEN.exec(text)?.[0];
+  if (found === undefined) return;
+  const sign = `U+${(found.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
+  throw new Error(`the text holds a sign that nobody can see (${sign}). Take it out`);
+}
+
 /** Of an email: what would only show when it is too late. */
 export function checkMail({ platform, messages }: SendRequest): void {
   for (const { text, mail, images, files, later } of messages) {
@@ -52,6 +70,9 @@ export function checkMail({ platform, messages }: SendRequest): void {
     if (!mail) continue;
     if (!subjectOf(asShown(text))) throw new Error("the email has no subject");
     if (!splitMail(text)?.body.trim() && images.length + files.length + later.length === 0) throw new Error("nothing to send");
+    checkShows(text);
+    const odd = [...images, ...files].map((path) => basename(path)).find((name) => !isPlainName(name));
+    if (odd !== undefined) throw new Error(`${JSON.stringify(odd)} is no plain file name. Whoever gets the email sees it, so give the file another one`);
     const fault = addressFault(mail.to, mail.cc);
     if (fault !== null) throw new Error(fault);
   }

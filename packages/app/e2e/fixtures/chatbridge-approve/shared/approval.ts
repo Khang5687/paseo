@@ -213,6 +213,8 @@ export const decideInput = z.strictObject({
   learn: z.boolean().optional(),
   /** His second yes: `old` for a card over a day old, `again` after an unknown outcome, `braces` for braces that are no note. */
   confirm: z.enum(["old", "again", "braces"]).optional(),
+  /** The card that was on screen shows From, To and Cc. Without it no email goes out. */
+  knowsMail: z.literal(true).optional(),
 });
 export type DecideInput = z.infer<typeof decideInput>;
 

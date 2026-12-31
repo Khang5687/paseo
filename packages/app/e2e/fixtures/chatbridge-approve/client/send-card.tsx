@@ -19,7 +19,7 @@ import {
   type SendCard,
 } from "../shared/approval";
 import { fillIn } from "../shared/blanks";
-import { shortTo } from "../shared/mail";
+import { EMAIL, shortTo } from "../shared/mail";
 import type { Note } from "../shared/notes";
 import { APP_BUBBLES, APP_ICONS } from "./app-icons";
 import { Attachments, type OpenFile } from "./attachments";
@@ -471,7 +471,7 @@ export function useAnswer(card: SendCard, now: number, onDone: (action: Action, 
     }
     setBusy(true);
     try {
-      const { reason } = await decide({ id: card.id, action, seen: card.digest, ...extra });
+      const { reason } = await decide({ id: card.id, action, seen: card.digest, ...(card.platform === EMAIL ? { knowsMail: true } : {}), ...extra });
       if (reason === "confirm-old") ask("old", action, extra);
       else if (reason === "confirm-again") ask("again", action, extra);
       else if (reason === "notes") ask("braces", action, extra);
