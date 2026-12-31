@@ -17,6 +17,7 @@ import { loadPersistedConfig } from "../persisted-config.js";
 import { resolveSpeechConfig } from "../speech/speech-config-resolver.js";
 import { summarizeVoiceTurns } from "../session/voice/voice-trace-read.js";
 import { ElevenLabsRecordingTranscriber } from "../speech/providers/elevenlabs/batch-stt.js";
+import { NO_VOICE_TERMS, type VoiceTerms } from "../speech/voice-terms.js";
 import type {
   SpeechToTextProvider,
   StreamingTranscriptionSession,
@@ -1995,7 +1996,15 @@ describe("DictationStreamManager (hearing the whole recording)", () => {
     return { url, requests };
   }
 
-  function setup(url: string, options: { wholeRecording?: boolean; timeoutMs?: number } = {}) {
+  function setup(
+    url: string,
+    options: {
+      wholeRecording?: boolean;
+      timeoutMs?: number;
+      loadTerms?: (agentId: string | null) => Promise<VoiceTerms>;
+      onFinal?: (agentId: string, text: string) => void;
+    } = {},
+  ) {
     const session = new FakeRealtimeSession();
     session.requiredSampleRate = 16000;
     const transcriber = new ElevenLabsRecordingTranscriber(
@@ -2003,11 +2012,15 @@ describe("DictationStreamManager (hearing the whole recording)", () => {
       { apiKey: "xi-key", baseUrl: "ws://unused", model: "live", keyterms: ["Paseo"] },
       () => options.timeoutMs ?? 5000,
     );
+    const sessionTerms: Array<(() => VoiceTerms | undefined) | undefined> = [];
     const stt: SpeechToTextProvider = {
       id: "elevenlabs",
       model: "scribe_v3_live",
       recordingTranscriber: transcriber,
-      createSession: () => session,
+      createSession: (params) => {
+        sessionTerms.push(params.terms);
+        return session;
+      },
     };
     const emitted: DictationStreamOutboundMessage[] = [];
     const traced: VoiceTraceRecord[] = [];
@@ -2017,13 +2030,15 @@ describe("DictationStreamManager (hearing the whole recording)", () => {
       sessionId: "s1",
       stt,
       wholeRecording: () => options.wholeRecording !== false,
+      loadTerms: options.loadTerms,
+      onFinal: options.onFinal,
       trace: {
         append: (record) => traced.push(record),
         audioEnabled: () => false,
         saveTurnAudio: () => null,
       },
     });
-    return { session, manager, emitted, traced };
+    return { session, manager, emitted, traced, sessionTerms };
   }
 
   /** One second of talk, heard live as `liveText`, then finished. */
@@ -2047,6 +2062,36 @@ describe("DictationStreamManager (hearing the whole recording)", () => {
 
   const finalEvent = (traced: VoiceTraceRecord[]) =>
     traced.find((record) => record.event === "stt.final");
+
+  test("the chat's words reach both passes, and the box's text is reported for that chat", async () => {
+    const { url, requests } = await scribe({ status: 200, body: { text: "send it to walt" } });
+    const finals: Array<[string, string]> = [];
+    const loaded: Array<string | null> = [];
+    const terms = { ...NO_VOICE_TERMS, terms: [{ word: "Pepetools", heard: [] }] };
+    const run = setup(url, {
+      loadTerms: async (agentId) => {
+        loaded.push(agentId);
+        return terms;
+      },
+      onFinal: (agentId, text) => finals.push([agentId, text]),
+    });
+    await run.manager.handleStart("d-terms", FORMAT, { agentId: "agent-1" });
+    await run.manager.handleChunk({
+      dictationId: "d-terms",
+      seq: 0,
+      audioBase64: buildPcmBase64(2000, 16000),
+      format: FORMAT,
+    });
+    await run.manager.handleFinish("d-terms", 0);
+    run.session.emitCommitted("seg-1");
+    run.session.emitTranscript("seg-1", "send it to wall", true);
+    await vi.waitFor(() => expect(finalsFrom(run.emitted)).toHaveLength(1));
+
+    expect(loaded).toEqual(["agent-1"]);
+    expect(run.sessionTerms[0]?.()).toBe(terms);
+    expect(requests[0]?.form).toContain('name="keyterms"\r\n\r\nPepetools\r\n');
+    expect(finals).toEqual([["agent-1", "send it to walt"]]);
+  });
 
   it("sends the recording's text in place of the live text", async () => {
     const { url, requests } = await scribe({ status: 200, body: { text: " D drive " } });

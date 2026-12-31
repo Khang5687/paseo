@@ -323,7 +323,11 @@ import {
   type WorkspaceRegistry,
 } from "./workspace-registry.js";
 import { normalizeSnoozedUntil, projectSnoozeField } from "./project-snooze.js";
-import { wrapSpokenInput, type SpokenInputSource } from "@getpaseo/protocol/voice/spoken-input";
+import {
+  unwrapSpokenInput,
+  wrapSpokenInput,
+  type SpokenInputSource,
+} from "@getpaseo/protocol/voice/spoken-input";
 import { ProjectIconReader, ProjectIconStore } from "../utils/project-custom-icon.js";
 import { VoiceSessions } from "./session/voice/index.js";
 import type { VoiceSessionHost, VoiceSessionOptions } from "./session/voice/voice-session.js";
@@ -2214,7 +2218,9 @@ export class Session {
           waitForAgentIdle: (agentId, signal) => this.waitForAgentIdle(agentId, signal),
           describeSpokenContext: async (agentId) => {
             const record = await this.agentStorage.get(agentId);
-            return record ? { chatTitle: record.title, workspaceName: basename(record.cwd) } : {};
+            return record
+              ? { chatTitle: record.title, workspaceName: basename(record.cwd), cwd: record.cwd }
+              : {};
           },
           listVoiceChats: async () => (await this.readVoiceChats()).directory,
           askSideHelper: createVoiceSideHelper({
@@ -13692,6 +13698,16 @@ export class Session {
     };
   }
 
+  /** What the owner typed or dictated, for the voice word candidates. */
+  private noteOwnerWords(agentId: string, text: string, notOwner: boolean): void {
+    if (notOwner) return;
+    this.voiceSessions.noteOwnerMessage(
+      agentId,
+      unwrapSpokenInput(text) ?? text,
+      async () => (await this.agentStorage.get(agentId))?.cwd ?? null,
+    );
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
     letOthersPass: () => void,
@@ -13855,6 +13871,7 @@ export class Session {
       } else {
         await send(async () => {});
       }
+      this.noteOwnerWords(agentId, msg.text, notOwner);
 
       this.emit({
         type: "send_agent_message_response",

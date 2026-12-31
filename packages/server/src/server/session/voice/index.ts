@@ -173,6 +173,11 @@ export class VoiceSessions {
     }
   }
 
+  /** The owner sent a chat a message: a name they fixed in a dictation is a new word candidate. */
+  noteOwnerMessage(agentId: string, text: string, readCwd: () => Promise<string | null>): void {
+    void this.options.voice?.terms?.noteSent(agentId, text, readCwd);
+  }
+
   handleMessage(message: VoiceMessage): Promise<void> {
     const source = this.delivery.currentSource;
     if (!source) throw new Error("Voice request has no source");

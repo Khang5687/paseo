@@ -8,6 +8,7 @@ import type {
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
 } from "../../speech-provider.js";
+import type { VoiceTerms } from "../../voice-terms.js";
 
 // After a failure the cloud rests this long, so a dead service (no network, no credits) costs
 // one fallback, not one per turn. It is tried again after the rest.
@@ -56,6 +57,10 @@ export class CloudWithLocalFallbackStt implements SpeechToTextProvider {
 
   get recordingTranscriber(): SpeechToTextProvider["recordingTranscriber"] {
     return this.cloud.recordingTranscriber;
+  }
+
+  keytermsFor(terms: VoiceTerms): string[] {
+    return this.cloud.keytermsFor?.(terms) ?? [];
   }
 
   createSession(params: SessionParams): StreamingTranscriptionSession {

@@ -150,6 +150,39 @@ Paseo 默认以 1.2 倍速朗读回答。在 **设置 > 语音 > 朗读速度** 
 
 在配置中，这对应不设置 `features.dictation.stt`，或设为 `{ "provider": "voice" }`（`PASEO_DICTATION_STT_PROVIDER=voice`）。在那里填写任何其他 Provider，听写就会像以前一样使用自己的语音转文字。听写跟随语音模式时，仅用于听写的环境变量 `PASEO_DICTATION_LOCAL_STT_MODEL` 和 `PASEO_DICTATION_LANGUAGE` 让位于语音模式的对应变量。
 
+## 词语文件 {#word-files}
+
+语音转文字常把名字听错。把你的名字写进纯文本文件，Paseo 会让语音转文字预期这些词，并告诉 **整理我的话** 怎么拼写。语音模式和听写都适用，需使用 ElevenLabs Scribe 或 Mistral Voxtral。本地语音不接受词表，因此那时只有整理步骤使用这些文件。
+
+每行一个条目，最重要的放在前面：
+
+```text
+# 正确的词: 常被写成的样子
+Pepetools: peppy, pepe
+Maddisons
+# 永远不发送也不建议这个词
+!Jarvis
+```
+
+- **项目词语** 放在 git 仓库根目录的 `.agents/voice-terms.txt`。在该仓库中工作的对话会使用它。
+- **所有对话通用的词语** 放在一个共享文件里，在 `config.json` 中指定：
+
+```json
+{
+  "features": {
+    "voiceMode": {
+      "terms": { "sharedFile": "/home/me/voice-terms.txt" }
+    }
+  }
+}
+```
+
+`terms.projectFile` 修改项目文件在仓库内的路径。修改词语文件无需重启即可生效。项目词语在前，然后是共享词语，最后是内置列表和 `keyterms`；列表超出 Provider 上限时，末尾部分会被丢弃。
+
+"常被写成的样子" 由 **整理我的话** 使用：只有当句子明显指你的词时才替换。
+
+当你在消息框里听写、改正一个名字再发送时，Paseo 会把这两个词记到其主目录下的 `voice-terms/candidates.jsonl`，方便你审阅并添加合适的词。它不会自行添加任何内容。
+
 ## 本地语音 {#local-speech}
 
 本地语音默认使用 `parakeet-tdt-0.6b-v2-int8` 作为语音转文字模型，使用 `kokoro-en-v0_19`（`speakerId: 0`）作为文字转语音模型。
@@ -300,7 +333,7 @@ ElevenLabs Scribe（v3 Live）可以负责收听：语音模式中你说的话�
 - **它需要主机环境中的 `ELEVENLABS_API_KEY`。** OpenRouter 没有实时 Scribe，所以 `OPENROUTER_API_KEY` 在这里无效。守护进程找不到密钥时，设置中会显示“缺少 API 密钥”，在此之前由本地模型收听。
 - **听写会把整段录音再听一遍。** 实时文字是分段识别的，段与段交界处的词可能出错。停止听写时，Paseo 会把整段录音发给 Scribe v3，用它的文字替换实时文字。这需要几秒钟，并在实时识别费用之外按每小时音频约 0.20 美元计费。请求失败或耗时过长时，发送实时文字。语音模式不这样做。默认开启；可在 **设置 > 语音 > 听写 > 重听整段录音** 中关闭，或设置 `features.dictation.wholeRecording: false`。
 - **本地模型随时待命。** 如果 Scribe 出错（没有网络、额度用完、返回错误）或 3 秒内没有回应，这一轮会改由本地模型从第一个词开始听写，你说的话不会丢失。之后 Paseo 会在 30 秒内继续使用本地模型，再尝试 Scribe。选择 ElevenLabs 会下载本地模型，让它随时可用。
-- **`keyterms`** 是 Scribe 应该预期的额外词语，例如人名。Paseo 已经发送一个简短列表（Paseo、Omen、Jarvis、subagent、worktree、fork、OMP、Claude、Opus、FitUp、Fretz、Codex、APK、daemon）；你的词会加在后面，最多 100 个。
+- **`keyterms`** 是 Scribe 应该预期的额外词语，例如人名。Paseo 已经发送一个简短列表（Paseo、Omen、Jarvis、subagent、worktree、fork、OMP、Claude、Opus、FitUp、Fretz、Codex、APK、daemon）；你的词会加在后面，最多 100 个。[词语文件](#word-files)按项目起同样的作用，且无需重启。
 - **`language`** 指定一种语言，例如 `"en"`。不设置时由 Scribe 自动识别。
 - **语音追踪会记录每一轮由谁听写。** `stt.final` 带有 `provider`；Scribe 出错后由本地模型听写的一轮会多一行 `stt.fallback`，写明原因。
 

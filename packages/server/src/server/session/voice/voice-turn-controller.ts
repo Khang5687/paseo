@@ -9,6 +9,7 @@ import type {
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
 } from "../../speech/speech-provider.js";
+import type { VoiceTerms } from "../../speech/voice-terms.js";
 import type {
   SmartEndVerdict,
   TurnDetectionProvider,
@@ -176,6 +177,8 @@ export function createVoiceTurnController(params: {
   turnDetection: TurnDetectionProvider;
   stt: SpeechToTextProvider;
   sttLanguage?: string;
+  /** The voice chat's words for speech-to-text (`speech/voice-terms.ts`). */
+  terms?: () => VoiceTerms | undefined;
   /** Keep each turn's speech-to-text audio for the voice trace; read at every speech start. */
   captureAudio?: () => boolean;
   callbacks: VoiceTurnControllerCallbacks;
@@ -524,6 +527,7 @@ export function createVoiceTurnController(params: {
     const session = params.stt.createSession({
       logger: params.logger.child({ component: "stt" }),
       language: params.sttLanguage ?? "en",
+      ...(params.terms ? { terms: params.terms } : {}),
     });
     session.on("transcript", handleSttTranscript);
     session.on("committed", ({ segmentId }) => {

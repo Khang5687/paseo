@@ -1,6 +1,8 @@
 import type pino from "pino";
 
 import type { SpeechToTextProvider, StreamingTranscriptionSession } from "../../speech-provider.js";
+import type { VoiceTerms } from "../../voice-terms.js";
+import { buildChatKeyterms } from "../cloud/keyterms.js";
 import {
   CloudSttError,
   SegmentedSttSession,
@@ -141,12 +143,24 @@ export class MistralRealtimeSTT implements SpeechToTextProvider {
     );
   }
 
-  createSession(params: { logger: pino.Logger }): StreamingTranscriptionSession {
+  keytermsFor(chat: VoiceTerms): string[] {
+    return buildChatKeyterms(this.config.keyterms, chat);
+  }
+
+  createSession(params: {
+    logger: pino.Logger;
+    terms?: () => VoiceTerms | undefined;
+  }): StreamingTranscriptionSession {
     return new SegmentedSttSession({
       provider: this.id,
       requiredSampleRate: SAMPLE_RATE,
       logger: params.logger.child({ provider: this.id, component: "stt-session" }),
-      openSegment: (events) => new VoxtralSegment(this.config, this.responseTimeoutMs, events),
+      // Read at each segment, so an edited word file applies to the next utterance.
+      openSegment: (events) => {
+        const chat = params.terms?.();
+        const config = chat ? { ...this.config, keyterms: this.keytermsFor(chat) } : this.config;
+        return new VoxtralSegment(config, this.responseTimeoutMs, events);
+      },
     });
   }
 }

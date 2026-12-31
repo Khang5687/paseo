@@ -324,6 +324,8 @@ import {
   MistralVoiceCleanup,
 } from "./session/voice/voice-cleanup.js";
 import { buildSttKeyterms } from "./speech/providers/cloud/keyterms.js";
+import { VoiceTermsService } from "./speech/voice-term-candidates.js";
+import { VoiceTermsStore } from "./speech/voice-terms.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
 import {
   APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS,
@@ -1266,6 +1268,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly voiceTraceStore: FileVoiceTraceStore;
   /** "Clean up my words" for every voice session (`voice-cleanup.ts`). */
   private readonly voiceCleanup: MistralVoiceCleanup;
+  private readonly voiceTerms: VoiceTermsService;
   /** One OMP child for the daemon, started on the first cleanup and closed with the server. */
   private readonly voiceCleanupGateway: OmpAuthGateway;
   private readonly pushNotifications: PushNotifications;
@@ -1683,6 +1686,15 @@ export class VoiceAssistantWebSocketServer {
         return buildSttKeyterms(cloud && Array.isArray(stt.keyterms) ? stt.keyterms : undefined);
       },
       logger: this.logger.child({ component: "voice-cleanup" }),
+    });
+    this.voiceTerms = new VoiceTermsService({
+      store: new VoiceTermsStore({
+        settings: () => daemonConfigStore.voiceTermsSettings(),
+        logger: this.logger.child({ component: "voice-terms" }),
+      }),
+      paseoHome,
+      trace: this.voiceTraceStore,
+      logger: this.logger.child({ component: "voice-terms" }),
     });
     this.bindAuthAndConfigListeners(providerSnapshotManager, speech);
     this.mcpBaseUrl = mcpBaseUrl;
@@ -3042,6 +3054,7 @@ export class VoiceAssistantWebSocketServer {
         smartEnd: () => this.daemonConfigStore.get().features?.voiceMode.smartEnd === true,
         trace: this.voiceTraceStore,
         cleanup: this.voiceCleanup,
+        terms: this.voiceTerms,
       },
       voiceBridge: {
         registerVoiceSpeakHandler: (agentId, handler) => {
