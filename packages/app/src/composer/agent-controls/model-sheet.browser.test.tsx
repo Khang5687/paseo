@@ -605,7 +605,7 @@ describe("the model a live agent names", () => {
       <driver.Provider>
         <CommandCenterProvider>
           <ComposerKeyboardScopeProvider isPaneFocused isActiveComposer isCommandCenterTarget>
-            <AgentControls serverId={serverId} agentId={agentId} showToolbar isCompactLayout />
+            <AgentControls serverId={serverId} agentId={agentId} isCompactLayout />
           </ComposerKeyboardScopeProvider>
         </CommandCenterProvider>
       </driver.Provider>,
