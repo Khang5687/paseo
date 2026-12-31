@@ -65,6 +65,64 @@ const PUSHBACK_WORDS = [
   "later",
 ];
 const PUSHBACK_PATTERNS = [String.raw`\?`];
+// A message that names no question answers the ones just asked when it is one of BLANKET_WORDS and
+// nothing more than BLANKET_MORE behind it. Any other word is about something else: "go on with the rail".
+const BLANKET_WORDS = [
+  "yes",
+  "y",
+  "yep",
+  "yeah",
+  "yup",
+  "ok",
+  "okay",
+  "sure",
+  "go",
+  "approved",
+  "agreed",
+  "lgtm",
+];
+const BLANKET_MORE = [
+  "gwr",
+  "ahead",
+  "on",
+  "for it",
+  "do it",
+  "do that",
+  "do them",
+  "do both",
+  "do so",
+  "please",
+  "pls",
+  "plz",
+  "thanks",
+  "thank you",
+  "thx",
+  "ty",
+  "now",
+  "then",
+  "all",
+  "both",
+  "to all",
+  "to both",
+  "for all",
+  "for both",
+  "all of them",
+  "both of them",
+  "good",
+  "great",
+  "fine",
+  "perfect",
+  "nice",
+  "cool",
+  "sounds good",
+  "looks good",
+];
+const BLANKET_MORE_PATTERNS = [
+  String.raw`with\s+(?:(?:all|both)\s+)?(?:of\s+)?(?:it|that|them|(?:the|your|my)\s+(?:picks?|recommendations?))`,
+];
+// "gwr" means nothing else, so more words may follow it.
+const GWR = /^gwr(?![\p{L}\p{N}])/iu;
+const BLANKET_MAX_CHARS = 120;
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const phrases = (list: readonly string[]) =>
@@ -87,6 +145,10 @@ const PUSHBACK = new RegExp(
   `${NOT_AFTER_WORD}(?:${phrases(PUSHBACK_WORDS)})${NOT_BEFORE_WORD}|${PUSHBACK_PATTERNS.map((p) => `(?:${p})`).join("|")}`,
   "iu",
 );
+const BLANKET = new RegExp(
+  `^(?:${phrases(BLANKET_WORDS)})${NOT_BEFORE_WORD}(?:[^\\p{L}\\p{N}?]+(?:${phrases([...BLANKET_WORDS, ...BLANKET_MORE])}|${BLANKET_MORE_PATTERNS.join("|")})${NOT_BEFORE_WORD})*[^\\p{L}\\p{N}?]*$`,
+  "iu",
+);
 const LABEL = /(?<![A-Za-z0-9])q(\d+)(?![A-Za-z0-9])/gi;
 const LEADING_PUNCTUATION = /^[\s*_:：,;.\-–—]+/;
 // What a card's "Go with pick" sends after the title: `go with the agent's pick "<its words>"`, and
@@ -101,6 +163,12 @@ const FILES_NOTE = /\s*\[files: .*\]\s*$/iu;
 interface NamedQuestion {
   label: string | null;
   title: string;
+}
+
+/** Whether a message that names no question answers the ones just asked: "gwr", "yes do it", "ok, thanks". */
+export function isBlanketAnswer(message: string): boolean {
+  const text = message.trim();
+  return text.length <= BLANKET_MAX_CHARS && (GWR.test(text) || BLANKET.test(text));
 }
 
 /** What the owner wrote about one label. */

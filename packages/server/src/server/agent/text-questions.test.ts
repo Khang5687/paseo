@@ -191,6 +191,43 @@ describe("answerTextQuestions", () => {
     expect(remaining("gwr for all")).toEqual([]);
   });
 
+  it.each([
+    "go",
+    "Go ahead",
+    "go on",
+    "ok go",
+    "ok, thanks",
+    "OK 👍",
+    "ok gwr",
+    "yes do it",
+    "Yes, please do it now.",
+    "yes to all",
+    "sure, go with your picks",
+    "go with that",
+    "yes\n\nthank you!",
+    "gwr, and start with the rail",
+  ])("takes %j as the answer to the questions just asked", (message) => {
+    expect(remaining(message)).toEqual(["Q1"]);
+  });
+
+  it.each([
+    "Go on with the rail.",
+    "go ahead with the release",
+    "go to the log and look",
+    "ok, now fix the rail",
+    "Okay so the build broke",
+    "yes fix the rail too",
+    "yes, and make it bigger",
+    "sure thing is odd",
+    "agreed with Tom on the price",
+    "yes\n\nfix the rail",
+    "ok?",
+    "gwrite",
+    "yesterday",
+  ])("leaves the questions open on %j", (message) => {
+    expect(remaining(message)).toEqual(["Q1", "Q2", "Q3"]);
+  });
+
   it("keeps labelled questions open on a message about something else", () => {
     expect(remaining("Also, can you look at the build log?")).toEqual(["Q1", "Q2", "Q3"]);
     expect(remaining(`yes ${"and a long aside ".repeat(10)}`)).toEqual(["Q1", "Q2", "Q3"]);

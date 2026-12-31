@@ -4,7 +4,7 @@ import { holdsAnswerLine } from "@getpaseo/protocol/question-answer-line";
 import { parseAnsweredLine } from "@getpaseo/protocol/question-answered";
 import { parseWithdrawLine } from "@getpaseo/protocol/question-withdraw";
 import { answersThisWording, questionVersion } from "@getpaseo/protocol/question-version";
-import { wordsByLabel } from "./question-words.js";
+import { isBlanketAnswer, wordsByLabel } from "./question-words.js";
 
 /**
  * Questions agents write in plain reply text, in the grilling format:
@@ -30,9 +30,6 @@ const PICK_LABEL = new RegExp(
 );
 // A reply never keeps more open questions than this; the oldest go first.
 const MAX_OPEN_QUESTIONS = 50;
-// Short replies like "gwr" or "yes" answer the questions just asked, as the owner's glossary says.
-const BLANKET_ANSWER = /^(?:gwr|yes|yep|yeah|y|ok|okay|sure|go|approved|agreed|lgtm)\b/i;
-const BLANKET_ANSWER_MAX_CHARS = 120;
 const FOR_ALL = /\bfor all\b/i;
 const MAX_REPLY_CHARS = 500;
 
@@ -221,7 +218,7 @@ export function applyReplyQuestions(
  * - A message that names labels answers each one its words answer ("Q12 yes", "Q1 a Q2 b",
  *   "Q3 round chips first"), held or not; pushback ("Q12 why? research it") and a bare label keep
  *   it open. See `wordsByLabel`.
- * - A short blanket answer that names none ("gwr", "yes", "ok go") answers the unheld questions
+ * - A blanket answer that names none ("gwr", "yes do it", "ok, thanks") answers the unheld questions
  *   from the latest reply that asked any; "gwr for all" answers every unheld question. A held
  *   question is not waiting on the user, so only its label answers it.
  * - A question without a label cannot be named, so any message answers it.
@@ -245,11 +242,8 @@ export function answerTextQuestions(
       return said.answers ? [] : [withReply(withoutQueuedMark(question), said.text, now)];
     });
   }
-  const text = message.trim();
-  if (text.length > BLANKET_ANSWER_MAX_CHARS || !BLANKET_ANSWER.test(text)) {
-    return labelled;
-  }
-  if (FOR_ALL.test(text)) return labelled.filter(isQuestionHeld);
+  if (!isBlanketAnswer(message)) return labelled;
+  if (FOR_ALL.test(message)) return labelled.filter(isQuestionHeld);
   const latest = labelled.reduce(
     (newest, question) =>
       !isQuestionHeld(question) && question.askedAt > newest ? question.askedAt : newest,

@@ -1,0 +1,5 @@
+{
+  "pr": 803,
+  "title": "fix(server): a message that only starts with go, ok or yes answers no question",
+  "tests": ["packages/server/src/server/agent/text-questions.test.ts"]
+}

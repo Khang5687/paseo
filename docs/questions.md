@@ -35,6 +35,8 @@ A user message answers:
 
 A question a message names but leaves open keeps your words as `reply: { text, sentAt }`, and the typed answer they came from is cleared on every device. The card then reads `You sent: "…". Waiting for the agent.`, so sent words are neither lost nor sent twice.
 
+A blanket answer is `gwr`, whatever follows it, or a message with only answer and thank-you words: `yes`, `go ahead`, `yes do it`, `ok, thanks` (`isBlanketAnswer` in `question-words.ts`). One other word makes it a message about something else: `go on with the rail` and `yes, and make it bigger` leave the questions open.
+
 Anything else leaves labelled questions open. Messages from other agents arrive as user messages too; only the user's own words answer. Neither does a script's message sent with `paseo send` that opens with `[agent-watchdog]` or `<system-agent-home`.
 
 ### Closing from outside the chat
