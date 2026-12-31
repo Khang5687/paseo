@@ -7,55 +7,76 @@
  */
 export type SpokenInputSource = "voice" | "voice-without-speak-tool" | "dictation";
 
-// Every instruction starts with this sentence so `unwrapSpokenInput` can tell a Paseo envelope
-// from user-written XML. Envelopes from before the `spoken_input` tag start with it too.
+// Every instruction, old and new, starts with this, so `unwrapSpokenInput` in every app and daemon
+// can tell a Paseo envelope from user-written XML.
 const SPOKEN_PREFIX = "This message was spoken by the user";
 
-const MISHEARD_RISK =
-  "turned into text by speech-to-text, so words, names and numbers may be misheard or missing";
-const ASK_NOTE =
-  "for meaning, not word for word. If something that matters is unclear, ask before acting.";
-const MISHEARD_NOTE = `${SPOKEN_PREFIX} and ${MISHEARD_RISK}. Read it ${ASK_NOTE}`;
-
+// The tag alone says the words were spoken. An instruction only says how to answer.
 const REPLY_NOTE: Record<SpokenInputSource, string | null> = {
-  voice:
-    "The user is in voice mode and may not be looking at the chat, so respond using the speak tool only, not normal messages.",
-  "voice-without-speak-tool":
-    "The user spoke it while you were working and you have no speak tool yet, so answer in normal messages.",
+  voice: `${SPOKEN_PREFIX}, who is in voice mode and may not be looking at the chat, so respond using the speak tool only, not normal messages.`,
+  "voice-without-speak-tool": `${SPOKEN_PREFIX} while you were working. You have no speak tool yet, so answer in normal messages.`,
   dictation: null,
 };
 
-/** Wraps the user's spoken words for the agent, with an instruction that explains itself. */
+const OPENING = "<spoken_input>";
+const CLOSING = "</spoken_input>";
+
+/** Wraps the user's spoken words for the agent. */
 export function wrapSpokenInput(text: string, source: SpokenInputSource): string {
   const reply = REPLY_NOTE[source];
-  return wrap(text, reply ? `${MISHEARD_NOTE} ${reply}` : MISHEARD_NOTE);
+  return reply ? `${tag(text)}\n<instruction>${reply}</instruction>` : tag(text);
 }
 
 /**
- * Wraps a message of answers, one per line, of which only some were spoken: the instruction names
- * those (`spoken`) and says the user typed or tapped the rest. The names stand after the answers,
- * and a reader takes the first line that names a question, so they answer nothing.
+ * One message of answers, one line each. The tag stands around each run of spoken lines, on lines
+ * of its own, so the agent reads typed and picked answers word for word and the readers of
+ * `Q5 (Title) …` lines see those lines unchanged.
  */
-export function wrapPartlySpokenAnswers(text: string, spoken: readonly string[]): string {
-  return wrap(
-    text,
-    `${SPOKEN_PREFIX} in part. Only these answers were ${MISHEARD_RISK}: ${spoken.join(", ")}. Read those ${ASK_NOTE} The user typed or tapped the other answers.`,
-  );
+export function wrapSpokenAnswers(answers: readonly { line: string; spoken: boolean }[]): string {
+  const blocks: { lines: string[]; spoken: boolean }[] = [];
+  for (const { line, spoken } of answers) {
+    const last = blocks.at(-1);
+    if (last?.spoken === spoken) last.lines.push(line);
+    else blocks.push({ lines: [line], spoken });
+  }
+  return blocks
+    .map(({ lines, spoken }) => (spoken ? tag(lines.join("\n")) : lines.join("\n")))
+    .join("\n");
 }
 
-function wrap(text: string, instruction: string): string {
-  return `<spoken_input>\n${text}\n</spoken_input>\n<instruction>${instruction}</instruction>`;
+function tag(text: string): string {
+  return `${OPENING}\n${text}\n${CLOSING}`;
 }
 
-// The whole message must be one envelope: the current `spoken_input` tag or the older
-// `spoken-input` one, then optionally an instruction that starts with the spoken prefix.
-// Quoted examples and other XML stay as they are.
+// The whole message is one envelope: the current `spoken_input` tag or the older `spoken-input`
+// one, then optionally an instruction that starts with the spoken prefix. Quoted examples and
+// other XML stay as they are.
 const SPOKEN_INPUT_ENVELOPE = new RegExp(
   `^\\s*<(spoken_input|spoken-input)>([\\s\\S]*?)</\\1>(?:\\s*<instruction>${SPOKEN_PREFIX}[\\s\\S]*?</instruction>)?\\s*$`,
 );
 
-/** The user's words from a spoken-input envelope, or null when the text is not one. */
+// How `formatAnswerLine` opens a line: "Q5 (Theme) dark", "(Theme) dark".
+const ANSWER_LINE = /^(?:Q\d+ )?\(/;
+
+/** The answer lines of a `wrapSpokenAnswers` message, or null when any other line is in it. */
+function unwrapSpokenAnswers(text: string): string | null {
+  if (!text.includes(OPENING)) return null;
+  const answers: string[] = [];
+  let inTag = false;
+  for (const line of text.trim().split("\n")) {
+    if (line === (inTag ? CLOSING : OPENING)) inTag = !inTag;
+    else if (ANSWER_LINE.test(line)) answers.push(line);
+    else return null;
+  }
+  return inTag ? null : answers.join("\n");
+}
+
+/** The user's words from a spoken message, or null when the text is not one. */
 export function unwrapSpokenInput(text: string): string | null {
+  // Answers first: with a typed line between two spoken ones, the envelope pattern would take the
+  // first opening tag and the last closing one and leave the two between.
+  const answers = unwrapSpokenAnswers(text);
+  if (answers !== null) return answers;
   const match = SPOKEN_INPUT_ENVELOPE.exec(text);
   return match ? match[2].trim() : null;
 }

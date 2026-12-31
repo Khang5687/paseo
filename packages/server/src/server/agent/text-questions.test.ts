@@ -18,7 +18,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
 import { questionVersion } from "@getpaseo/protocol/question-version";
-import { wrapPartlySpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import { wrapSpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   answerTextQuestions,
   applyReplyQuestions,
@@ -508,7 +508,6 @@ describe("answers a card sends", () => {
       return answer
         ? [
             {
-              name: entry.label ?? `answer ${index + 1}`,
               spoken: spoken[index % spoken.length],
               line: formatAnswerLine(asked[index], answer, true),
             },
@@ -516,14 +515,10 @@ describe("answers a card sends", () => {
         : [];
     });
     const text = answered.map(({ line }) => line).join("\n");
-    const names = answered.flatMap((answer) => (answer.spoken ? answer.name : []));
-    const tagged =
-      names.length === answered.length
-        ? wrapSpokenInput(text, "dictation")
-        : wrapPartlySpokenAnswers(text, names);
+    const tagged = wrapSpokenAnswers(answered);
     const read = (message: string) =>
       answerTextQuestions(asked, message, new Date(500)).map(({ id, reply }) => ({ id, reply }));
-    return { plain: read(text), tagged: read(tagged), any: names.length > 0 };
+    return { plain: read(text), tagged: read(tagged), any: answered.some((one) => one.spoken) };
   }
   type CardValue = typeof card extends Arbitrary<infer Value> ? Value : never;
 

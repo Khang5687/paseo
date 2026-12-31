@@ -17,13 +17,16 @@ const PREVIEW_LENGTH = 120;
 // The same two openings make a message a script's on the host (`SCRIPT_MESSAGE`, agent-manager.ts).
 const SCRIPT_OPENING = /^\s*(?:\[agent-watchdog\]|<system-agent-home\b[^>]*>)\s*/;
 const SCRIPT_CLOSING = /\s*<\/system-agent-home>\s*$/;
-const SPOKEN_OPENING = /^\s*<(?:spoken_input|spoken-input)>\s*/;
-const SPOKEN_CLOSING = /\s*<\/(?:spoken_input|spoken-input)>[\s\S]*$/;
+const SPOKEN_OPENING = /^\s*<(?:spoken_input|spoken-input)>/;
+// A message of answers can hold the tag around its spoken lines only, further in.
+const SPOKEN_ANSWERS = /^\s*(?:Q\d+ )?\([\s\S]*?<spoken_input>\s*(?:Q\d+ )?\(/;
+const SPOKEN_INSTRUCTION = /(?<=<\/spoken[-_]input>)\s*<i[\s\S]*$/;
+const SPOKEN_TAG = /<\/?spoken[-_]input>/g;
 
 function readWords(raw: string, fromScript: boolean): string {
   if (fromScript) return raw.replace(SCRIPT_OPENING, "").replace(SCRIPT_CLOSING, "");
-  if (!SPOKEN_OPENING.test(raw)) return raw;
-  return raw.replace(SPOKEN_OPENING, "").replace(SPOKEN_CLOSING, "");
+  if (!SPOKEN_OPENING.test(raw) && !SPOKEN_ANSWERS.test(raw)) return raw;
+  return raw.replace(SPOKEN_INSTRUCTION, "").replace(SPOKEN_TAG, " ");
 }
 
 /** The words of a message, on one line, and whether a script sent them. */

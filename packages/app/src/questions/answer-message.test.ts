@@ -191,20 +191,9 @@ describe("buildAnswerMessage", () => {
       expect(all?.agentText).toBe(wrapSpokenInput(all?.text ?? "", "dictation"));
 
       const mixed = send(typed, said);
-      const label = questions[1].label ?? "";
-      expect(mixed?.agentText).toContain(`misheard or missing: ${label}.`);
+      const [first, second] = mixed?.text.split("\n") ?? [];
+      expect(mixed?.agentText).toBe(`${first}\n<spoken_input>\n${second}\n</spoken_input>`);
       expect(mixed?.text).toBe(send(typed, typed)?.text);
-    });
-
-    const typedWhenLabelled = (entry: AgentOpenQuestion) => (entry.label ? typed : said);
-    it("names one without a label by its place, never by a title that can name a question", () => {
-      const message = buildAnswerMessage(
-        [question("Q1", "Font", null), question("t:same", "Same as Q3?", null, null)],
-        typedWhenLabelled,
-        true,
-      );
-      expect(message?.agentText.split("<instruction>")[1]).toContain(": answer 2.");
-      expect(message?.agentText.split("<instruction>")[1]).not.toContain("Q3");
     });
 
     it("stay marked while he edits them, until none of the words is left", () => {

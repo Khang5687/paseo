@@ -300,12 +300,25 @@ describe("the words of an outline message", () => {
     expect(readOutlineText(text)).toEqual({ text, fromScript: false });
   });
 
-  it("shows what was said and not the note that it was spoken", () => {
-    expect(
-      readOutlineText(
-        "<spoken_input>\ncheck the build\n</spoken_input>\n<instruction>This message was spoken by the user</instruction>",
-      ).text,
-    ).toBe("check the build");
+  it.each([
+    "<spoken_input>\ncheck the build\n</spoken_input>\n<instruction>This message was spoken by the user</instruction>",
+    "<spoken_input> check the build </spoken_input> <instr…",
+    "<spoken_input> check the build </spoken_input>",
+  ])("shows what was said and not the note that it was spoken: %s", (raw) => {
+    expect(readOutlineText(raw).text).toBe("check the build");
+  });
+
+  // The host's preview of a message of answers, its line breaks collapsed.
+  it.each([
+    "Q5 (Theme) dark <spoken_input> Q6 (Font) mono </spoken_input> Q7 (Icons) round",
+    "<spoken_input> Q5 (Theme) dark </spoken_input> Q6 (Font) mono <spoken_input> Q7 (Icons) round </spoken_input>",
+  ])("shows every answer of a partly spoken message: %s", (raw) => {
+    expect(readOutlineText(raw).text).toBe("Q5 (Theme) dark Q6 (Font) mono Q7 (Icons) round");
+  });
+
+  it("keeps a message that only talks about the spoken tag", () => {
+    const text = "(note) why does <spoken_input> show up here?";
+    expect(readOutlineText(text)).toEqual({ text, fromScript: false });
   });
 
   it("is one line of at most 120 letters", () => {
