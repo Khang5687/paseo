@@ -3,6 +3,7 @@ import { closeSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import type { MailBinding } from "./content";
 
 /** What `chat deliver` reads on stdin: one message. The token travels here, never in the process list. */
 export interface DeliverJob {
@@ -18,6 +19,8 @@ export interface DeliverJob {
   files: string[];
   /** The files of this message and of those that follow it, for the project's own check. */
   to_check: { images: string[]; files: string[] };
+  /** Set for an email: who it goes to, and how. */
+  mail?: MailBinding;
 }
 
 const deliverResult = z.object({
@@ -73,12 +76,16 @@ function readResult(dir: string, attempt: number): DeliverResult | null {
  * a send neither kills it nor loses its answer.
  */
 export class ChatDeliverer implements Deliverer {
-  constructor(private readonly binary: string) {}
+  constructor(
+    private readonly binary: string,
+    /** What the sender finds in its environment besides the plugin's own. */
+    private readonly env: Readonly<Record<string, string>> = {},
+  ) {}
 
   run(dir: string, attempt: number, job: DeliverJob): { pid: number | null; done: Promise<DeliverResult | null> } {
     const out = openSync(resultPath(dir, attempt), "w", 0o600);
     const log = openSync(join(dir, `log-${attempt}.txt`), "w", 0o600);
-    const child = spawn(this.binary, ["deliver"], { detached: true, stdio: ["pipe", out, log], cwd: homedir() });
+    const child = spawn(this.binary, ["deliver"], { detached: true, stdio: ["pipe", out, log], cwd: homedir(), env: { ...process.env, ...this.env } });
     closeSync(out);
     closeSync(log);
     const done = new Promise<DeliverResult | null>((resolve) => {

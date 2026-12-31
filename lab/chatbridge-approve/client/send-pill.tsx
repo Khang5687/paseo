@@ -1,6 +1,7 @@
 import type { PluginComposerPillItemProps, PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
 import { ComposerPill } from "@getpaseo/plugin/client/ui";
 import { isUnclear, type SendCard } from "../shared/approval";
+import { headline } from "../shared/mail";
 import { askAnew } from "./card-memory";
 import { useAnswer } from "./send-card";
 import { makeStyles, type CardStyles } from "./styles";
@@ -104,6 +105,6 @@ function SendRow({ card, rows, now, styles, onOpen }: { card: SendCard; rows: st
 
 /** The first words, or the first file of one that has none. */
 function aboutOf({ messages }: SendCard): string {
-  const words = messages.map(({ text }) => text.trim()).find(Boolean);
+  const words = messages.map((message) => headline(message).trim()).find(Boolean);
   return (words ?? messages[0]?.attachments[0]?.name ?? "").replace(/\s+/g, " ");
 }

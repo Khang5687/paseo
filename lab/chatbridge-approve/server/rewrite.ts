@@ -1,5 +1,6 @@
 // The owner's notes to the agent inside a text, and the edit that comes back. The card waits for his tap before and after.
 import type { DecideInput } from "../shared/approval";
+import { subjectOf } from "../shared/mail";
 import { notesIn, noteWords } from "../shared/notes";
 import { asShown } from "./ask";
 import { isEmpty, isUnsentMessage, notesOf, partCount } from "./content";
@@ -56,6 +57,7 @@ export function readEdit(r: SendRecord, req: EditRequest): { message: SendMessag
   if (!message) throw new Error(`message ${at + 1} has no open note of his. Still open:\n${commands}`);
   const text = asShown(req.text);
   if (text.length > MAX_TEXT) throw new Error(`the text is ${text.length} characters long, and ${MAX_TEXT} is the most`);
+  if (message.mail && !subjectOf(text)) throw new Error("the first line has to be the subject, as `Subject: ...`, with an empty line after it");
   if (isEmpty({ ...message, text })) throw new Error("the text is empty");
   // After the job nobody fills a blank any more.
   const blanks = r.job && !r.job.done ? r.job.blanks : [];

@@ -42,7 +42,7 @@ export default function contribute(client: PluginClientContext & NeedsYouLinks) 
     id: "sends",
     title: "Sends",
     icon: "Send",
-    keywords: ["messages", "scheduled", "WhatsApp", "Zalo"],
+    keywords: ["messages", "scheduled", "WhatsApp", "Zalo", "email"],
     context: "global",
     onSelect: ({ openScreen }) => openScreen({ screenId: SENDS_SCREEN }),
   });

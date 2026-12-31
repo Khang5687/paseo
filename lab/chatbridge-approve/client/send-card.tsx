@@ -19,6 +19,7 @@ import {
   type SendCard,
 } from "../shared/approval";
 import { fillIn } from "../shared/blanks";
+import { shortTo } from "../shared/mail";
 import type { Note } from "../shared/notes";
 import { APP_BUBBLES, APP_ICONS } from "./app-icons";
 import { Attachments, type OpenFile } from "./attachments";
@@ -37,10 +38,14 @@ import {
   useChanges,
   useDraft,
   type Changes,
+  type Draft,
   type Edit,
+  type MailField,
 } from "./card-memory";
 import { EditView, type EditChip } from "./edit-view";
 import { LearnSwitch } from "./learn-switch";
+import { MailMessage, faultOf, fieldOf, isEmptyMail, peopleOf } from "./mail-parts";
+import { makeMailStyles, type MailStyles } from "./mail-styles";
 import { Countdown, PlanLine, TermsPanel, TimePanel, pickedFrom, planText, type PickedTime } from "./plan";
 import { makePlanStyles, type PlanStyles } from "./plan-styles";
 import {
@@ -65,6 +70,7 @@ import {
   chatName,
   clockText,
   lineText,
+  mailParts,
   markOf,
   notesOf,
   openBlanks,
@@ -81,6 +87,7 @@ const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string
   changed: "The message changed. Look at it again.",
   files: "Its files changed on that machine, so it was not sent now. The agent has been told.",
   empty: "There is nothing to send",
+  mail: "An address or the subject is missing or wrong",
   gaps: "A part of it is still missing",
   notes: "A note to the agent is still in it",
   "no-agent": "No agent can edit it: it did not come from a chat",
@@ -110,6 +117,7 @@ interface SendCardViewProps {
 export function SendCardView({ card, now, skew, theme, compact, openFile, onFold, opened = false, onPage, place = "" }: SendCardViewProps) {
   const styles = useMemo(() => makeStyles(theme, compact, APP_BUBBLES[card.platform]), [card.platform, compact, theme]);
   const plan = useMemo(() => makePlanStyles(theme), [theme]);
+  const mailStyles = useMemo(() => makeMailStyles(theme), [theme]);
   const allChanges = useChanges(card.id);
   const kept = useDraft(card.id);
   const draft = kept && { ...kept, text: wordsWithValues(card, kept) };
@@ -144,7 +152,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
   leaveEdit.current = () => {
     // Of a message that is on its way too: if it fails, his words are there.
     const from = card.messages.find((m) => m.index === draft?.index);
-    if (draft && from && !isEmpty(from, draft)) endDraft(card.id, draft, from.text);
+    if (draft && from && !isEmpty(from, draft)) endDraft(card.id, draft, from);
     else if (draft) setDraft(card.id, undefined);
   };
   // One that went out or away meanwhile takes the text box with it, and so does another chat. While it counts down his
@@ -168,7 +176,11 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
     answer(action, {
       ...extra,
       // Read now: the words of the box he just left are not drawn yet.
-      changes: [...changesIn(changesNow(card.id))].map(([index, edit]) => (edit ? { index, text: edit.text, without: [...edit.without] } : { index, text: null })),
+      changes: [...changesIn(changesNow(card.id))].map(([index, edit]) => {
+        if (!edit) return { index, text: null };
+        const { mail } = card.messages.find((m) => m.index === index) ?? {};
+        return { index, text: edit.text, without: [...edit.without], ...(mail ? peopleOf(mail, edit) : {}) };
+      }),
     });
   const [details, setDetails] = useState(false);
   // His saved edits too: "Undo edit" takes its own line away, and the buttons move up under his finger.
@@ -178,21 +190,25 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
   const line = planText(card, terms, ownTerms !== null, now);
   const number = typingIn && !alone ? card.messages.indexOf(typingIn) + 1 : null;
   if (typing && typingIn) {
-    const isNote = notesOf(card, typingIn, typing.text).length > 0;
+    const field = fieldOf(typingIn, typing, typing.field);
+    const isNote = !field?.isAddresses && notesOf(card, typingIn, typing.text).length > 0;
     // Of several he may want to write a note in the next one too. Then the button is on the card.
     const goesNow = isNote && alone && card.agentId !== null;
     return (
       <Animated.View style={[styles.card, pull.style]} testID="send-card">
         <View {...pull.top}>
-          <SlimHead card={card} number={number} styles={styles} onFold={onFold && pull.fold} />
+          <SlimHead card={card} what={field?.name ?? (number === null ? appName(card) : `message ${number} of ${card.messages.length}`)} styles={styles} onFold={onFold && pull.fold} />
         </View>
         <Problem text={problemText(card)} styles={styles} />
         <EditView
-          label="Message text"
-          text={typing.text}
-          onChange={(text) => changeDraft(card.id, { text })}
+          // Another part is another box, with a cursor of its own.
+          key={typing.field}
+          label={field?.name ?? "Message text"}
+          text={field?.text ?? typing.text}
+          onChange={(text) => changeDraft(card.id, field ? field.put(text) : { text })}
           chips={chipsOf(card, typingIn, typing)}
-          hint={isNote ? NOTE_HINT : null}
+          hint={isNote ? NOTE_HINT : field?.isAddresses ? "One address on each line" : null}
+          isAddresses={field?.isAddresses}
           onCancel={() => setDraft(card.id, undefined)}
           onRemove={alone ? null : () => removeMessage(card.id, typing)}
           done={goesNow ? "Let agent edit" : undefined}
@@ -211,6 +227,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
   const only = alone ? card.messages[0] : undefined;
   const changed = only && changes.get(only.index);
   const rewritten = only && !changed && isEditable(card) && only.beforeRewrite !== null;
+  const fault = only && isEditable(card) ? faultOf(only, changed ?? undefined) : null;
   const learns = isOpen(card.state) && card.state !== "sending" && card.state !== "rewriting" && !isNoted && card.messages.some((m) => isRewritten(m, changes.get(m.index)));
   return (
     <Animated.View style={[styles.card, pull.style]} testID="send-card">
@@ -231,6 +248,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
         changes={changes}
         styles={styles}
         plan={plan}
+        mailStyles={mailStyles}
         pull={pull}
         openFile={isOpen(card.state) ? openFile : null}
         onStopToEdit={() => answer("stop")}
@@ -242,6 +260,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
           {learns ? <LearnSwitch value={card.learn} onChange={setLearn} styles={styles} /> : null}
         </View>
       ) : null}
+      {fault ? <Text style={plan.hint}>{`${fault}. Tap it to change it.`}</Text> : null}
       {!isPanel && sentenceIn(card) && card.state !== "rewriting" ? <Text style={plan.hint}>{`${sentenceIn(card)}: the agent writes up to 200 characters here`}</Text> : null}
       {card.state === "waiting" && card.job?.done && !card.error && !isPanel && !isNoted ? (
         <Text style={plan.hint}>It does not go out by itself. Only when you tap Send.</Text>
@@ -302,14 +321,15 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
 }
 
 /** What stands beside the words while he changes them: what the agent still fills in, then the files. */
-function chipsOf(card: SendCard, message: CardMessage, draft: Edit & { index: number }): EditChip[] {
-  const { text, without } = draft;
+function chipsOf(card: SendCard, message: CardMessage, draft: Draft): EditChip[] {
+  const { text, without, field } = draft;
+  if (field === "to" || field === "cc") return [];
   const inText = openBlanks(card, message, text);
   const blanks = card.job?.done ? [] : openBlanks(card, message);
   const setWithout = (next: number[]) => changeDraft(card.id, { without: next });
   return [
     ...(card.agentId === null ? [] : [{ key: "note", icon: "Bot", label: "Note to agent", look: "plain", isNote: true } as const]),
-    ...message.attachments.map(({ index, name, kind }): EditChip => {
+    ...(field === "subject" ? [] : message.attachments).map(({ index, name, kind }): EditChip => {
       const off = without.includes(index);
       return {
         key: index,
@@ -330,11 +350,13 @@ function chipsOf(card: SendCard, message: CardMessage, draft: Edit & { index: nu
 }
 
 /** What a toast says about a tap where the card itself goes away. */
-function doneText(card: SendCard, action: Action, { at }: Extra, now: number): string | null {
-  if (action === "send") return `On its way to ${chatName(card)}`;
+function doneText(card: SendCard, action: Action, { at, changes }: Extra, now: number): string | null {
+  const to = changes?.[0]?.to;
+  const name = to ? shortTo(to) : chatName(card);
+  if (action === "send") return `On its way to ${name}`;
   if (action === "rewrite") return "The agent edits it. It comes back here.";
-  if (action === "later" && at !== undefined) return `It goes to ${chatName(card)} ${whenText(at, now)}`;
-  return action === "when-done" ? `It goes to ${chatName(card)} when the job is done` : null;
+  if (action === "later" && at !== undefined) return `It goes to ${name} ${whenText(at, now)}`;
+  return action === "when-done" ? `It goes to ${name} when the job is done` : null;
 }
 
 /**
@@ -398,8 +420,8 @@ const withValues = (card: SendCard, changes: Changes): Changes =>
 const isEditable = ({ state, messages }: SendCard): boolean =>
   state === "waiting" || state === "armed" || state === "scheduled" || (state === "failed" && !messages.some(isUnclear));
 
-const isEmpty = (message: CardMessage, { text, without }: Edit): boolean =>
-  text.trim() === "" && message.attachments.every(({ index }) => without.includes(index));
+const isEmpty = (message: CardMessage, edit: Edit): boolean =>
+  message.mail ? isEmptyMail(message, edit) : edit.text.trim() === "" && message.attachments.every(({ index }) => edit.without.includes(index));
 
 const NOTE_HINT = "The {braces} are for the agent. Nothing goes out before your next yes.";
 
@@ -485,14 +507,14 @@ export function AppIcon({ card, size, styles }: { card: SendCard; size: number; 
 }
 
 /** The head while he changes the words: one line, the rest of the room is for them. */
-function SlimHead({ card, number, styles, onFold }: { card: SendCard; number: number | null; styles: CardStyles; onFold: (() => void) | null }) {
+function SlimHead({ card, what, styles, onFold }: { card: SendCard; what: string; styles: CardStyles; onFold: (() => void) | null }) {
   return (
     <View style={styles.headSlim}>
       {onFold ? <View style={styles.grip} /> : null}
       <AppIcon card={card} size={18} styles={styles} />
       <Text numberOfLines={1} style={styles.headSlimText}>
-        <Text style={styles.headSlimName}>{titleOf(card)}</Text>
-        {number === null ? ` · ${appName(card)}` : ` · message ${number} of ${card.messages.length}`}
+        <Text style={styles.headSlimName}>{headTitle(card)}</Text>
+        {` · ${what}`}
       </Text>
       {onFold ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Fold. Your words stay." onPress={onFold} style={styles.headSlimFold} testID="send-card-fold">
@@ -502,6 +524,12 @@ function SlimHead({ card, number, styles, onFold }: { card: SendCard; number: nu
     </View>
   );
 }
+
+/** An email says who it goes to in full, right below. */
+const headTitle = (card: SendCard): string => {
+  const mail = card.messages[0]?.mail;
+  return mail ? (mail.thread ? "Reply by email" : "Email") : titleOf(card);
+};
 
 /** One he took out by a slip of the thumb must not go unseen. */
 function changedText(changes: ReadonlyMap<number, Edit | null>): string | null {
@@ -546,10 +574,10 @@ function Head({
         testID="send-card-details"
       >
         <Text numberOfLines={1} style={styles.name}>
-          {titleOf(card)}
+          {headTitle(card)}
         </Text>
         <Text numberOfLines={2} style={styles.small}>
-          {`${appName(card)} · ${summary(card, off, mark ?? shortAge(card.askedAt, now))}`}
+          {`${card.messages[0]?.mail ? "" : `${appName(card)} · `}${summary(card, off, mark ?? shortAge(card.askedAt, now))}`}
         </Text>
       </Pressable>
       {onFold ? (
@@ -579,7 +607,7 @@ function summary(card: SendCard, off: number, last: string): string {
 function Details({ card, now, styles, onPage }: { card: SendCard; now: number; styles: CardStyles; onPage: (() => void) | null }) {
   return (
     <View style={styles.details}>
-      <Text selectable style={styles.small}>{`Chat id: ${card.chatId}`}</Text>
+      {card.messages[0]?.mail ? null : <Text selectable style={styles.small}>{`Chat id: ${card.chatId}`}</Text>}
       <Text selectable style={styles.small}>{`Profile: ${card.profile}`}</Text>
       <Text style={styles.small}>{`Asked: ${clockText(card.askedAt, now)}`}</Text>
       {onPage ? <Link icon="ArrowUpRight" label="All sends" onPress={onPage} styles={styles} /> : null}
@@ -592,6 +620,7 @@ function Body({
   changes,
   styles,
   plan,
+  mailStyles,
   pull,
   openFile,
   onStopToEdit,
@@ -600,6 +629,7 @@ function Body({
   changes: Changes;
   styles: CardStyles;
   plan: PlanStyles;
+  mailStyles: MailStyles;
   pull: Pull;
   openFile: OpenFile;
   onStopToEdit: () => void;
@@ -622,6 +652,7 @@ function Body({
               onStopToEdit={onStopToEdit}
               styles={styles}
               plan={plan}
+              mailStyles={mailStyles}
             />
           ),
         }))}
@@ -639,6 +670,7 @@ function Message({
   onStopToEdit,
   styles,
   plan,
+  mailStyles,
 }: {
   card: SendCard;
   message: CardMessage;
@@ -649,32 +681,51 @@ function Message({
   onStopToEdit: () => void;
   styles: CardStyles;
   plan: PlanStyles;
+  mailStyles: MailStyles;
 }) {
-  const { index, attachments } = message;
+  const { index, attachments, mail } = message;
   if (change === null) {
     const what = (removedText(card.id, index) ?? message.text).trim() || (attachments[0]?.name ?? "");
-    return <ChangeLine text={`Removed: ${what}`} undo="Put back" onUndo={() => putMessageBack(card.id, index, message.text)} styles={styles} testID="send-card-removed" />;
+    return <ChangeLine text={`Removed: ${what}`} undo="Put back" onUndo={() => putMessageBack(card.id, index, message)} styles={styles} testID="send-card-removed" />;
   }
-  const { text, without } = change ?? { text: message.text, without: [] };
+  const edits: Edit = change ?? { text: message.text, without: [] };
+  const { text, without } = edits;
   const editable = isUnsent(message) && isEditable(card);
   const name = number === null ? "message" : `message ${number}`;
   const label = text === "" ? `Add text to ${name}` : `Edit ${name}`;
-  const startTyping = () => setDraft(card.id, { index, text, without });
+  const startTyping = (field?: MailField) => setDraft(card.id, { ...edits, index, field });
   const off = attachments.filter((file) => without.includes(file.index)).map((file) => file.name);
-  let edit = editable ? { label, onPress: startTyping } : null;
-  if (card.state === "holding") {
-    edit = {
-      label: `Stop and edit ${name}`,
-      onPress: () => {
-        onStopToEdit();
-        startTyping();
-      },
-    };
+  const stops = card.state === "holding";
+  const onEdit = (field?: MailField) => {
+    if (stops) onStopToEdit();
+    startTyping(field);
+  };
+  const edit = editable || stops ? { label: stops ? `Stop and edit ${name}` : label, onPress: () => onEdit() } : null;
+  const files =
+    attachments.length > off.length ? (
+      <Attachments cardId={card.id} jobDone={card.job?.done === true} message={message} without={without} openFile={openFile} styles={styles} plan={plan} />
+    ) : null;
+  const words = { card, message, edited: text === message.text ? undefined : text, plan };
+  if (mail) {
+    return (
+      <MailMessage
+        mail={mail}
+        edit={change}
+        text={text}
+        subject={<Words {...words} part="subject" />}
+        body={<Words {...words} part="body" />}
+        onEdit={edit && onEdit}
+        styles={styles}
+        mailStyles={mailStyles}
+      >
+        {files}
+      </MailMessage>
+    );
   }
   return (
     <Bubble
       text={text}
-      words={<Words card={card} message={message} edited={text === message.text ? undefined : text} plan={plan} />}
+      words={<Words {...words} />}
       edit={edit}
       mark={markOf(card, message)}
       note={
@@ -687,9 +738,7 @@ function Message({
       }
       styles={styles}
     >
-      {attachments.length > off.length ? (
-        <Attachments cardId={card.id} jobDone={card.job?.done === true} message={message} without={without} openFile={openFile} styles={styles} plan={plan} />
-      ) : null}
+      {files}
     </Bubble>
   );
 }
@@ -722,10 +771,13 @@ function RewrittenLine({ cardId, message, styles }: { cardId: string; message: C
 }
 
 /** His notes, what the agent still has to fill in, and what it filled in or changed, stand out from the words he read before. */
-function Words({ card, message, edited, plan }: { card: SendCard; message: CardMessage; edited?: string; plan: PlanStyles }) {
+function Words({ card, message, edited, part, plan }: { card: SendCard; message: CardMessage; edited?: string; part?: "subject" | "body"; plan: PlanStyles }) {
   const looks = { blank: plan.blank, note: plan.note, filled: plan.filled, new: plan.filled };
   // The card draws again with every tick of its clock, and a long text takes its time to compare.
-  const words = useMemo(() => shownWords(card, message, edited), [card, message, edited]);
+  const words = useMemo(() => {
+    const all = shownWords(card, message, edited);
+    return part ? mailParts(all)[part] : all;
+  }, [card, message, edited, part]);
   return words.map(({ text, as }, at) =>
     as === "plain" ? (
       text
@@ -796,7 +848,7 @@ function Choices({ acts, card, changes, styles, plan, now, busy, isNoted, time, 
   }
   const kept = unsent.filter((m) => changes.get(m.index) !== null);
   const editOf = (m: CardMessage): Edit => changes.get(m.index) ?? { text: m.text, without: [] };
-  const nothing = kept.length === 0 || kept.some((m) => isEmpty(m, editOf(m)));
+  const nothing = kept.length === 0 || kept.some((m) => isEmpty(m, editOf(m)) || faultOf(m, editOf(m)) !== null);
   const started = unsent.length < card.messages.length;
   const decline = { label: started ? "Stop here" : "Don't send", onPress: () => onAnswer("decline") };
   if (card.state === "rewriting") return <QuietRow {...row} choices={[decline, { label: "Take it back", onPress: () => onAnswer("stop") }]} />;

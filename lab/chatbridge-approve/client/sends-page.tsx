@@ -3,6 +3,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { titleOf, type SendCard } from "../shared/approval";
+import { headline } from "../shared/mail";
 import { CardWithChat } from "./chat-cards";
 import { makePlanStyles, type PlanStyles } from "./plan-styles";
 import { AppIcon } from "./send-card";
@@ -154,7 +155,7 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 /** "2 messages · 1 file · First words". */
 function contents(card: SendCard): string {
   const files = card.messages.reduce((sum, m) => sum + m.attachments.length, 0);
-  const words = card.messages.map((m) => m.text.replace(/\s+/g, " ").trim()).find((text) => text !== "");
+  const words = card.messages.map((m) => headline(m).replace(/\s+/g, " ").trim()).find((text) => text !== "");
   return [
     ...(card.messages.length > 1 ? [plural(card.messages.length, "message")] : []),
     ...(files > 0 ? [plural(files, "file")] : []),
@@ -168,7 +169,7 @@ function Empty({ plan }: { plan: PlanStyles }) {
       <Icon name="Send" size={28} color={plan.emptyText.color} />
       <Text style={plan.emptyTitle}>No messages to send</Text>
       <Text style={plan.emptyText}>
-        Ask an agent to write to someone on WhatsApp or Zalo. The message shows here first, and goes out when you say so: now, at a time, or when a job is done.
+        Ask an agent to write to someone on WhatsApp, on Zalo or by email. The message shows here first, and goes out when you say so: now, at a time, or when a job is done.
       </Text>
     </View>
   );

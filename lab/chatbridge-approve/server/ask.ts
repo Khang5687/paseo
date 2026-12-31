@@ -1,8 +1,9 @@
 // From what an agent asks for to the record of a new send.
 import { type Change, type JobTerms, type Refusal } from "../shared/approval";
 import { blanksOf } from "../shared/blanks";
+import { EMAIL, addressFault, sameList, shortTo, splitMail, subjectOf, type Mail } from "../shared/mail";
 import { isEmpty, isUnclearMessage, isUnsentMessage, partCount } from "./content";
-import type { Attachment, SendRecord } from "./store";
+import type { Attachment, SendMessage, SendRecord } from "./store";
 
 export interface MessageRequest {
   text: string;
@@ -10,6 +11,8 @@ export interface MessageRequest {
   files: string[];
   /** Names of the files that come with the job. */
   later: string[];
+  /** Set for an email. Its box and his signature come from the box itself, never from the agent. */
+  mail?: Pick<Mail, "from" | "to" | "cc" | "thread" | "signature">;
 }
 
 export interface SendRequest {
@@ -42,6 +45,18 @@ export function checkJob(req: SendRequest): void {
   }
 }
 
+/** Of an email: what would only show when it is too late. */
+export function checkMail({ platform, messages }: SendRequest): void {
+  for (const { text, mail, images, files, later } of messages) {
+    if ((platform === EMAIL) !== (mail !== undefined) || (mail && messages.length > 1)) throw new Error("an email needs a card of its own");
+    if (!mail) continue;
+    if (!subjectOf(asShown(text))) throw new Error("the email has no subject");
+    if (!splitMail(text)?.body.trim() && images.length + files.length + later.length === 0) throw new Error("nothing to send");
+    const fault = addressFault(mail.to, mail.cc);
+    if (fault !== null) throw new Error(fault);
+  }
+}
+
 /** Nobody sees white space at the end, so it is no part of a text: not on the card, not in his yes, not in the send. */
 export const asShown = (text: string): string => text.trimEnd();
 
@@ -62,11 +77,13 @@ const comesLater = (name: string): Attachment => ({
 
 export function newRecord(id: string, req: SendRequest, stage: Stage, terms: JobTerms, now: number): SendRecord {
   const { job, messages, ...asked } = req;
+  const to = messages[0]?.mail?.to;
   return {
     ...asked,
+    ...(to ? { chatName: shortTo(to) } : {}),
     v: 3,
     id,
-    messages: messages.map(({ text: written, images, files, later }, message) => {
+    messages: messages.map(({ text: written, images, files, later, mail }, message) => {
       const text = asShown(written);
       const promised = later.map(comesLater);
       // Pictures first, as they go out. The place of each in this list is also its folder on the disk.
@@ -81,6 +98,7 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
       ];
       return {
         text,
+        mail: mail ? { ...mail, agentTo: null, agentCc: null } : null,
         attachments,
         originalText: null,
         beforeRewrite: null,
@@ -121,9 +139,22 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
   };
 }
 
+/** Whom he sends it to instead. */
+function changeTo(record: SendRecord, mail: Mail, to = mail.to, cc = mail.cc): void {
+  const before = { to: mail.agentTo ?? mail.to, cc: mail.agentCc ?? mail.cc };
+  Object.assign(mail, {
+    ...{ to, cc },
+    agentTo: sameList(before.to, to) ? null : before.to,
+    agentCc: sameList(before.cc, cc) ? null : before.cc,
+  });
+  record.chatName = shortTo(to);
+}
+
+const isWhole = ({ text, mail }: SendMessage): boolean => mail === null || (subjectOf(text) !== "" && addressFault(mail.to, mail.cc) === null);
+
 /** Puts his edits into the record. A refusal leaves it half changed: the caller puts it back. */
 export function applyChanges(record: SendRecord, changes: readonly Change[]): Refusal | null {
-  for (const { index, text: written, without = [] } of changes) {
+  for (const { index, text: written, without = [], to, cc } of changes) {
     const message = record.messages[index];
     if (!message || !isUnsentMessage(message)) return "changed";
     if (written === null) {
@@ -142,9 +173,12 @@ export function applyChanges(record: SendRecord, changes: readonly Change[]): Re
       Object.assign(message, { filled: null, asIs: false });
       if (message.originalText === text) message.originalText = null;
     }
+    if (message.mail) changeTo(record, message.mail, to, cc);
+    else if (to ?? cc) return "changed";
     message.parts = partCount(record.platform, message);
   }
   const kept = record.messages.filter(isUnsentMessage);
   if (kept.some(isEmpty)) return "empty";
+  if (!kept.every(isWhole)) return "mail";
   return kept.length === 0 && !record.messages.some(isUnclearMessage) ? "empty" : null;
 }

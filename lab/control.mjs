@@ -129,7 +129,7 @@ const type = async (words) => {
   await sleep(1000);
 };
 const PARTS =
-  "^(send-card|send-card-(line|body|main|quiet|extra|edited|file|done|problem|fold|removed)|edit-view(-.*)?|message-input-root|send-card-(rewritten|note|new)|post-card-(rewritten|note|braces)|learn-switch|send-card-Undo|post-card|post-card-edited|open-question-Q901(-text)?|code-run-(card|command|confirm))$";
+  "^(send-card|send-card-(line|body|main|quiet|extra|edited|file|done|problem|fold|removed)|edit-view(-.*)?|message-input-root|send-card-(rewritten|note|new)|post-card-(rewritten|note|braces)|send-card-(edit-to|edit-cc|edit-subject|add-cc|answers|mail-[A-Za-z]+)|learn-switch|send-card-Undo|post-card|post-card-edited|open-question-Q901(-text)?|code-run-(card|command|confirm))$";
 
 // "Learn from this": the switch by finger, and what it leaves in the file.
 const kept = () => {
@@ -586,6 +586,118 @@ async function notes({ variant, say, film, has, waitFor, back }) {
   await need("send-card");
 }
 
+// An email: each part under the real keyboard, a wrong address, the send, a note in the subject, and once in text 18.
+async function email({ variant, say, film, has, waitFor, back, drag }) {
+  const BOX = "fretztoolsvietnam@gmail.com";
+  const box = "/tmp/lab-home/plugin-data/chatbridge-approve/mail/vn";
+  mkdirSync(box, { recursive: true });
+  writeFileSync(`${box}/box.json`, JSON.stringify({ address: BOX, kind: "gmail", signature: { text: "Ken Nguyen\nFretz Tools Vietnam\n+84 900 000 000" } }));
+  const thread = {
+    ...{ id: "19a2f0", from: "Mai Tran <mai.tran@example.com>", at: Math.floor(Date.now() / 1000) - 26 * 3600 },
+    text: "Dear Ken,\n\nCan you send me the new price list before the weekend? We also need to know when the crates leave.\n\nMai",
+  };
+  const FIVE = ["an.le@example.com", "warehouse.saigon@example.com", "bao.pham.accounting@long-company-name.example.com", "ken@example.com", "tuan@example.com"];
+  const SUBJECT = "Price list for January 2027, the two changes you asked for, and the packing notes for the crates";
+  const LETTER = "Hi Mai,\n\nThank you for your mail. The new price list for January is in the files, with the two changes you asked for.\n\nThe crates leave the dock on Friday, so they should be with you on Tuesday.\n\nBest,";
+  const askMail = async (subject, mail = {}, files = [], over = {}) => {
+    const made = await askSend([{ text: `Subject: ${subject}\n\n${LETTER}`, files }], {
+      ...{ v: 5, platform: "email", ref: "vn", chat_id: BOX, chat_name: null },
+      mail: { to: ["mai.tran@example.com"], cc: [], thread: null, ...mail },
+      ...over,
+    });
+    await sleep(2500);
+    if (!(await has("send-card"))) await tap("send-card-line");
+    await waitFor("send-card");
+    return made;
+  };
+  const lastSent = () => readFileSync("/tmp/fake-chat/sent.jsonl", "utf8").trim().split("\n").at(-1);
+  const need = async (testID, there = true) => {
+    if ((await has(testID)) !== there) throw new Error(`${testID} is ${there ? "not there" : "there"}`);
+  };
+  const enter = () => shell("input keyevent 66");
+
+  await askMail(SUBJECT, { cc: FIVE, thread }, [PDF, NOTES, SHEET]);
+  await film("y-email", async () => {
+    await say("y1-open");
+    await tap("send-card-edit-cc");
+    await say("y2-edit-cc");
+    await tap("edit-view-Cancel");
+    await tap("send-card-edit-to");
+    await say("y3-edit-to");
+    enter();
+    await type("mia@example");
+    await say("y4-second-address");
+    await tap("edit-view-Done");
+    await say("y5-wrong-address");
+    await tap("send-card-main");
+    await sleep(1500);
+    await need("send-card-main");
+    await tap("send-card-edit-to");
+    await type(".com");
+    await tap("edit-view-Done");
+    await say("y6-right-address");
+    await tap("send-card-edit-subject");
+    await say("y7-edit-subject");
+    await type(" now");
+    await tap("edit-view-Done");
+    await say("y8-subject-changed");
+    await drag("send-card-body", -260);
+    await say("y9-scrolled");
+    await tap("send-card-edit");
+    await say("y10-edit-text");
+    await type(" Ken");
+    await say("y11-typed");
+    await tap("edit-view-Done");
+    await drag("send-card-body", -400);
+    await say("y12-the-end");
+    await tap("send-card-main");
+    await sleep(4000);
+    await say("y13-sent");
+    console.log("sent:", lastSent());
+    if (!lastSent().includes("mia@example.com")) throw new Error("the new address did not go out");
+  });
+
+  await askMail("Price list for January");
+  await film("z-email-note", async () => {
+    await say("z1-plain");
+    await tap("send-card-add-cc");
+    await say("z2-add-cc");
+    await type("an.le@example.com");
+    await back();
+    await say("z3-keyboard-closed");
+    await tap("send-card-edit-subject");
+    await type(" {add the year}");
+    await say("z4-note-in-subject");
+    await tap("edit-view-Done");
+    await sleep(1500);
+    await say("z5-after");
+  });
+
+  await ask("setting", { uiBaseFontSize: 18 });
+  await launch();
+  await ask("go", { serverId, workspaceId: chats[manager] });
+  await sleep(5000);
+  await ask("skin", { skin: "off" });
+  shell("cmd uimode night no");
+  await sleep(3000);
+  await askMail(SUBJECT, { cc: FIVE, thread }, [PDF, NOTES, SHEET]);
+  await film("w-email-18", async () => {
+    await say("w1-open");
+    await tap("send-card-edit-subject");
+    await say("w2-edit-subject");
+    await tap("edit-view-Cancel");
+    await tap("send-card-edit-cc");
+    await say("w3-edit-cc");
+    await tap("edit-view-Cancel");
+    await drag("send-card-body", -300);
+    await say("w4-scrolled");
+    await drag("send-card-body", -300);
+    await tap("send-card-edit");
+    await say("w5-edit-text");
+    await tap("edit-view-Cancel");
+  });
+}
+
 let failed = false;
 for (const variant of variants) {
   manager = variant === "new" ? "Manager new" : "Manager";
@@ -660,6 +772,10 @@ for (const variant of variants) {
     for (const id of ids.splice(0)) await post("/withdraw", { profile: "personal", id }).catch(() => {});
     if (process.env.CASES === "learn") {
       await learn({ variant, say, film, has, waitFor, back });
+      continue;
+    }
+    if (process.env.CASES === "email") {
+      await email({ variant, say, film, has, waitFor, back, drag });
       continue;
     }
     if (process.env.CASES === "notes") {

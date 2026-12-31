@@ -1,8 +1,9 @@
 // What a send holds, and the fingerprints of it. Nothing here changes a record.
 import { blanksOf, splitBlanks } from "../shared/blanks";
 import { isUnclear, isUnsent, openNotes, type SendCard } from "../shared/approval";
+import { EMAIL, splitMail, type Mail } from "../shared/mail";
 import type { Note } from "../shared/notes";
-import { hashParts, type SendBinding } from "./digest";
+import { digestOf, hashParts, type SendBinding } from "./digest";
 import { filesOf, type SendMessage, type SendRecord } from "./store";
 
 /** Unambiguous for any strings in it. */
@@ -11,8 +12,16 @@ const hashOf = (value: unknown): string => hashParts([JSON.stringify(value)]);
 const outcome = (m: SendMessage) => ({ state: m.state, partsSent: m.msgIds.length });
 export const isUnsentMessage = (m: SendMessage): boolean => isUnsent(outcome(m));
 export const isUnclearMessage = (m: SendMessage): boolean => isUnclear(outcome(m));
-export const isEmpty = (m: SendMessage): boolean => m.text.trim() === "" && filesOf(m).length === 0;
+/** Its words. The subject of an email is not one of them. */
+const bodyOf = ({ text, mail }: Pick<SendMessage, "text" | "mail">): string => (mail ? (splitMail(text)?.body ?? "") : text);
+export const isEmpty = (m: Pick<SendMessage, "text" | "mail" | "attachments">): boolean => bodyOf(m).trim() === "" && filesOf(m).length === 0;
 export const keptOf = (r: SendRecord): SendMessage[] => r.messages.filter((m) => m.state !== "removed");
+
+const mailParts = ({ from, to, cc, thread, signature }: Mail) => [
+  ...[from, to, cc],
+  thread && [thread.id, thread.from, thread.at, thread.text],
+  signature && [signature.text],
+];
 
 /** What is asked for: the chat, and every message in order with its blanks and files. */
 export function contentDigest(r: SendRecord): string {
@@ -22,6 +31,7 @@ export function contentDigest(r: SendRecord): string {
     keptOf(r).map((m) => [
       ...[r.messages.indexOf(m), m.text, m.filled && [m.filled.template, Object.entries(m.filled.values).sort()]],
       filesOf(m).map((a) => [a.kind, a.name, a.sha256, a.later]),
+      ...(m.mail ? [mailParts(m.mail)] : []),
     ]),
   ]);
 }
@@ -45,10 +55,29 @@ export function yesDigest(r: SendRecord): string {
   return hashOf([contentDigest(r), planOf(r), r.agentId, r.attempts, r.messages.map((m) => m.state)]);
 }
 
-export function bindingOf(r: Pick<SendRecord, "platform" | "chatId">, m: SendMessage): SendBinding {
+/** What goes out besides the words and the files of an email. */
+export interface MailBinding {
+  from: string;
+  to: readonly string[];
+  cc: readonly string[];
+  /** The thread it answers in. */
+  thread: string | null;
+  /** The box adds his signature. */
+  signature: boolean;
+}
+export type Binding = SendBinding & { mail?: MailBinding };
+
+export const mailBinding = ({ from, to, cc, thread, signature }: Mail): MailBinding => ({ from, to, cc, thread: thread?.id ?? null, signature: signature !== null });
+
+/** Fingerprint of what one token is good for. */
+export function bindingDigest({ mail, ...rest }: Binding): string {
+  return mail ? hashOf([digestOf(rest), mail.from, mail.to, mail.cc, mail.thread, mail.signature]) : digestOf(rest);
+}
+
+export function bindingOf(r: Pick<SendRecord, "platform" | "chatId">, m: SendMessage): Binding {
   const marks = (kind: "image" | "file") =>
     filesOf(m).flatMap((a) => (a.kind === kind ? [{ name: a.name, sha256: a.sha256 ?? "" }] : []));
-  return { platform: r.platform, chatId: r.chatId, text: m.text, images: marks("image"), files: marks("file") };
+  return { platform: r.platform, chatId: r.chatId, text: m.text, images: marks("image"), files: marks("file"), ...(m.mail ? { mail: mailBinding(m.mail) } : {}) };
 }
 
 export function pathsOf(messages: readonly SendMessage[]): { images: string[]; files: string[] } {
@@ -57,8 +86,9 @@ export function pathsOf(messages: readonly SendMessage[]): { images: string[]; f
   return { images: paths("image"), files: paths("file") };
 }
 
-/** WhatsApp puts the text under the first picture; Zalo sends it as a message of its own. */
+/** WhatsApp puts the text under the first picture; Zalo sends it as a message of its own. An email is one thing. */
 export function partCount(platform: string, m: Pick<SendMessage, "text" | "attachments">): number {
+  if (platform === EMAIL) return 1;
   const files = filesOf(m);
   const captioned = platform === "wa" && files.some((a) => a.kind === "image");
   return files.length + (m.text.trim() !== "" && !captioned ? 1 : 0);
@@ -90,12 +120,12 @@ export const notesOf = (r: SendRecord, m: SendMessage): Note[] => openNotes(r.jo
 export function toCard(r: SendRecord): SendCard {
   return {
     ...{ id: r.id, platform: r.platform, chatName: r.chatName, chatId: r.chatId, profile: r.profile, agentId: r.agentId },
-    messages: r.messages.flatMap(({ text, originalText, beforeRewrite, asIs, filled, attachments, state, msgIds, parts }, index) =>
+    messages: r.messages.flatMap(({ text, mail, originalText, beforeRewrite, asIs, filled, attachments, state, msgIds, parts }, index) =>
       state === "removed"
         ? []
         : [
             {
-              ...{ index, text, agentText: originalText, beforeRewrite, asIs, filled, state, parts, partsSent: msgIds.length },
+              ...{ index, text, mail, agentText: originalText, beforeRewrite, asIs, filled, state, parts, partsSent: msgIds.length },
               attachments: attachments.flatMap(({ off, kind, name, size, path, sha256, later }, at) =>
                 off ? [] : [{ index: at, kind, name, size, path, sha256, later }],
               ),

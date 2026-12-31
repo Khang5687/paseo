@@ -12,8 +12,10 @@ import {
   type Refusal,
   type SendCard,
 } from "../shared/approval";
-import { applyChanges, checkJob, newRecord, type SendRequest, type Stage } from "./ask";
+import { subjectOf } from "../shared/mail";
+import { applyChanges, checkJob, checkMail, newRecord, type SendRequest, type Stage } from "./ask";
 import {
+  bindingDigest,
   bindingOf,
   contentDigest,
   gapsOf,
@@ -26,14 +28,15 @@ import {
   screenDigest,
   toCard,
   yesDigest,
+  type Binding,
 } from "./content";
 import type { Deliverer, DeliverJob, DeliverResult } from "./deliver";
-import { digestOf, hashFile, type SendBinding } from "./digest";
+import { hashFile } from "./digest";
 import { foreignWords, putIn, readFill, tooMuch, type FillRequest } from "./fill";
 import { noticeFor } from "./notices";
 import type { OwnerEdit } from "./owner-edits";
 import { REWRITE_MS, askForRewrite, dropNotice, keepBraces, notedOf, putHisWordsBack, readEdit, settleRewrite, takeEdit, type EditRequest } from "./rewrite";
-import { filesOf, isPngOrJpeg, isTooBigPicture, markOf, type Attachment, type SendMessage, type SendRecord, type SendStore } from "./store";
+import { filesOf, isPngOrJpeg, isTooBigPicture, markOf, tooMuchMail, type Attachment, type SendMessage, type SendRecord, type SendStore } from "./store";
 import { clockOf, dueAfter } from "./when";
 import type { YesBook } from "./yes";
 
@@ -102,6 +105,7 @@ export class Sends {
     return this.oneAtATime(async () => {
       this.sweep();
       checkJob(req);
+      checkMail(req);
       if ([...this.records.values()].filter((r) => isOpen(r.state)).length >= MAX_OPEN) {
         throw new Error(`${MAX_OPEN} sends are open already`);
       }
@@ -109,6 +113,8 @@ export class Sends {
       try {
         const stage: Stage = (...file) => this.store.stage(id, ...file);
         const record = newRecord(id, req, stage, this.options.terms(), this.options.now());
+        const [heavy] = record.messages.flatMap((m) => tooMuchMail(record.platform, m.attachments.map(({ size }) => size)) ?? []);
+        if (heavy !== undefined) throw new Error(`${heavy}. Send fewer files, or a link to them`);
         const same = this.sameOpenAsk(record);
         if (same) {
           this.store.remove(id);
@@ -162,7 +168,12 @@ export class Sends {
       await this.orAsBefore(record, () => {
         for (const { message, at, file } of staged) message.attachments[at] = { ...file, later: true };
         putIn(record, values);
-        for (const message of keptOf(record)) message.parts = partCount(record.platform, message);
+        for (const message of keptOf(record)) {
+          const heavy = tooMuchMail(record.platform, filesOf(message).map(({ size }) => size));
+          if (heavy !== null) throw new Error(`${heavy}. Make them smaller and run the fill again`);
+          if (message.mail && !subjectOf(message.text)) throw new Error("the subject of an email is one line, so a blank in it takes no line break. Run the fill again");
+          message.parts = partCount(record.platform, message);
+        }
         if (record.job) record.job.done = true;
         if (early && why.length === 0) this.approve(record, "holding", null);
         // One that ran out before says so already.
@@ -413,10 +424,10 @@ export class Sends {
    * Spends a token. True only once, only for exactly what the yes covered, and only after the fact is
    * on disk: a crash right after can then never look like "not sent".
    */
-  consume(token: string, sending: SendBinding): boolean {
+  consume(token: string, sending: Binding): boolean {
     const entry = this.tokens.get(token);
     this.tokens.delete(token);
-    if (!entry || entry.expires <= this.options.now() || entry.digest !== digestOf(sending)) return false;
+    if (!entry || entry.expires <= this.options.now() || entry.digest !== bindingDigest(sending)) return false;
     const record = this.records.get(entry.id);
     const attempt = record?.messages.find((m) => m.state === "sending")?.attempt;
     if (!record || !attempt || attempt.n !== entry.attempt || attempt.consumedAt !== null) return false;
@@ -514,10 +525,11 @@ export class Sends {
     }
     this.next.set(record.id, rest);
     const token = randomBytes(32).toString("hex");
+    const binding = bindingOf(record, message);
     this.tokens.set(token, {
       id: record.id,
       attempt: n,
-      digest: digestOf(bindingOf(record, message)),
+      digest: bindingDigest(binding),
       expires: now + this.options.tokenTtlMs,
     });
     const job: DeliverJob = {
@@ -530,6 +542,7 @@ export class Sends {
       text: message.text,
       ...pathsOf([message]),
       to_check: pathsOf(going),
+      ...(binding.mail ? { mail: binding.mail } : {}),
     };
     let run: ReturnType<Deliverer["run"]>;
     try {
@@ -694,6 +707,11 @@ export class Sends {
     const big = newer.find(({ file }) => file.later && file.kind === "image" && isTooBigPicture(record.platform, file.from));
     if (big) {
       throw new Error(`${big.file.name} changed after your yes and is over 16 MB now, too big for a WhatsApp picture. The card still has what you saw`);
+    }
+    for (const message of unsentOf(record)) {
+      const now = message.attachments.map((file) => (file.off ? null : newer.some((one) => one.file === file) ? (markOf(file.from)?.size ?? null) : file.size));
+      const heavy = tooMuchMail(record.platform, now);
+      if (heavy !== null) throw new Error(`${heavy}, since one changed after your yes. The card still has what you saw`);
     }
     for (const { message, at, file } of newer) {
       const copy = this.store.stage(record.id, record.messages.indexOf(message), at, file.kind, file.from);

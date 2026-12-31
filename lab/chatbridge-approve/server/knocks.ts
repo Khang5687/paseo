@@ -1,4 +1,5 @@
 import type { SendCard } from "../shared/approval";
+import { headline } from "../shared/mail";
 import { platformName } from "./notices";
 import type { Sends } from "./sends";
 import { clockOf, dueAfter } from "./when";
@@ -12,7 +13,7 @@ export interface Knock {
 
 /** The first words, enough to know which message it is. */
 function firstWords(card: SendCard): string {
-  const text = card.messages.map((m) => m.text.replace(/\s+/g, " ").trim()).find((words) => words !== "");
+  const text = card.messages.map((m) => headline(m).replace(/\s+/g, " ").trim()).find((words) => words !== "");
   const names = card.messages.flatMap((m) => m.attachments.map((a) => a.name));
   if (!text) return names.join(", ");
   return [...text].length > 90 ? `${[...text].slice(0, 90).join("")}…` : text;
@@ -24,11 +25,11 @@ const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.s
 function knockFor(card: SendCard, now: number): Knock | null {
   const count = card.messages.length;
   const [what, was, waits, goes] =
-    count === 1 ? ["Message", "was", "waits", "It goes"] : [`${count} messages`, "were", "wait", "They go"];
+    count === 1 ? [card.messages[0]?.mail ? "Email" : "Message", "was", "waits", "It goes"] : [`${count} messages`, "were", "wait", "They go"];
   const name = card.chatName === "self" ? "you" : (card.chatName ?? card.chatId);
   const to = `${what} to ${name}`;
   const say = (why: string, title: string, ...body: string[]) => ({
-    ...{ title, body: [`${platformName(card.platform)}.`, ...body].filter(Boolean).join(" "), key: `${card.id}:${why}` },
+    ...{ title, body: [card.messages[0]?.mail ? "" : `${platformName(card.platform)}.`, ...body].filter(Boolean).join(" "), key: `${card.id}:${why}` },
     // The card is there too. A tap on the notification opens it and does nothing else.
     open: { type: "screen", screenId: "sends", params: { id: card.id } } as const,
   });

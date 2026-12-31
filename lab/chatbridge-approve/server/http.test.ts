@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { ChatDeliverer } from "./deliver";
 import { startServer } from "./http";
+import { Mailboxes } from "./mailboxes";
 import { Sends } from "./sends";
 import { SendStore, type SendRecord } from "./store";
 import { DEFAULT_TERMS } from "../shared/settings";
@@ -50,7 +51,7 @@ beforeEach(async () => {
     uptime: () => performance.now(),
     keepEdit: () => {},
   });
-  server = await startServer(sends, 0);
+  server = await startServer(sends, 0, new Mailboxes(join(root, "mail")));
   process.env.TEST_PORT = String(server.port);
 });
 afterEach(async () => {

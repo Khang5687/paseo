@@ -17,6 +17,7 @@ import {
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { cardState, jobTerms, messageState } from "../shared/approval";
+import { EMAIL, MAIL_FILES_MAX_BYTES, mailOf } from "../shared/mail";
 import { hashFile } from "./digest";
 
 const attachment = z.object({
@@ -38,8 +39,10 @@ const attachment = z.object({
 export type Attachment = z.infer<typeof attachment>;
 
 const sendMessage = z.object({
-  /** What goes out. Before the job is done it can hold blanks. */
+  /** What goes out. Before the job is done it can hold blanks. An email starts with its subject line. */
   text: z.string(),
+  /** Set for an email. */
+  mail: mailOf.nullable().default(null),
   /** What the agent wrote, when the owner changed it. With the blanks filled in once its job is done. */
   originalText: z.string().nullable(),
   /** The owner's words with his notes, while the agent's edit stands in their place. Older records have none of these three. */
@@ -208,6 +211,14 @@ export const WA_IMAGE_MAX_BYTES = 16 * 1024 * 1024;
 /** WhatsApp takes bigger files, but no bigger picture. */
 export function isTooBigPicture(platform: string, path: string): boolean {
   return platform === "wa" && statSync(path).size > WA_IMAGE_MAX_BYTES;
+}
+
+/** Why the files of an email do not fit in one. Null when they do, and for every other send. */
+export function tooMuchMail(platform: string, sizes: readonly (number | null)[]): string | null {
+  const all = sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0);
+  if (platform !== EMAIL || all <= MAIL_FILES_MAX_BYTES) return null;
+  // Rounded up, so it never says that 25.0 MB is over 25 MB.
+  return `the files are ${(Math.ceil(all / 100_000) / 10).toFixed(1)} MB together, and an email holds at most ${MAIL_FILES_MAX_BYTES / 1_000_000} MB`;
 }
 
 /** On disk before it returns, whole or not at all. */

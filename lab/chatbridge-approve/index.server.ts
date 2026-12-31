@@ -1,9 +1,11 @@
 import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { isOwner, type Caller } from "./server/caller";
 import { ChatDeliverer, chatBinary } from "./server/deliver";
 import { startServer } from "./server/http";
 import { Knocks } from "./server/knocks";
+import { Mailboxes } from "./server/mailboxes";
 import { NoticeRunner } from "./server/notices";
 import { EditBook, OWNER_EDITS } from "./server/owner-edits";
 import { Sends } from "./server/sends";
@@ -55,7 +57,8 @@ export default function contribute(server: PluginServerContext) {
   settings.read().then(useTerms, (err: unknown) => console.error("chatbridge approval: settings not read", err));
 
   const edits = new EditBook(OWNER_EDITS);
-  const sends = new Sends(store, new YesBook(server.dataDir), new ChatDeliverer(chatBinary()), {
+  const mailDir = join(server.dataDir, "mail");
+  const sends = new Sends(store, new YesBook(server.dataDir), new ChatDeliverer(chatBinary(), { CHATBRIDGE_MAIL_DIR: mailDir }), {
     tokenTtlMs: TEN_MINUTES,
     keepMs: 7 * ONE_DAY,
     terms: () => terms,
@@ -138,7 +141,7 @@ export default function contribute(server: PluginServerContext) {
   };
   async function listen(): Promise<Awaited<ReturnType<typeof startServer>> | null> {
     try {
-      const open = await startServer(sends, port);
+      const open = await startServer(sends, port, new Mailboxes(mailDir));
       console.log(`chatbridge approval listening on 127.0.0.1:${open.port}`);
       if (!stopped) {
         ticking = setInterval(tick, TICK_MS);
@@ -154,7 +157,7 @@ export default function contribute(server: PluginServerContext) {
       console.error(`chatbridge approval could not listen on 127.0.0.1:${port}`, err);
       server.notifications
         .send({
-          title: "No WhatsApp or Zalo message can go out",
+          title: "No WhatsApp, Zalo or email message can go out",
           body: `Another program holds port ${port} on this machine. Scheduled messages wait too, until it is free.`,
           key: "chatbridge-port",
         })

@@ -1,5 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { MAX_ADDRESSES, mailOf } from "./mail";
 import { notesIn, type Note } from "./notes";
 
 const MINUTE = 60 * 1000;
@@ -64,7 +65,10 @@ export type MessageState = z.infer<typeof messageState>;
 const cardMessage = z.object({
   /** Its place in the ask. Stays the same when another one is removed. */
   index: z.number(),
+  /** Of an email: its subject line, an empty line, then its words. */
   text: z.string(),
+  /** Set for an email, which is always alone on its card. */
+  mail: mailOf.nullable(),
   /** What the agent wrote, when the host holds his words in their place. */
   agentText: z.string().nullable(),
   /** His words with the notes in them, once the agent's edit stands in their place. Until his next yes. */
@@ -182,6 +186,9 @@ const change = z.object({
   text: z.string().max(65_000).nullable(),
   /** The files he took off, by `index`. */
   without: z.array(z.number().int().min(0)).optional(),
+  /** Whom an email goes to, when he changed it. */
+  to: z.array(z.string()).max(MAX_ADDRESSES).optional(),
+  cc: z.array(z.string()).max(MAX_ADDRESSES).optional(),
 });
 export type Change = z.infer<typeof change>;
 
@@ -209,7 +216,7 @@ export const decideInput = z.strictObject({
 });
 export type DecideInput = z.infer<typeof decideInput>;
 
-/** `gaps`: a blank or a file is still open. `notes`: his words hold a note to the agent. `no-agent`: no chat asked for it. */
+/** `gaps`: a blank or a file is still open. `notes`: his words hold a note to the agent. `no-agent`: no chat asked for it. `mail`: an email without a subject or a good address. */
 export const refusal = z.enum([
   "gone",
   "changed",
@@ -217,6 +224,7 @@ export const refusal = z.enum([
   "confirm-old",
   "confirm-again",
   "empty",
+  "mail",
   "gaps",
   "notes",
   "no-agent",

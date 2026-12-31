@@ -1,6 +1,7 @@
 import { DONE_LINE_MS, OLD_AFTER_MS, OWN_CHAT, isUnclear, openNotes, type CardMessage, type SendCard } from "../shared/approval";
 import { blanksOf, splitBlanks } from "../shared/blanks";
 import { changedWords } from "../shared/changed-words";
+import { EMAIL } from "../shared/mail";
 import type { Note } from "../shared/notes";
 import type { Mark } from "./review-parts";
 import { whenText } from "./times";
@@ -9,7 +10,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-export const APP_NAMES: Record<string, string> = { wa: "WhatsApp", zalo: "Zalo" };
+export const APP_NAMES: Record<string, string> = { wa: "WhatsApp", zalo: "Zalo", [EMAIL]: "Email" };
 
 export function appName(card: SendCard): string {
   return APP_NAMES[card.platform] ?? card.platform;
@@ -72,11 +73,12 @@ export function lineText(card: SendCard, now: number): string {
   const to = chatName(card);
   const count = card.messages.length;
   const out = sentCount(card);
+  const one = card.platform === EMAIL ? "email" : "message";
   switch (card.state) {
     case "waiting":
-      return count > 1 ? `${count} messages to ${to} wait` : `Message to ${to} waits`;
+      return count > 1 ? `${count} messages to ${to} wait` : `${capital(one)} to ${to} waits`;
     case "rewriting":
-      return `The agent edits the ${count > 1 ? "messages" : "message"} to ${to}`;
+      return `The agent edits the ${count > 1 ? "messages" : one} to ${to}`;
     case "armed":
       return `Goes out when done, to ${to}`;
     case "holding":
@@ -88,9 +90,9 @@ export function lineText(card: SendCard, now: number): string {
     case "failed":
       if (card.messages.some(isPartly)) return `Only part went out to ${to}`;
       if (out > 0) return `${out} of ${count} messages went out to ${to}`;
-      return count > 1 ? `${count} messages to ${to} did not go out` : `Message to ${to} did not go out`;
+      return count > 1 ? `${count} messages to ${to} did not go out` : `${capital(one)} to ${to} did not go out`;
     case "unknown":
-      return count > 1 ? `Did ${unclearName(card)} to ${to} go out?` : `Did the message to ${to} go out?`;
+      return count > 1 ? `Did ${unclearName(card)} to ${to} go out?` : `Did the ${one} to ${to} go out?`;
     case "declined":
     case "withdrawn":
       return `Not sent to ${to}`;
@@ -105,7 +107,8 @@ export function problemText(card: SendCard): string | null {
   const count = card.messages.length;
   if (card.state === "unknown" && (count === 1 || card.messages.some(isUnclear))) {
     const it = count > 1 ? `${capital(unclearName(card))} of ${count}` : "It";
-    return `${it} may have gone out. Look in ${appName(card)} before you send it again.${reason}`;
+    const where = card.platform === EMAIL ? `the Sent folder of ${card.chatId}` : appName(card);
+    return `${it} may have gone out. Look in ${where} before you send it again.${reason}`;
   }
   if (card.state === "waiting") return card.error && sentence(card.error);
   if (card.state !== "failed" && card.state !== "unknown") return null;
@@ -177,8 +180,26 @@ export function stretchesOf(card: SendCard, message: CardMessage, edited?: strin
   return [...notes.flatMap(({ start, text }, at): Stretch[] => [...between(notes[at - 1]?.end ?? 0, start), { text, as: "note" }]), ...between(notes.at(-1)?.end ?? 0)];
 }
 
+export type Shown = Stretch | { text: string; as: "new" };
+
+/** The subject and the words of an email, each with its marks. */
+export function mailParts(words: readonly Shown[]): Record<"subject" | "body", Shown[]> {
+  const parts: Record<"subject" | "body", Shown[]> = { subject: [], body: [] };
+  let inBody = false;
+  words.forEach(({ text: whole, as }, index) => {
+    const text = index === 0 ? whole.replace(/^Subject: ?/, "") : whole;
+    const end = inBody ? -1 : text.indexOf("\n");
+    if (end < 0) return parts[inBody ? "body" : "subject"].push({ text, as });
+    parts.subject.push({ text: text.slice(0, end), as });
+    parts.body.push({ text: text.slice(end + 2), as });
+    inBody = true;
+  });
+  const cut = (part: Shown[]) => part.filter(({ text }) => text !== "");
+  return { subject: cut(parts.subject), body: cut(parts.body) };
+}
+
 /** Those stretches, and in the agent's edit after his notes the words that are new in it. */
-export function shownWords(card: SendCard, message: CardMessage, edited?: string): (Stretch | { text: string; as: "new" })[] {
+export function shownWords(card: SendCard, message: CardMessage, edited?: string): Shown[] {
   const stretches = stretchesOf(card, message, edited);
   if (edited !== undefined || message.beforeRewrite === null) return stretches;
   const pieces = changedWords(message.beforeRewrite, message.text).filter(({ kind }) => kind !== "old");
@@ -198,7 +219,7 @@ export function shownWords(card: SendCard, message: CardMessage, edited?: string
     const from = at;
     at += stretch.text.length + (stretch.as === "blank" ? 2 : 0);
     if (stretch.as !== "plain") return [stretch];
-    const cut: (Stretch | { text: string; as: "new" })[] = [];
+    const cut: Shown[] = [];
     let done = from;
     for (const part of added) {
       const [start, stop] = [Math.max(part.start, from), Math.min(part.end, at)];

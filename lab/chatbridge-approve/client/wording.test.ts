@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CardMessage, SendCard } from "../shared/approval";
-import { asItIsText, notesOf, openBlanks, shownWords } from "./wording";
+import { asItIsText, mailParts, notesOf, openBlanks, shownWords } from "./wording";
 
 const message = (over: Partial<CardMessage> = {}): CardMessage => ({
-  ...{ index: 0, text: "Total {total}.", agentText: null, beforeRewrite: null, asIs: false, filled: null, attachments: [] },
+  ...{ index: 0, text: "Total {total}.", mail: null, agentText: null, beforeRewrite: null, asIs: false, filled: null, attachments: [] },
   ...{ state: "waiting", parts: 1, partsSent: 0, error: null },
   ...over,
 });
@@ -41,4 +41,17 @@ test("one yes for a note as it stands says when it goes out, and how old the ask
   const asked = (askedAt: number, when: string) => asItIsText(card({ askedAt, messages: [noted] }), notesOf(card(), noted), when, now);
   assert.equal(asked(now, "when the job is done"), "Send it when the job is done, with {b}, as it stands? The agent will not see it.");
   assert.match(asked(now - 48 * 3600_000, "now"), /^Asked 2 days ago\. Send it now, with/);
+});
+
+test("the subject and the words of an email keep their own marks", () => {
+  const parts = (...args: Parameters<typeof shownWords>) => {
+    const { subject, body } = mailParts(shownWords(...args));
+    return [subject, body].map((part) => part.map(({ text, as }) => (as === "plain" ? text : `[${as}: ${text}]`)).join(""));
+  };
+  const mail = message({ text: "Subject: Offer {total}\n\nHi Mai\n\nBye" });
+  assert.deepEqual(parts(card({ job }), mail), ["Offer [blank: total]", "Hi Mai\n\nBye"]);
+  assert.deepEqual(parts(card({ job }), mail, "Subject: {shorter\n\nHi {thank her} Mai"), ["[note: {shorter]", "Hi [note: {thank her}] Mai"]);
+  const edited = message({ text: "Subject: Offer now\n\nDear Mai", beforeRewrite: "Subject: Offer {when}\n\nHi Mai", agentText: "Subject: Offer\n\nHi Mai" });
+  assert.deepEqual(parts(card(), edited), ["Offer [new: now]", "[new: Dear] Mai"]);
+  assert.deepEqual(parts(card(), message({ text: "Subject: Only files" })), ["Only files", ""]);
 });
