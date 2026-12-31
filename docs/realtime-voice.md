@@ -201,13 +201,25 @@ Check route: `mistral/realtime-stt.test.ts`. Live: run `MistralRealtimeSTT` from
 
 ## Word files
 
-The owner's names and terms live in plain text files, so speech-to-text and cleanup learn them without a restart. Format and locations for users: `public-docs/voice.md` "Word files". Code: `speech/voice-terms.ts` (read, merge) and `speech/voice-term-candidates.ts`.
+The owner's names and terms live in plain text files, so speech-to-text and cleanup learn them without a restart. Format and locations for users: `public-docs/voice.md` "Word files". Code: `speech/voice-terms.ts` (read, merge) and `speech/voice-term-candidates.ts` ([edits of dictated text](#edits-of-dictated-text)).
 
 - **Per chat, not per start.** The chat's folder picks the project file. Dictation loads before its first audio goes out; voice mode loads at voice on and again at each speech start, and a segment's socket takes the list as it opens, so an edit can take one more utterance to apply. A draft with no chat yet reads the shared file only.
 - **Order decides what survives the limits**: `over`, the project file, the shared file, then the built-in list and the site's `keyterms`. A `!word` removes that word from all of them except `over`. Scribe gets one list for live and recording, cut to 100 terms: past 100 the recording request is billed at least 20 s. Scribe also refuses a whole request over one term longer than 50 characters or 5 words or with `<>{}[]\`, so such a term is skipped.
 - **Misheard forms go to cleanup only.** No provider takes heard-to-right pairs. The cleanup prompt gets a `MISHEARD` line with just the pairs whose heard form is in that transcript, and the model judges from the sentence: many heard forms are everyday words, so a blind replace would wreck them. With cleanup off, pairs do nothing.
-- **Candidates, never auto-added.** A message sent within 10 minutes of a message-box dictation in the same chat is compared with the dictated text. Up to 3 swapped words that look like names (not a number, path, URL or everyday word) append `{at, agentId, cwd, heard, sent, project}` to `$PASEO_HOME/voice-terms/candidates.jsonl`, and write `terms.candidate` in the voice trace. Never the whole message.
 - **The trace.** `voice.on`, `dictation.start` and `stt.final` carry `termsCount` (keyterms the provider was told; 0 for local speech) and `termsFiles` (paths).
+
+### Edits of dictated text
+
+Capture only, to improve speech-to-text: a review outside Paseo picks what to use, and nothing is added to a word file by itself. When the owner sends a message to a chat that got message-box dictations since its last message (each within 10 minutes of the next, the last within 10 minutes of the send), their joined text is compared with the sent one, and one line goes to `voice-edits/<YYYY-MM-DD>.jsonl` beside the [voice trace](#voice-trace) folder (`~/.local/state/paseo/voice-edits/`):
+
+`{at, agentId, cwd, project, model, cleaned, runs: [{heard, sent, before, after}]}`
+
+- `model` is the speech-to-text model of the last dictation, or the provider's name when it has none. `cleaned` says word cleanup changed what was heard, so `heard` is the box's text, not the raw words.
+- A run is words swapped, removed (`sent: ""`) or added inside the dictation (`heard: ""`), with up to six words of the sent message on each side. Case and punctuation changes are not runs.
+- Words only typed before or after the dictation are not runs. Where a swap touches either end, the sent words closest in letters to the heard ones are the swap and the rest counts as typed, so it shows only as context.
+- A message that keeps less than half of the dictated words writes `rewrite: true, heardWords, keptWords` in place of `runs`, with no text.
+- A run that puts a `!word` in the message is left out. Files older than 14 days are deleted at the next write. **Keep turn audio** off (`features.voiceMode.traceAudio: false`), the voice trace's only off switch, stops the capture.
+- The voice trace gets `terms.edit {runs: n}`, never the words. A spoken draft saved when voice goes off is not compared.
 
 ## Word cleanup
 

@@ -13,6 +13,7 @@ import type {
   StreamingTranscriptionSession,
 } from "../speech/speech-provider.js";
 import { describeSttError } from "../speech/providers/cloud/fallback-stt.js";
+import type { Dictation } from "../speech/voice-term-candidates.js";
 import { NO_VOICE_TERMS, voiceTermsTraceFields, type VoiceTerms } from "../speech/voice-terms.js";
 import { toResolver, type Resolvable } from "../speech/provider-resolver.js";
 import { DEFAULT_SILENCE_PEAK_THRESHOLD, pcm16lePeakAbs } from "../speech/audio.js";
@@ -216,7 +217,7 @@ export class DictationStreamManager {
   private readonly cleanup: DictationCleanup | undefined;
   private readonly wholeRecording: (() => boolean) | undefined;
   private readonly loadTerms: ((agentId: string | null) => Promise<VoiceTerms>) | undefined;
-  private readonly onFinal: ((agentId: string, text: string) => void) | undefined;
+  private readonly onFinal: ((agentId: string, dictation: Dictation) => void) | undefined;
   private readonly streams = new Map<string, DictationStreamState>();
 
   constructor(params: {
@@ -239,7 +240,7 @@ export class DictationStreamManager {
     /** The words speech-to-text should expect in this chat (`speech/voice-terms.ts`). */
     loadTerms?: (agentId: string | null) => Promise<VoiceTerms>;
     /** The text a chat's message box was given. */
-    onFinal?: (agentId: string, text: string) => void;
+    onFinal?: (agentId: string, dictation: Dictation) => void;
   }) {
     this.onIdle = params.onIdle;
     this.cleanup = params.cleanup;
@@ -1127,10 +1128,12 @@ export class DictationStreamManager {
     const debugRecordingPath = await this.maybePersistDictationStreamAudio(dictationId);
     if (this.streams.get(dictationId) !== state) return;
     const liveModel = state.sttProvider === state.liveProvider ? state.liveModel : undefined;
+    const provider = recordingText === null ? state.sttProvider : state.liveProvider;
+    const model = recordingText === null ? liveModel : recording?.model;
     state.trace.event("stt.final", {
       text: heard,
-      provider: recordingText === null ? state.sttProvider : state.liveProvider,
-      model: recordingText === null ? liveModel : recording?.model,
+      provider,
+      model,
       ...(recordingText === null ? {} : { liveText }),
       audioMs: Math.round(audioSeconds * 1000),
       waitMs: state.finishRequestedAt === null ? null : Date.now() - state.finishRequestedAt,
@@ -1145,7 +1148,9 @@ export class DictationStreamManager {
       text = await this.cleanup.clean(text, state.agentId, state.trace);
       if (this.streams.get(dictationId) !== state) return;
     }
-    this.deliverFinal(state, text, debugRecordingPath);
+    // A provider with no model name is told apart by its own.
+    const dictation = { text, model: model ?? provider, cleaned: text !== heard };
+    this.deliverFinal(state, dictation, debugRecordingPath);
     this.cleanupDictationStream(dictationId);
   }
 
@@ -1155,11 +1160,12 @@ export class DictationStreamManager {
 
   private deliverFinal(
     state: DictationStreamState,
-    text: string,
+    dictation: Dictation,
     debugRecordingPath: string | null,
   ): void {
     const { dictationId, agentId } = state;
-    if (text && agentId) this.onFinal?.(agentId, text);
+    const { text } = dictation;
+    if (text && agentId) this.onFinal?.(agentId, dictation);
     this.emit({
       type: "dictation_stream_final",
       payload: {

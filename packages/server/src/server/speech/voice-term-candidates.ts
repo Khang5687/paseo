@@ -1,91 +1,33 @@
-// New words for the word files (`voice-terms.ts`), taken from the owner's own fixes: a dictation
-// lands in the message box, the owner swaps a name, and sends. The swapped words, never the
-// message, are appended to `$PASEO_HOME/voice-terms/candidates.jsonl` for a review. Nothing is
-// added to a word file here.
+// What the owner changed in dictated text, to improve speech-to-text: a dictation lands in the
+// message box, the owner fixes it, and sends. Every changed run of words, with a few words around
+// it, is appended to `<state>/voice-edits/<YYYY-MM-DD>.jsonl` next to the voice trace, one line a
+// send, for a review outside Paseo. Nothing is added to a word file here, and nothing leaves the
+// machine.
 
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type pino from "pino";
 
-import { VoiceTrace, type VoiceTraceStore } from "../session/voice/voice-trace.js";
+import {
+  resolveVoiceTraceDir,
+  VOICE_TRACE_KEEP_DAYS,
+  VoiceTrace,
+  voiceTraceDay,
+  type VoiceTraceStore,
+} from "../session/voice/voice-trace.js";
 import type { VoiceTerms, VoiceTermsStore } from "./voice-terms.js";
 
 /** A message sent later than this after a dictation is not read as its correction. */
 const DICTATION_KEPT_MS = 10 * 60_000;
-/** More swapped words than this is a rewrite. */
-const MAX_SWAPPED_WORDS = 3;
 /** Cells of the word diff; past them the two texts are not compared. */
 const MAX_DIFF_CELLS = 1_000_000;
+const CONTEXT_WORDS = 6;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 
-// Everyday words: a swap to one of these is a rewording, not a name speech-to-text got wrong.
-const COMMON_WORDS = new Set(
-  `a about above across act add after again against ago agree ah all allow almost alone along
-already also alright although always am among an and another answer any anyone anything app are
-area around as ask at away back bad be because become been before begin behind being believe
-below best better between big bit black both box branch break bring bug build but button buy by
-call came can cancel card care carry case cause change chat check child choose city clean clear
-click close code come commit company complete config continue copy correct cost could count
-course cover create cut daily data date day deal dear decide deep delete did different do doc
-does done door down draft draw drive drop during each early easy eat edit eight either else end
-enough enter error even evening ever every everyone everything exactly example expect face fact
-fail fall family far fast feel few field figure file fill final find fine finish first fit five
-fix folder follow food for force form forward found four free friend from front full fun further
-future game gave general get girl give go goes gone good got great green ground group grow guess
-had half hand happen happy hard has have he head hear heard help her here hers herself hey hi
-hide high him himself his hold home hope hour house how however huge human hundred i idea if
-important in include information inside instead interest into is issue it item its itself job
-join just keep kept key kid kind knew know land large last late later lead learn least leave
-left less let letter level lie life light like likely line link list listen little live local
-log long look lose lot love low machine made main major make man many map mark matter may maybe
-me mean measure meet member men merge message middle might mind mine minute miss mode model
-moment money month more morning most mother mouth move movie much music must my myself name near
-nearly need never new news next nice night nine no none nor north not note nothing now number
-of off offer office often oh ok okay old on once one only onto open or order other others our
-ours out outside over own page pair paper parent part party pass past pay people per perhaps
-person phone photo pick picture piece place plan play please point poor possible post power pr
-present press pretty price probably problem process product program project pull push put
-quality question quick quickly quiet quite rate rather reach read ready real really reason
-receive record red release remain remember remove repeat replace reply report request require
-rest result return review right rise road rock role room rule run safe said same save saw say
-school screen search season second see seem seen sell send sense sent serve server service set
-seven several shall she short should show side sign simple simply since sing sir sister sit
-site six size sleep slow small so social some someone something sometimes son soon sorry sort
-sound source south space speak special spend stand star start state stay step still stop store
-story street strong study stuff subject such suddenly suggest summer sun support sure surface
-system table take talk tap task teach team tell ten term test text than thank thanks that the
-their theirs them themselves then there these they thing think third this those though thought
-thousand three through throughout thus time tiny to today together told tomorrow tonight too
-took tool top total touch toward town trade tree trial trip trouble true try turn twelve twenty
-two type uh um under understand unit until up update upon us use used user usually value various
-version very video view visit voice wait walk wall want war watch water way we wear week weight
-well went were west what whatever when where whether which while white who whole whom whose why
-wide wife will win window wish with within without woman women wonder wood word work world
-worry would write wrong wrote yeah year yellow yes yesterday yet you young your yours yourself`
-    .split(/\s+/)
-    .filter(Boolean),
-);
-
-function isCommonWord(word: string): boolean {
-  const base = word.replace(/(n['’]t|['’](s|re|ve|ll|d|m))$/, "");
-  return [
-    word,
-    base,
-    base.replace(/s$/, ""),
-    base.replace(/es$/, ""),
-    base.replace(/ies$/, "y"),
-    base.replace(/d$/, ""),
-    base.replace(/ed$/, ""),
-    base.replace(/ing$/, ""),
-    base.replace(/ing$/, "e"),
-    base.replace(/ly$/, ""),
-  ].some((form) => COMMON_WORDS.has(form));
-}
-
-/** A name or odd word: not a number, path, URL, flag, identifier or everyday word. */
-function isNameLike(word: string): boolean {
-  if (!/\p{L}/u.test(word) || /^[\p{N}\p{Sc}]/u.test(word)) return false;
-  if (/[\\/@_=<>|`]|^[-.~]|\.\p{L}/u.test(word)) return false;
-  return !isCommonWord(word.toLowerCase());
+/** `voice-edits` beside the voice trace folder. */
+export function resolveVoiceEditsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(dirname(resolveVoiceTraceDir(env)), "voice-edits");
 }
 
 interface Word {
@@ -103,6 +45,9 @@ function toWords(text: string): Word[] {
 }
 
 interface Swap {
+  /** Where the run starts in the dictated and in the sent words. */
+  heardAt: number;
+  sentAt: number;
   heard: Word[];
   sent: Word[];
 }
@@ -131,7 +76,7 @@ function diffWords(heard: Word[], sent: Word[]): { runs: Swap[]; kept: number } 
       continue;
     }
     if (!run) {
-      run = { heard: [], sent: [] };
+      run = { heardAt: i, sentAt: j, heard: [], sent: [] };
       runs.push(run);
     }
     const dropHeard =
@@ -144,52 +89,129 @@ function diffWords(heard: Word[], sent: Word[]): { runs: Swap[]; kept: number } 
 }
 
 /**
- * The names the owner put in place of what was heard: up to `MAX_SWAPPED_WORDS` words, in a
- * message that otherwise keeps at least half of the dictation.
+ * How many of an edge run's sent words took the place of its heard words, counted from the
+ * dictation's side; the rest was typed before or after the dictation. The count whose letters
+ * are closest to the heard ones wins. Words left out still show in the context.
  */
-export function findNameSwaps(
-  heardText: string,
-  sentText: string,
-): Array<{ heard: string; sent: string }> {
-  if (heardText === sentText) return [];
-  const heard = toWords(heardText);
-  const sent = toWords(sentText);
-  if ((heard.length + 1) * (sent.length + 1) > MAX_DIFF_CELLS) return [];
-  const { runs, kept } = diffWords(heard, sent);
-  if (kept * 2 < heard.length) return [];
-  // Words only added or only removed are not swaps.
-  const swaps = runs.filter((run) => run.heard.length > 0 && run.sent.length > 0);
-  const swapped = swaps.reduce((total, run) => total + run.heard.length, 0);
-  if (swapped > MAX_SWAPPED_WORDS) return [];
-  return swaps
-    .filter(
-      (run) =>
-        run.sent.length <= MAX_SWAPPED_WORDS && run.sent.every((word) => isNameLike(word.text)),
-    )
-    .map((run) => ({
-      heard: run.heard.map((word) => word.text).join(" "),
-      sent: run.sent.map((word) => word.text).join(" "),
-    }));
+function replacingCount(heard: Word[], sent: Word[], fromEnd: boolean): number {
+  const letters = (words: Word[]) => {
+    const chars = Array.from(words.map((word) => word.key).join(""));
+    return fromEnd ? chars.toReversed() : chars;
+  };
+  const target = letters(heard);
+  // One row of the edit distance to `target`, carried over the sent letters a word at a time.
+  const row = Uint32Array.from({ length: target.length + 1 }, (_, index) => index);
+  let length = 0;
+  let count = 0;
+  let best = Number.POSITIVE_INFINITY;
+  for (let taken = 1; taken <= sent.length; taken++) {
+    for (const char of letters([sent[fromEnd ? sent.length - taken : taken - 1]])) {
+      let diagonal = row[0];
+      row[0] = ++length;
+      for (let i = 1; i <= target.length; i++) {
+        const above = row[i];
+        row[i] = Math.min(above + 1, row[i - 1] + 1, diagonal + (target[i - 1] === char ? 0 : 1));
+        diagonal = above;
+      }
+    }
+    if (row[target.length] < best) {
+      best = row[target.length];
+      count = taken;
+    }
+    // Longer only adds letters that no heard letter is left for.
+    if (length - target.length >= best) break;
+  }
+  return count;
 }
 
-/** The daemon's word files and the candidates for them. One per daemon. */
+export interface DictationEdit {
+  heard: string;
+  sent: string;
+  /** Up to `CONTEXT_WORDS` words of the sent message on each side. */
+  before: string;
+  after: string;
+}
+
+export type DictationDiff =
+  | { rewrite: true; heardWords: number; keptWords: number }
+  | { rewrite: false; runs: DictationEdit[] };
+
+function joinWords(words: Word[]): string {
+  return words.map((word) => word.text).join(" ");
+}
+
+/**
+ * What changed between the dictated text and the sent message: words swapped, removed, or added
+ * inside the dictation. Words only typed before or after it are not edits of it. A message that
+ * keeps less than half of the dictated words is a rewrite.
+ */
+export function findDictationEdits(heardText: string, sentText: string): DictationDiff {
+  const none: DictationDiff = { rewrite: false, runs: [] };
+  if (heardText === sentText) return none;
+  const heard = toWords(heardText);
+  const sent = toWords(sentText);
+  if ((heard.length + 1) * (sent.length + 1) > MAX_DIFF_CELLS) return none;
+  const { runs, kept } = diffWords(heard, sent);
+  if (kept * 2 < heard.length) return { rewrite: true, heardWords: heard.length, keptWords: kept };
+  const edits: DictationEdit[] = [];
+  for (const run of runs) {
+    const atStart = run.heardAt === 0;
+    const atEnd = run.heardAt + run.heard.length === heard.length;
+    let from = run.sentAt;
+    let to = run.sentAt + run.sent.length;
+    if (run.heard.length === 0) {
+      if (atStart || atEnd) continue;
+    } else if (run.sent.length > 0 && atEnd) {
+      to = from + replacingCount(run.heard, run.sent, false);
+    } else if (run.sent.length > 0 && atStart) {
+      from = to - replacingCount(run.heard, run.sent, true);
+    }
+    edits.push({
+      heard: joinWords(run.heard),
+      sent: joinWords(sent.slice(from, to)),
+      before: joinWords(sent.slice(Math.max(0, from - CONTEXT_WORDS), from)),
+      after: joinWords(sent.slice(to, to + CONTEXT_WORDS)),
+    });
+  }
+  return { rewrite: false, runs: edits };
+}
+
+/** A `!word` of the chat's word files is in what was sent in place. */
+function isBlocked(sent: string, blocked: ReadonlySet<string>): boolean {
+  const phrase = ` ${sent.toLowerCase()} `;
+  return [...blocked].some((word) => phrase.includes(` ${word} `));
+}
+
+export interface Dictation {
+  /** The text the message box got. */
+  text: string;
+  /** The speech-to-text model that heard it. */
+  model: string;
+  /** Word cleanup changed what speech-to-text heard. */
+  cleaned: boolean;
+}
+
+/** The daemon's word files and the owner's edits of dictated text. One per daemon. */
 export class VoiceTermsService {
-  private readonly lastDictation = new Map<string, { text: string; at: number }>();
+  /** Each chat's dictations since its last message. */
+  private readonly dictations = new Map<string, Array<Dictation & { at: number }>>();
   private readonly store: VoiceTermsStore;
-  private readonly file: string;
+  private readonly editsDir: string;
   private readonly trace: VoiceTraceStore | undefined;
   private readonly logger: pino.Logger;
   private readonly now: () => number;
 
   constructor(options: {
     store: VoiceTermsStore;
-    paseoHome: string;
+    /** Where the edit files go (`resolveVoiceEditsDir`). */
+    editsDir: string;
+    /** Its off switch (`features.voiceMode.traceAudio`) stops the capture too. */
     trace?: VoiceTraceStore;
     logger: pino.Logger;
     now?: () => number;
   }) {
     this.store = options.store;
-    this.file = join(options.paseoHome, "voice-terms", "candidates.jsonl");
+    this.editsDir = options.editsDir;
     this.trace = options.trace;
     this.logger = options.logger;
     this.now = options.now ?? Date.now;
@@ -199,9 +221,16 @@ export class VoiceTermsService {
     return this.store.load(cwd);
   }
 
-  /** The text a message-box dictation gave the chat's box. */
-  noteDictation(agentId: string, text: string): void {
-    this.lastDictation.set(agentId, { text, at: this.now() });
+  /** A message-box dictation gave the chat's box this text. */
+  noteDictation(agentId: string, dictation: Dictation): void {
+    const at = this.now();
+    let pending = this.dictations.get(agentId);
+    // Dictations left unsent for that long were dropped by the owner.
+    if (!pending || at - pending[pending.length - 1].at > DICTATION_KEPT_MS) {
+      pending = [];
+      this.dictations.set(agentId, pending);
+    }
+    pending.push({ ...dictation, at });
   }
 
   /** The owner sent a message to the chat. Never throws. */
@@ -210,28 +239,50 @@ export class VoiceTermsService {
     sentText: string,
     readCwd: () => Promise<string | null>,
   ): Promise<void> {
-    const dictation = this.lastDictation.get(agentId);
-    if (!dictation) return;
-    this.lastDictation.delete(agentId);
-    if (this.now() - dictation.at > DICTATION_KEPT_MS) return;
+    const pending = this.dictations.get(agentId);
+    if (!pending) return;
+    this.dictations.delete(agentId);
+    const last = pending[pending.length - 1];
+    if (this.now() - last.at > DICTATION_KEPT_MS) return;
+    if (this.trace?.audioEnabled() === false) return;
     try {
-      const swaps = findNameSwaps(dictation.text, sentText);
-      if (swaps.length === 0) return;
+      const diff = findDictationEdits(pending.map(({ text }) => text).join(" "), sentText);
+      if (!diff.rewrite && diff.runs.length === 0) return;
       const cwd = await readCwd();
       const { blocked, projectRoot } = await this.store.load(cwd);
-      const trace = new VoiceTrace(this.trace, () => agentId);
-      const lines: string[] = [];
-      for (const { heard, sent } of swaps) {
-        if (blocked.has(sent.toLowerCase())) continue;
-        trace.event("terms.candidate", { heard, sent });
-        const at = new Date(this.now()).toISOString();
-        lines.push(`${JSON.stringify({ at, agentId, cwd, heard, sent, project: projectRoot })}\n`);
+      let changes: object = diff;
+      if (!diff.rewrite) {
+        const runs = diff.runs.filter((run) => !isBlocked(run.sent, blocked));
+        if (runs.length === 0) return;
+        new VoiceTrace(this.trace, () => agentId).event("terms.edit", { runs: runs.length });
+        changes = { runs };
       }
-      if (lines.length === 0) return;
-      await mkdir(dirname(this.file), { recursive: true });
-      await appendFile(this.file, lines.join(""));
+      const at = new Date(this.now());
+      await this.append(at, {
+        at: at.toISOString(),
+        agentId,
+        cwd,
+        project: projectRoot,
+        model: last.model,
+        cleaned: pending.some((dictation) => dictation.cleaned),
+        ...changes,
+      });
     } catch (error) {
-      this.logger.warn({ err: error, agentId }, "Could not note a voice word candidate");
+      this.logger.warn({ err: error, agentId }, "Could not note the edits of a dictation");
+    }
+  }
+
+  /** Adds a line to the day's file and deletes the files past the voice trace's keep window. */
+  private async append(at: Date, line: object): Promise<void> {
+    await mkdir(this.editsDir, { recursive: true });
+    const file = join(this.editsDir, `${voiceTraceDay(at)}.jsonl`);
+    await appendFile(file, `${JSON.stringify(line)}\n`);
+    const keptFrom = new Date(at.getTime() - (VOICE_TRACE_KEEP_DAYS - 1) * DAY_MS);
+    const oldestKept = `${voiceTraceDay(keptFrom)}.jsonl`;
+    for (const name of await readdir(this.editsDir)) {
+      if (DAY_FILE.test(name) && name < oldestKept) {
+        await rm(join(this.editsDir, name), { force: true });
+      }
     }
   }
 }

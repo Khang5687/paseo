@@ -3147,7 +3147,7 @@ describe("VoiceSession word files", () => {
     const logger = pino({ level: "silent" });
     const terms = new VoiceTermsService({
       store: new VoiceTermsStore({ settings: () => undefined, logger, homeDir: home }),
-      paseoHome: home,
+      editsDir: path.join(home, "voice-edits"),
       logger,
     });
     const cleaned: VoiceCleanupContext[] = [];
