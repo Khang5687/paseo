@@ -92,7 +92,7 @@ function buildChatHistoryAttachment(input: {
   };
 }
 
-function buildForkDraftSetup(agent: ForkAgentSource): WorkspaceDraftTabSetup | undefined {
+export function buildForkDraftSetup(agent: ForkAgentSource): WorkspaceDraftTabSetup | undefined {
   if (!agent.provider) {
     return undefined;
   }

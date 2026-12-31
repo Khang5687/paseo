@@ -8,6 +8,7 @@ import { I18nextProvider } from "react-i18next";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
 import { page } from "vitest/browser";
 import { SheetSearchDock } from "@/components/mobile-model-page";
 import type { ToastApi } from "@/components/toast-host";
@@ -23,6 +24,7 @@ import { CommandCenterProvider, useCommandCenterContributions } from "@/command-
 import { ComposerKeyboardScopeProvider } from "@/composer/keyboard-scope";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { providersSnapshotQueryKey } from "@/data/providers-snapshot";
+import { clearLiveAgentMutationsForServer, setLiveAgentModel } from "@/composer/agent-mutations";
 import { createTestIdleAgent } from "@/test/agent";
 import { createConnectedHostClient } from "@/test/connected-host";
 import { seedSessionHosts } from "@/test/seed-session";
@@ -538,6 +540,191 @@ const DRAFT_MODE_OPTIONS = [{ id: "default", label: "Default", description: "" }
 const DRAFT_THINKING_OPTIONS = [{ id: "high", label: "High" }];
 const EMPTY_DRAFT_OPTIONS = {};
 const SELECT_PROVIDER_AND_MODEL = () => true;
+
+describe("the model a live agent names", () => {
+  const serverId = "srv-real-model";
+  const agentId = "agent-1";
+  const workspace = workspaceRef(serverId, "ws-1");
+  const OPUS = "anthropic/claude-opus-5-6";
+  const DEVSTRAL = "mistral/devstral-medium-latest";
+  const LISTED = [
+    { provider: "omp", id: OPUS, label: "Opus 5.6", isDefault: true },
+    { provider: "omp", id: "openai/gpt-6.1", label: "GPT-6.1" },
+  ];
+  const setAgentModel = vi.fn();
+
+  afterEach(() => {
+    act(() => {
+      clearLiveAgentMutationsForServer(serverId);
+      useSessionStore.getState().clearSession(serverId);
+    });
+    setAgentModel.mockReset();
+  });
+
+  function liveAgent(chosen: string, running: string): Agent {
+    return {
+      ...createTestIdleAgent({
+        serverId,
+        id: agentId,
+        workspaceId: workspace.workspaceId,
+        title: agentId,
+        cwd: "/repo",
+        model: chosen,
+        runtimeInfo: { provider: "omp", sessionId: "s-1", model: running },
+      }),
+      provider: "omp",
+    };
+  }
+
+  function setAgent(agent: Agent) {
+    useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
+  }
+
+  async function mountAgent(input: {
+    chosen: string;
+    running: string;
+    entry?: Partial<ProviderSnapshotEntry>;
+  }) {
+    await page.viewport(820, 1180);
+    const client = createConnectedHostClient({
+      serverId,
+      features: { providersSnapshot: true },
+      answers: { setAgentModel },
+    });
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, client);
+    store.updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: null,
+      version: null,
+      features: { providersSnapshot: true },
+    });
+    setAgent(liveAgent(input.chosen, input.running));
+    const driver = createSwitchDriver(workspace);
+    mount(
+      <driver.Provider>
+        <CommandCenterProvider>
+          <ComposerKeyboardScopeProvider isPaneFocused isActiveComposer isCommandCenterTarget>
+            <AgentControls serverId={serverId} agentId={agentId} isCompactLayout />
+          </ComposerKeyboardScopeProvider>
+        </CommandCenterProvider>
+      </driver.Provider>,
+    );
+    await act(async () => {
+      queryClient!.setQueryData(providersSnapshotQueryKey(serverId, "/repo"), {
+        entries: [
+          {
+            provider: "omp",
+            label: "OMP",
+            enabled: true,
+            status: "ready",
+            models: LISTED,
+            ...input.entry,
+          },
+        ],
+        generatedAt: "2026-12-01T12:00:00.000Z",
+        requestId: "req-1",
+      });
+      // The list reaches the button a task later; until then the button names models from their ids.
+      await nextPaint();
+      await nextPaint();
+    });
+    requireTestId("combined-model-selector");
+  }
+
+  async function openSheet() {
+    act(() => requireTestId("combined-model-selector").click());
+    await vi.waitFor(() => requireTestId("agent-controls-model"));
+  }
+
+  it("shows the unlisted model that answers, marks it, and says whom it stands in for", async () => {
+    await mountAgent({ chosen: OPUS, running: DEVSTRAL });
+
+    expect(shownText("combined-model-selector-model-label")).toBe("Devstral Medium");
+    const trigger = requireTestId("combined-model-selector");
+    expect(trigger.querySelector('[data-testid="model-stand-in-mark"]')).not.toBeNull();
+    expect(trigger.getAttribute("aria-label")).toContain("Standing in for Opus 5.6");
+
+    await openSheet();
+    expect(requireTestId("agent-controls-model").textContent).toContain("Devstral Medium");
+    expect(requireTestId("model-stand-in-line").textContent).toBe("Standing in for Opus 5.6");
+  });
+
+  it("has no mark while the chosen model answers", async () => {
+    await mountAgent({ chosen: OPUS, running: OPUS });
+
+    expect(shownText("combined-model-selector-model-label")).toBe("Opus 5.6");
+    expect(queryTestId("model-stand-in-mark")).toBeNull();
+    await openSheet();
+    expect(queryTestId("model-stand-in-line")).toBeNull();
+  });
+
+  it("keeps the running name when the provider's list failed", async () => {
+    await mountAgent({
+      chosen: OPUS,
+      running: DEVSTRAL,
+      entry: { status: "error", error: "No route", models: undefined },
+    });
+
+    expect(shownText("combined-model-selector-model-label")).toBe("Devstral Medium");
+  });
+
+  it("lists a chosen model the provider lacks as unusable, and a tap does not pick it", async () => {
+    const gone = "anthropic/claude-fable-5-2";
+    await mountAgent({ chosen: gone, running: DEVSTRAL });
+    await openSheet();
+    act(() =>
+      requireTestId("agent-controls-model").querySelector<HTMLElement>('[role="button"]')?.click(),
+    );
+    const row = await vi.waitFor(() => requireTestId(`model-row-omp-${gone}`));
+
+    expect(row.textContent).toContain("Fable 5.2");
+    expect(row.textContent).toContain("Can't be used right now");
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    act(() => row.click());
+    await nextPaint();
+    expect(setAgentModel).not.toHaveBeenCalled();
+    expect(queryTestId(`model-row-omp-${gone}`)).not.toBeNull();
+  });
+
+  it("lists an unlisted chosen model as the normal selected row while it answers", async () => {
+    const own = "acme/house-1";
+    await mountAgent({ chosen: own, running: `${own}-20261101` });
+    expect(shownText("combined-model-selector-model-label")).toBe("House 1");
+    expect(queryTestId("model-stand-in-mark")).toBeNull();
+    await openSheet();
+    act(() =>
+      requireTestId("agent-controls-model").querySelector<HTMLElement>('[role="button"]')?.click(),
+    );
+    const row = await vi.waitFor(() => requireTestId(`model-row-omp-${own}`));
+
+    expect(row.textContent).toContain("House 1");
+    expect(row.textContent).not.toContain("Can't be used right now");
+    expect(row.getAttribute("aria-disabled")).not.toBe("true");
+    expect(row.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("shows a picked model at once and keeps it until the host reports it", async () => {
+    const { promise, resolve: applied } = Promise.withResolvers<void>();
+    setAgentModel.mockReturnValue(promise);
+    const standIn = "openai/gpt-6.1";
+    await mountAgent({ chosen: OPUS, running: standIn });
+    expect(shownText("combined-model-selector-model-label")).toBe("GPT-6.1");
+
+    // Back to the chosen model: only the running one tells whether the host has switched.
+    act(() => void setLiveAgentModel({ serverId, agentId, modelId: OPUS }));
+    expect(shownText("combined-model-selector-model-label")).toBe("Opus 5.6");
+    expect(queryTestId("model-stand-in-mark")).toBeNull();
+
+    await act(async () => applied());
+    act(() => setAgent({ ...liveAgent(OPUS, standIn), updatedAt: new Date() }));
+    expect(shownText("combined-model-selector-model-label")).toBe("Opus 5.6");
+
+    act(() => setAgent(liveAgent(OPUS, OPUS)));
+    expect(shownText("combined-model-selector-model-label")).toBe("Opus 5.6");
+    expect(queryTestId("model-stand-in-mark")).toBeNull();
+  });
+});
 
 describe("lazy AgentSettingsDrawer and compact AgentControls", () => {
   afterEach(() => {

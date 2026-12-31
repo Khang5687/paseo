@@ -21,6 +21,7 @@ import {
 } from "@/components/mobile-model-page";
 import { MOBILE_MODEL_PAGE_KEYBOARD_KEYS } from "@/components/mobile-model-page-view";
 import { SettingsCard, SettingsDetailRow } from "@/components/settings";
+import { StandInLine } from "@/components/stand-in-mark";
 import type { ContextBridge } from "@/components/ui/isolated-bottom-sheet-modal";
 import type { KeyboardInputEvent } from "@/keyboard";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
@@ -50,6 +51,8 @@ export interface AgentSettingsDrawerProps {
   selectedProvider: string;
   selectedModel: string;
   selectedModelLabel: string;
+  /** The chosen model, while the selected one answers in its place. */
+  standingInFor?: string | null;
   canSwitchProvider: boolean;
   serverId: string | null;
   disabled: boolean;
@@ -81,6 +84,7 @@ export function AgentSettingsDrawer({
   selectedProvider,
   selectedModel,
   selectedModelLabel,
+  standingInFor = null,
   canSwitchProvider,
   serverId,
   disabled,
@@ -304,6 +308,7 @@ export function AgentSettingsDrawer({
           selectedProvider={selectedProvider}
           serverId={serverId}
           selectedModelLabel={selectedModelLabel}
+          standingInFor={standingInFor}
           disabled={disabled}
           onOpenModel={openModel}
         />
@@ -320,6 +325,7 @@ export function AgentSettingsDrawer({
       selectedModelLabel,
       selectedProvider,
       serverId,
+      standingInFor,
       toggleProfiles,
     ],
   );
@@ -392,12 +398,14 @@ function AgentSheetTopCard({
   selectedProvider,
   serverId,
   selectedModelLabel,
+  standingInFor,
   disabled,
   onOpenModel,
 }: {
   selectedProvider: string;
   serverId: string | null;
   selectedModelLabel: string;
+  standingInFor: string | null;
   disabled: boolean;
   onOpenModel: () => void;
 }) {
@@ -421,6 +429,11 @@ function AgentSheetTopCard({
         accessibilityLabel={t("modelSelector.selectedModel", { model: selectedModelLabel })}
         testID="agent-controls-model"
       />
+      {standingInFor ? (
+        <View style={styles.standInLine}>
+          <StandInLine standingInFor={standingInFor} />
+        </View>
+      ) : null}
     </SettingsCard>
   );
 }
@@ -466,6 +479,9 @@ function SelectSearchDock({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  standInLine: {
+    paddingHorizontal: theme.spacing[4],
+  },
   sheetBody: {
     paddingHorizontal: 0,
     paddingTop: 0,

@@ -37,7 +37,19 @@ describe("buildAgentFactsLine", () => {
     );
   });
 
-  it("shows the raw model id before the catalog has loaded", () => {
+  it("names the model that answers and the chosen one it stands in for", () => {
+    expect(
+      buildAgentFactsLine({
+        ...base,
+        runtimeModelId: "mistral/devstral-medium-latest",
+        configuredModelId: "claude-fable-5-1",
+        runtimeThinkingOptionId: null,
+        contextWindowUsedTokens: null,
+      }),
+    ).toBe("Devstral Medium · Standing in for Fable 5.1 · Bypass permissions");
+  });
+
+  it("names the model from its id before the catalog has loaded", () => {
     expect(
       buildAgentFactsLine({
         ...base,
@@ -50,7 +62,7 @@ describe("buildAgentFactsLine", () => {
         contextWindowUsedTokens: null,
         contextWindowMaxTokens: null,
       }),
-    ).toBe("gpt-6.1-sol · Medium");
+    ).toBe("GPT-6.1 Sol · Medium");
   });
 
   it("falls back to the provider's first mode until the agent reports one", () => {

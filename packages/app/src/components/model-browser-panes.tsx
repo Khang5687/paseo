@@ -73,6 +73,7 @@ import { useCurrentOverlayLayer } from "@/lib/overlay-root";
 import type { ModelFoldKind } from "@/provider-selection/model-curation";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import { useProviderSettingsStore } from "@/stores/provider-settings-store";
+import { STAND_IN_LINE_HEIGHT, StandInLine } from "@/components/stand-in-mark";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 
 const TWO_PANE_WIDTH = 560;
@@ -112,6 +113,8 @@ export interface DesktopModelPickerProps extends ModelPickerActions {
   providers: ProviderSelectorProvider[];
   selectedProvider: string;
   selectedModel: string;
+  /** The chosen model, while the selected one answers in its place. */
+  standingInFor?: string | null;
   profiles: AgentProfilePicker | null;
   serverId: string | null;
   /** The keyboard action that opened the picker; it closes it too. */
@@ -131,6 +134,7 @@ export function DesktopModelPicker({
   providers,
   selectedProvider,
   selectedModel,
+  standingInFor = null,
   profiles,
   serverId,
   toggleActionId,
@@ -169,13 +173,14 @@ export function DesktopModelPicker({
       desktopPlacement={desktopPlacement}
       desktopMinWidth={layout === "twoPane" ? TWO_PANE_WIDTH : SINGLE_PANE_WIDTH}
       desktopLockWidth
-      desktopFixedHeight={height}
+      desktopFixedHeight={standingInFor ? height + STAND_IN_LINE_HEIGHT + 1 : height}
       desktopChildrenScrollEnabled={false}
       keyboard={keyboard}
     >
       <KeyboardToggleClose actionId={toggleActionId} onClose={close} />
       <ModelPickerBody
         input={input}
+        standingInFor={standingInFor}
         pickerHeight={height}
         serverId={serverId}
         keyboardHandlerRef={keyboardHandlerRef}
@@ -188,12 +193,14 @@ export function DesktopModelPicker({
 /** Mounted only while the popover is open, so every open starts from the current selection. */
 function ModelPickerBody({
   input,
+  standingInFor,
   pickerHeight,
   serverId,
   keyboardHandlerRef,
   ...actions
 }: ModelPickerActions & {
   input: ModelPickerInput<AgentProfilePickerRow>;
+  standingInFor: string | null;
   pickerHeight: number;
   serverId: string | null;
   keyboardHandlerRef: RefObject<KeyboardHandler | null>;
@@ -352,6 +359,11 @@ function ModelPickerBody({
   return (
     <View style={styles.root} testID="model-picker">
       <InlineHeaderView header={header} />
+      {standingInFor ? (
+        <View style={styles.standInLine}>
+          <StandInLine standingInFor={standingInFor} />
+        </View>
+      ) : null}
       {body}
     </View>
   );
@@ -1009,6 +1021,11 @@ export function ModelPickerItemRow({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  standInLine: {
+    paddingHorizontal: theme.spacing[3],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
   root: {
     flex: 1,
     minHeight: 0,

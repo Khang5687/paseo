@@ -478,6 +478,7 @@ export const ko: TranslationResources = {
     },
     model: {
       unknown: "알 수 없는 모델",
+      standingInFor: "{{model}} 대신 사용 중",
     },
     features: {
       title: "기능",
@@ -2605,6 +2606,7 @@ export const ko: TranslationResources = {
     allModels: "모든 모델 ({{count}})",
     olderTag: "이전",
     allModelsTag: "모든 모델",
+    cannotBeUsedNow: "지금은 사용할 수 없음",
   },
   providerCatalog: {
     title: "프로바이더 추가",

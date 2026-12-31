@@ -9,6 +9,7 @@ import { ComboboxTrigger } from "@/components/ui/combobox-trigger";
 import { TailEllipsisText } from "@/components/ui/tail-ellipsis-text";
 import { useProviderIcon } from "@/components/provider-icons";
 import { useSelectedModelLabels } from "@/components/model-browser";
+import { StandInMark } from "@/components/stand-in-mark";
 import { ComposerToolbarGlyph } from "@/composer/agent-controls/glyph";
 import { resolveModelTriggerLabels } from "@/composer/agent-controls/layout";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
@@ -21,7 +22,7 @@ import {
 import { getAgentControlHintKey, shortModelLabel } from "./utils";
 import { useCombinedMeasuredWidthSelection, useMeasuredWidth } from "@/hooks/use-measured-width";
 import { readCurrentViewportSnapshot } from "@/shell-layout/viewport-context";
-import { DEFAULT_CONTENT_MAX_WIDTH } from "@/styles/theme";
+import { DEFAULT_CONTENT_MAX_WIDTH, ICON_SIZE } from "@/styles/theme";
 import { LRUCache } from "@/utils/lru-cache";
 import { useShortcutKeys } from "@/keyboard";
 import { useKeyboardToggle } from "@/hooks/use-keyboard-toggle";
@@ -45,6 +46,8 @@ export interface CompactModelSheetShellProps {
   selectedProvider: string;
   triggerLabel: string;
   selectedModelLabel: string;
+  /** The chosen model, while the selected one answers in its place. */
+  standingInFor?: string | null;
   thinkingLabel: string | null;
   effortKeys: ReturnType<typeof useShortcutKeys>;
   onOpen?: () => void;
@@ -78,6 +81,7 @@ export function CompactModelSheetShell({
   selectedProvider,
   triggerLabel,
   selectedModelLabel,
+  standingInFor = null,
   thinkingLabel,
   effortKeys,
   onOpen,
@@ -126,6 +130,7 @@ export function CompactModelSheetShell({
       <ModelSheetTrigger
         ModelIcon={hasSelectedProvider ? ModelIcon : null}
         modelLabel={shortModelLabel(triggerLabel)}
+        standingIn={standingInFor !== null}
         thinkingLabel={thinkingLabel}
         glyphs={glyphs}
         iconOnly={!showLabels && hasSelectedProvider}
@@ -133,7 +138,9 @@ export function CompactModelSheetShell({
         disabled={disabled}
         onPress={toggle}
         accessibilityLabel={t("modelSelector.selectedModel", {
-          model: selectedModelLabel,
+          model: standingInFor
+            ? `${selectedModelLabel}, ${t("agentControls.model.standingInFor", { model: standingInFor })}`
+            : selectedModelLabel,
         })}
         effortKeys={effortKeys}
       />
@@ -303,6 +310,8 @@ export interface ModelSheetTriggerProps {
   /** The selected provider's glyph, or null before a provider is selected. */
   ModelIcon: ReturnType<typeof useProviderIcon> | null;
   modelLabel: string;
+  /** Another model than the chosen one answers. */
+  standingIn?: boolean;
   thinkingLabel: string | null;
   glyphs: ToolbarGlyphs;
   iconOnly: boolean;
@@ -331,12 +340,15 @@ function estimateModelTriggerFrameWidth(viewportWidth: number): number {
 
 function estimateModelTriggerFullWidth(input: {
   hasIcon: boolean;
+  standingIn: boolean;
   iconSize: number;
   modelLabel: string;
   thinkingLabel: string;
   fontScale: number;
 }): number {
-  const iconChrome = input.hasIcon ? input.iconSize + 8 : 0;
+  const iconChrome =
+    (input.hasIcon ? input.iconSize + 8 : 0) +
+    (input.standingIn ? ICON_SIZE.sm + MODEL_TRIGGER_LABEL_GAP : 0);
   const chars = input.modelLabel.length + input.thinkingLabel.length;
   return (
     MODEL_TRIGGER_BASE_PADDING +
@@ -349,6 +361,7 @@ function estimateModelTriggerFullWidth(input: {
 function resolveModelTriggerWidthSeeds(input: {
   iconOnly: boolean;
   hasIcon: boolean;
+  standingIn: boolean;
   iconSize: number;
   modelLabel: string;
   thinkingLabel: string | null;
@@ -366,11 +379,12 @@ function resolveModelTriggerWidthSeeds(input: {
   if (input.iconOnly || input.thinkingLabel === null) {
     return { frameKey, initialFrameWidth, measurerKey: undefined, initialFullWidth: null };
   }
-  const measurerKey = `${Math.round(fontScale * 100)}:${input.hasIcon ? 1 : 0}:${input.iconSize}:${input.modelLabel}\0${input.thinkingLabel}`;
+  const measurerKey = `${Math.round(fontScale * 100)}:${input.hasIcon ? 1 : 0}${input.standingIn ? 1 : 0}:${input.iconSize}:${input.modelLabel}\0${input.thinkingLabel}`;
   const initialFullWidth =
     rememberedTriggerFullWidths.peek(measurerKey) ??
     estimateModelTriggerFullWidth({
       hasIcon: input.hasIcon,
+      standingIn: input.standingIn,
       iconSize: input.iconSize,
       modelLabel: input.modelLabel,
       thinkingLabel: input.thinkingLabel,
@@ -382,6 +396,7 @@ function resolveModelTriggerWidthSeeds(input: {
 export function ModelSheetTrigger({
   ModelIcon,
   modelLabel,
+  standingIn = false,
   thinkingLabel,
   glyphs,
   iconOnly,
@@ -409,6 +424,7 @@ export function ModelSheetTrigger({
     resolveModelTriggerWidthSeeds({
       iconOnly,
       hasIcon: ModelIcon !== null,
+      standingIn,
       iconSize: glyph.size,
       modelLabel,
       thinkingLabel,
@@ -449,12 +465,12 @@ export function ModelSheetTrigger({
   const triggerStyle = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType) => [
       styles.trigger,
-      iconOnly && styles.triggerIconOnly,
+      iconOnly && !standingIn && styles.triggerIconOnly,
       hovered && styles.triggerHovered,
       (pressed || isOpen) && styles.triggerPressed,
       disabled && styles.triggerDisabled,
     ],
-    [disabled, iconOnly, isOpen],
+    [disabled, iconOnly, isOpen, standingIn],
   );
 
   const trigger = (
@@ -480,6 +496,7 @@ export function ModelSheetTrigger({
         ) : null}
         {!iconOnly ? (
           <View style={styles.triggerLabels}>
+            {standingIn ? <StandInMark /> : null}
             <TailEllipsisText
               text={modelLabel}
               style={styles.triggerText}
@@ -497,6 +514,7 @@ export function ModelSheetTrigger({
             ) : null}
           </View>
         ) : null}
+        {iconOnly && standingIn ? <StandInMark /> : null}
       </ComboboxTrigger>
       {!iconOnly && thinkingLabel ? (
         <View
@@ -510,6 +528,7 @@ export function ModelSheetTrigger({
         >
           {ModelIcon ? <ComposerToolbarGlyph role={glyphRole}>{null}</ComposerToolbarGlyph> : null}
           <View style={styles.triggerLabels}>
+            {standingIn ? <StandInMark /> : null}
             <Text style={[styles.triggerText, styles.triggerMeasuredText]} numberOfLines={1}>
               {modelLabel}
             </Text>

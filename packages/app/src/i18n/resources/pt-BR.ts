@@ -480,6 +480,7 @@ export const ptBR: TranslationResources = {
     },
     model: {
       unknown: "Modelo desconhecido",
+      standingInFor: "No lugar de {{model}}",
     },
     features: {
       title: "Recursos",
@@ -2602,6 +2603,7 @@ export const ptBR: TranslationResources = {
     allModels: "Todos os modelos ({{count}})",
     olderTag: "Anterior",
     allModelsTag: "Todos os modelos",
+    cannotBeUsedNow: "Não pode ser usado agora",
   },
   providerCatalog: {
     title: "Adicionar provedor",

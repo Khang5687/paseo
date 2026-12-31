@@ -482,6 +482,7 @@ export const ja: TranslationResources = {
     },
     model: {
       unknown: "不明なモデル",
+      standingInFor: "{{model}} の代わりに使用中",
     },
     features: {
       title: "機能",
@@ -2602,6 +2603,7 @@ export const ja: TranslationResources = {
     allModels: "すべてのモデル ({{count}})",
     olderTag: "以前",
     allModelsTag: "すべてのモデル",
+    cannotBeUsedNow: "現在は使用できません",
   },
   providerCatalog: {
     title: "プロバイダーを追加",

@@ -13,7 +13,82 @@ import {
   resolveEffectiveComposerModeId,
   resolveSelectedModelLabel,
   resolveSubmissionReadiness,
+  withChosenModel,
 } from "./provider-selection";
+
+describe("withChosenModel", () => {
+  const entry: ProviderSnapshotEntry = {
+    provider: "omp",
+    label: "OMP",
+    status: "ready",
+    enabled: true,
+    models: [
+      { provider: "omp", id: "mistral/devstral-medium-latest", label: "Devstral Medium" },
+      { provider: "omp", id: "openai/gpt-6.1", label: "GPT-6.1", isSelectable: false },
+    ],
+  };
+
+  function rowsFor(
+    snapshot: ProviderSnapshotEntry,
+    chosenModelId: string | null,
+    runningModelId: string | null = null,
+  ) {
+    const providers = withChosenModel(
+      [buildSelectorProvider(snapshot)],
+      snapshot,
+      chosenModelId,
+      runningModelId,
+    );
+    const selection = providers[0].modelSelection;
+    return selection.kind === "models"
+      ? selection.rows.map((row) => [row.modelLabel, row.unavailable ? row.description : null])
+      : selection.kind;
+  }
+
+  it.each([
+    ["no model has answered", null],
+    ["another model answers", "mistral/devstral-medium-latest"],
+  ])("keeps the chosen model in the list and says it can't be used when %s", (_name, running) => {
+    expect(rowsFor(entry, "anthropic/claude-opus-5-6", running)).toEqual([
+      ["Opus 5.6", "Can't be used right now"],
+      ["Devstral Medium", null],
+    ]);
+  });
+
+  it.each(["anthropic/claude-opus-5-6", "anthropic/claude-opus-5-6-20261101"])(
+    "lists the chosen model as a normal row while it answers as %s",
+    (running) => {
+      expect(rowsFor(entry, "anthropic/claude-opus-5-6", running)).toEqual([
+        ["Opus 5.6", null],
+        ["Devstral Medium", null],
+      ]);
+    },
+  );
+
+  it.each([
+    ["is in the list", "mistral/devstral-medium-latest"],
+    ["is in the list under a longer id", "devstral-medium"],
+    ["is hidden from new picks", "openai/gpt-6.1"],
+    ["is the provider's default", "default"],
+    ["was never chosen", null],
+  ])("adds nothing when the model %s", (_name, chosenModelId) => {
+    expect(rowsFor(entry, chosenModelId)).toEqual([["Devstral Medium", null]]);
+  });
+
+  it.each([
+    ["loading", { status: "loading" }, "loading"],
+    ["failed", { status: "error", error: "No route" }, "error"],
+    ["refreshing with the old models", { status: "loading", models: entry.models }, null],
+    ["empty", { models: [] }, null],
+  ] as const)("does not judge a model by a list that is %s", (_name, overrides, kind) => {
+    const rows = rowsFor(
+      { ...entry, models: undefined, ...overrides } as ProviderSnapshotEntry,
+      "anthropic/claude-opus-5-6",
+    );
+    expect(JSON.stringify(rows)).not.toContain("Can't be used right now");
+    if (kind) expect(rows).toBe(kind);
+  });
+});
 
 describe("combined model selector data", () => {
   it("shows a disconnected error for unfinished catalogs while keeping known models", () => {
