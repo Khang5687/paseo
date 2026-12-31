@@ -1408,8 +1408,9 @@ test("email: change it, send it, and the agent hears it", async ({ page }) => {
     await card.getByTestId("send-card-edit-subject").click();
     await input.fill("Price list {add the month}");
     await expect(done).toContainText("Let agent edit");
+    // A window of another size draws the card anew, with his words kept.
     await shootEverywhere(page, "mail-9-note");
-    await done.click();
+    await card.getByTestId("send-card-main").click();
     await expect(card).toHaveCount(0);
 
     await askMail(agent.agentId, "Price list for this month");
