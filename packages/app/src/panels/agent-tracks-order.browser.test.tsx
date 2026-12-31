@@ -30,6 +30,7 @@ vi.mock("@/agent-queue", async (importOriginal) => {
     status: "ready",
     held: false,
     busy: new Set(),
+    takingBack: new Set(),
     items: ["user", "agent_notification"].map((kind, seq) => ({
       id: kind,
       seq,

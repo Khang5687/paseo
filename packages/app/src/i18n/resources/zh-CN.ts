@@ -332,6 +332,9 @@ export const zhCN: TranslationResources = {
       notSent: "无法发送：{{reason}}",
       waitingPill_one: "{{count}} 条排队中",
       waitingPill_other: "{{count}} 条排队中",
+      sentPill: "已发送",
+      saysQueued_one: "已加入队列，{{count}} 条等待中",
+      saysQueued_other: "已加入队列，{{count}} 条等待中",
       notes: "给智能体的备注",
       notesHeader: "给智能体的备注 · {{count}}",
       clearNotes: "清除备注",
@@ -1375,6 +1378,24 @@ export const zhCN: TranslationResources = {
       hideFolderTree: "隐藏文件夹树",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "将提交 {{count}} 个已更改的文件",
+        changed_other: "将提交 {{count}} 个已更改的文件",
+        pick: "新文件在勾选之前不会提交",
+        tickAll: "全部勾选",
+        topFolder: "顶层文件夹",
+        tooMany: "文件太多，无法在此选择",
+        showMore: "再显示 {{more}} 个",
+        show: "显示 {{folder}} 中的文件",
+        hide: "隐藏 {{folder}} 中的文件",
+        updateHost:
+          "此主机会提交所有新文件，包括下方未列出的文件。更新主机后即可选择要提交的文件。",
+        hostChanged: "选择文件时主机发生了变化。未提交任何内容。请重试。",
+        notNamed: "更改太多，无法显示新文件的名称",
+        commit_one: "提交 {{count}} 个文件",
+        commit_other: "提交 {{count}} 个文件",
+        commitAll: "连同全部新文件提交",
+      },
       actions: {
         moreOptions: "更多选项",
         moreActions: "更多操作",
@@ -3474,8 +3495,14 @@ export const zhCN: TranslationResources = {
     showMe: "给我看看",
     showMeHint: "让代理截图展示它做好的内容",
     showMeFailed: "无法发送“给我看看”。",
-    before: "之前(你的)",
+    before: "之前",
     after: "之后",
+    compare: "对比",
+    compareSlide: "滑动",
+    compareFlip: "切换",
+    compareBoth: "两张",
+    yourShot: "你的截图,{{time}}",
+    flipHint: "点按切换",
     compareSlider: "前后分隔线",
     pinDone: "{{number}} 已完成",
     pinNeedsYou: "{{number}} 需要你",
@@ -4855,6 +4882,9 @@ export const zhCN: TranslationResources = {
         enabled: "听写",
         enabledHint: "对着消息框说话，无需打字",
         muteAudio: "听写时静音",
+        wholeRecording: "重听整段录音",
+        wholeRecordingHint:
+          "停止后，Scribe 会重新听整段录音，并用它的文字替换实时文字。需要几秒钟。",
       },
       phone: {
         title: "这部手机",
@@ -4893,7 +4923,7 @@ export const zhCN: TranslationResources = {
         cleanupHint:
           "在你说的话发给智能体之前，去掉口头填充词，你改口时只保留最后的说法。用于语音模式和消息框麦克风。使用 Mistral。",
         cleanupNoKeyHint:
-          "在你说的话发给智能体之前，去掉口头填充词和改口。需要此主机上的 MISTRAL_VIBE_API_KEY；在此之前按听到的原样发送。",
+          "在你说的话发给智能体之前，去掉口头填充词和改口。需要此主机上的 OMP；在此之前按听到的原样发送。",
         traceAudio: "保留每轮录音",
         traceAudioHint:
           "把每一轮麦克风听到的声音保存在此主机的语音记录旁边，方便之后查看漏掉的一轮。保留 14 天，最多 5 GB，从不上传。",

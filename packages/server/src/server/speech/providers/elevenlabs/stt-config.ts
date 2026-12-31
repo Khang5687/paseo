@@ -19,6 +19,8 @@ export interface ElevenLabsSttConfig {
   keyterms: string[];
   /** Only when the site sets one: Scribe detects the language, and follows switches, without it. */
   language?: string;
+  /** Scribe's recording endpoint. Dictation only: voice mode answers from the live text. */
+  recordingUrl?: string;
 }
 
 export interface ElevenLabsSttSiteConfigs {
@@ -56,9 +58,8 @@ export function resolveElevenLabsSttConfig(params: {
   const { env, persisted, providers } = params;
   const apiKey = firstString(env.ELEVENLABS_API_KEY);
   if (!apiKey) return undefined;
-  const baseUrl = toRealtimeBaseUrl(
-    firstString(env.ELEVENLABS_BASE_URL) ?? DEFAULT_ELEVENLABS_BASE_URL,
-  );
+  const httpBaseUrl = firstString(env.ELEVENLABS_BASE_URL) ?? DEFAULT_ELEVENLABS_BASE_URL;
+  const baseUrl = toRealtimeBaseUrl(httpBaseUrl);
   const siteConfig = (
     requested: RequestedSpeechProviders["voiceStt"],
     site: NonNullable<NonNullable<PersistedConfig["features"]>["dictation"]>["stt"],
@@ -77,5 +78,9 @@ export function resolveElevenLabsSttConfig(params: {
   const voice = siteConfig(providers.voiceStt, persisted.features?.voiceMode?.stt);
   const dictation = siteConfig(providers.dictationStt, persisted.features?.dictation?.stt);
   if (!voice && !dictation) return undefined;
-  return { ...(voice ? { voice } : {}), ...(dictation ? { dictation } : {}) };
+  const recordingUrl = new URL("/v1/speech-to-text", httpBaseUrl).toString();
+  return {
+    ...(voice ? { voice } : {}),
+    ...(dictation ? { dictation: { ...dictation, recordingUrl } } : {}),
+  };
 }

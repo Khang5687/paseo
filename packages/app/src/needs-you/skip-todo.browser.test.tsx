@@ -162,6 +162,7 @@ function render(node: React.ReactNode) {
 }
 
 const PADDED = { padding: 16 };
+const WIDE_PANEL = { width: 620 };
 
 beforeEach(() => {
   vi.stubGlobal("React", React);
@@ -207,6 +208,23 @@ describe("what a command is for", () => {
     expect(words("chat-todo-t7", "Opens").getBoundingClientRect().left).toBe(
       words("pill-panel-title", "Waiting on you").getBoundingClientRect().left,
     );
+  });
+
+  it("puts the buttons under the words in the chat's panel, however wide it is", async () => {
+    await page.viewport(1280, 800);
+    const between = (row: OwnerTodoRow, text: string, button: string) => {
+      render(
+        <View style={WIDE_PANEL}>
+          <OwnerTodoRowView row={row} inChat />
+        </View>,
+      );
+      const words = [...container.querySelectorAll<HTMLElement>("*")].find(
+        (element) => element.childElementCount === 0 && element.textContent?.startsWith(text),
+      )!;
+      return get(button).getBoundingClientRect().top - words.getBoundingClientRect().bottom;
+    };
+    expect(between(SAID, "C7", "chat-todo-run-t7-C7")).toBeGreaterThanOrEqual(0);
+    expect(between(STEPS, "C6", "chat-todo-run-t2-C6")).toBeGreaterThanOrEqual(0);
   });
 
   // The theLink row (2026-12-14), which he saw as "run C4, C5, C6".

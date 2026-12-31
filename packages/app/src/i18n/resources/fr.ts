@@ -334,6 +334,9 @@ export const fr: TranslationResources = {
       notSent: "Envoi impossible : {{reason}}",
       waitingPill_one: "{{count}} en attente",
       waitingPill_other: "{{count}} en attente",
+      sentPill: "Envoyé",
+      saysQueued_one: "Mis en file, {{count}} en attente",
+      saysQueued_other: "Mis en file, {{count}} en attente",
       notes: "Notes pour l’agent",
       notesHeader: "Notes pour l’agent · {{count}}",
       clearNotes: "Effacer les notes",
@@ -1397,6 +1400,24 @@ export const fr: TranslationResources = {
       hideFolderTree: "Masquer l’arborescence des dossiers",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "{{count}} fichier modifié est inclus",
+        changed_other: "{{count}} fichiers modifiés sont inclus",
+        pick: "Les nouveaux fichiers restent exclus tant que vous ne les cochez pas",
+        tickAll: "Tout cocher",
+        topFolder: "Dossier principal",
+        tooMany: "Trop de fichiers pour les choisir ici",
+        showMore: "Afficher {{more}} de plus",
+        show: "Afficher les fichiers de {{folder}}",
+        hide: "Masquer les fichiers de {{folder}}",
+        updateHost:
+          "Cet hôte inclut tous les nouveaux fichiers dans le commit, même ceux qui manquent ci-dessous. Mettez l’hôte à jour pour choisir lesquels inclure.",
+        hostChanged: "L’hôte a changé pendant votre choix. Aucun commit n’a été fait. Réessayez.",
+        notNamed: "Il y a trop de modifications pour afficher les noms des nouveaux fichiers",
+        commit_one: "Commiter {{count}} fichier",
+        commit_other: "Commiter {{count}} fichiers",
+        commitAll: "Commiter avec tous",
+      },
       actions: {
         moreOptions: "Plus d’options",
         moreActions: "Plus d’actions",
@@ -3597,8 +3618,14 @@ export const fr: TranslationResources = {
     showMe: "Montre-moi",
     showMeHint: "Demander à l'agent une capture de ce qu'il a fait",
     showMeFailed: "Impossible d'envoyer Montre-moi.",
-    before: "Avant (la vôtre)",
+    before: "Avant",
     after: "Après",
+    compare: "Comparer",
+    compareSlide: "Glisser",
+    compareFlip: "Alterner",
+    compareBoth: "Les deux",
+    yourShot: "Votre capture, {{time}}",
+    flipHint: "Touchez pour alterner",
     compareSlider: "Séparation avant et après",
     pinDone: "{{number}} fait",
     pinNeedsYou: "{{number}} a besoin de vous",
@@ -5008,6 +5035,9 @@ export const fr: TranslationResources = {
         enabled: "Dictée",
         enabledHint: "Parlez dans la zone de message au lieu de taper",
         muteAudio: "Couper le son pendant la dictée",
+        wholeRecording: "Écouter tout l'enregistrement",
+        wholeRecordingHint:
+          "Quand vous arrêtez, Scribe réécoute tout l'enregistrement et son texte remplace le texte en direct. Cela prend quelques secondes.",
       },
       phone: {
         title: "Ce téléphone",
@@ -5050,7 +5080,7 @@ export const fr: TranslationResources = {
         cleanupHint:
           "Retire les mots de remplissage et ne garde que ce que vous vouliez dire quand vous vous corrigez, avant que vos paroles n'arrivent à l'agent. Mode vocal et micro de la zone de message. Utilise Mistral.",
         cleanupNoKeyHint:
-          "Retire les mots de remplissage et les corrections dites à voix haute avant que vos paroles n'arrivent à l'agent. Nécessite MISTRAL_VIBE_API_KEY sur cet hôte ; d'ici là vos paroles partent telles qu'entendues.",
+          "Retire les mots de remplissage et les corrections dites à voix haute avant que vos paroles n'arrivent à l'agent. Nécessite OMP sur cet hôte ; d'ici là vos paroles partent telles qu'entendues.",
         traceAudio: "Garder l'audio de chaque tour",
         traceAudioHint:
           "Enregistre ce que le micro a entendu à chaque tour, à côté du journal vocal sur cet hôte, pour vérifier plus tard un tour manqué. Gardé 14 jours, 5 Go au plus. Jamais envoyé.",

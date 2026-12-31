@@ -687,6 +687,23 @@ export async function checkCommit({
   }
 }
 
+/**
+ * The PRs to check as `{ pr, title, branch, head }`. The head comes from the branch: for some seconds
+ * after a push, GitHub still gives a PR (and `refs/pull/<N>/head`) the commit before it.
+ */
+export async function readPrs({ repo, numbers, runGh, git }) {
+  const prs = [];
+  for (const pr of numbers) {
+    const view = await runGh(["pr", "view", pr, "--repo", repo, "--json", "title,headRefName"]);
+    if (!view.ok) throw new Error(`gh pr view ${pr}: ${view.err.trim()}`);
+    const { title, headRefName: branch } = JSON.parse(view.out);
+    const [head] = git("ls-remote", "origin", `refs/heads/${branch}`).split("\t");
+    if (!head) throw new Error(`#${pr}: origin has no branch ${branch}`);
+    prs.push({ pr, title, branch, head });
+  }
+  return prs;
+}
+
 async function main() {
   const { values: args } = parseArgs({
     options: {
@@ -708,16 +725,9 @@ async function main() {
     return result.stdout.trim();
   };
 
-  const askGh = patientGh({ log });
-  const prs = [];
-  for (const pr of args.pr) {
-    const view = await askGh(["pr", "view", pr, "--repo", repo, "--json", "title,headRefOid"]);
-    if (!view.ok) throw new Error(`gh pr view ${pr}: ${view.err.trim()}`);
-    const { title, headRefOid } = JSON.parse(view.out);
-    prs.push({ pr, title, head: headRefOid });
-  }
+  const prs = await readPrs({ repo, numbers: args.pr, runGh: patientGh({ log }), git });
   const fetchMain = () =>
-    git("fetch", "--quiet", "origin", "main", ...prs.map(({ pr }) => `refs/pull/${pr}/head`));
+    git("fetch", "--quiet", "origin", "main", ...prs.map(({ branch }) => `refs/heads/${branch}`));
   fetchMain();
   const mergeOnMain = () => practiceMerge({ root, base: git("rev-parse", "origin/main"), prs });
   const merged = mergeOnMain();

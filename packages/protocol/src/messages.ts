@@ -4129,6 +4129,11 @@ export const CheckoutCommitRequestSchema = z.object({
   cwd: z.string(),
   message: z.string().optional(),
   addAll: z.boolean().optional(),
+  /**
+   * The only untracked files to commit, as `checkout.commit.get_changes` lists them. Without it
+   * `addAll` commits every untracked file, which is what older apps ask for.
+   */
+  newFiles: z.array(z.string()).optional(),
   requestId: z.string(),
 });
 
@@ -4163,6 +4168,12 @@ export const CheckoutPushRequestSchema = z.object({
 
 export const CheckoutRefreshRequestSchema = z.object({
   type: z.literal("checkout.refresh.request"),
+  cwd: z.string(),
+  requestId: z.string(),
+});
+
+export const CheckoutCommitGetChangesRequestSchema = z.object({
+  type: z.literal("checkout.commit.get_changes.request"),
   cwd: z.string(),
   requestId: z.string(),
 });
@@ -5740,6 +5751,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   CheckoutPullRequestSchema,
   CheckoutPushRequestSchema,
   CheckoutRefreshRequestSchema,
+  CheckoutCommitGetChangesRequestSchema,
   CheckoutDiscardChangesRequestSchema,
   CheckoutPrCreateRequestSchema,
   CheckoutPrMergeRequestSchema,
@@ -6325,6 +6337,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Hosts with it accept `features.dictation.stt.provider: "voice"` (dictation uses voice
         // mode's speech-to-text, the default when unset) and report `sttFollowsVoiceMode`.
         dictationSttFollowsVoice: z.boolean().optional(),
+        // COMPAT(dictationWholeRecording): added after v0.22.4, remove gate after 2027-12-31.
+        // Hosts with it store `features.dictation.wholeRecording` and hear a finished dictation
+        // whole (ElevenLabs Scribe v3) unless it is `false`.
+        dictationWholeRecording: z.boolean().optional(),
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),
@@ -6719,6 +6735,9 @@ export const ServerInfoStatusPayloadSchema = z
         fsEntryDuplicate: z.boolean().optional(),
         // COMPAT(checkoutDiscardChanges): added in v0.3.0, remove gate after 2027-02-08.
         checkoutDiscardChanges: z.boolean().optional(),
+        // COMPAT(checkoutCommitNewFiles): added in v0.23.0, remove gate after 2027-06-29.
+        // Older daemons ignore `checkout_commit_request.newFiles` and commit every new file.
+        checkoutCommitNewFiles: z.boolean().optional(),
         checkoutDiffAll: z.boolean().optional(),
         // COMPAT(agentProfiles): added in v0.3.2, remove gate after 2027-02-11.
         // An older daemon parses its persisted config strictly, so writing
@@ -9271,6 +9290,25 @@ export const CheckoutGithubSetAutoMergeResponseSchema = z.object({
   }),
 });
 
+export const CheckoutCommitGetChangesResponseSchema = z.object({
+  type: z.literal("checkout.commit.get_changes.response"),
+  payload: z.object({
+    cwd: z.string(),
+    /** Changed, deleted and staged files. A commit takes them without asking. */
+    changedFileCount: z.number(),
+    /** Untracked files, grouped by folder. `files` is empty when they are too many to list. */
+    newFolders: z.array(
+      z.object({
+        path: z.string(),
+        fileCount: z.number(),
+        files: z.array(z.string()),
+      }),
+    ),
+    error: CheckoutErrorSchema.nullable(),
+    requestId: z.string(),
+  }),
+});
+
 export const CheckoutDiscardChangesResponseSchema = z.object({
   type: z.literal("checkout.discard_changes.response"),
   payload: z.object({
@@ -11261,6 +11299,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   CheckoutPullResponseSchema,
   CheckoutPushResponseSchema,
   CheckoutRefreshResponseSchema,
+  CheckoutCommitGetChangesResponseSchema,
   CheckoutDiscardChangesResponseSchema,
   CheckoutPrCreateResponseSchema,
   CheckoutPrMergeResponseSchema,
@@ -11793,6 +11832,9 @@ export type CheckoutPushRequest = z.infer<typeof CheckoutPushRequestSchema>;
 export type CheckoutPushResponse = z.infer<typeof CheckoutPushResponseSchema>;
 export type CheckoutRefreshRequest = z.infer<typeof CheckoutRefreshRequestSchema>;
 export type CheckoutRefreshResponse = z.infer<typeof CheckoutRefreshResponseSchema>;
+export type CheckoutCommitGetChangesResponse = z.infer<
+  typeof CheckoutCommitGetChangesResponseSchema
+>;
 export type CheckoutDiscardChangesRequest = z.infer<typeof CheckoutDiscardChangesRequestSchema>;
 export type CheckoutDiscardChangesResponse = z.infer<typeof CheckoutDiscardChangesResponseSchema>;
 export type CheckoutCommitFile = z.infer<typeof CheckoutCommitFileSchema>;

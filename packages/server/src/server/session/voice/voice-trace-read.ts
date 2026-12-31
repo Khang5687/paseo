@@ -121,29 +121,32 @@ const FIXED_OUTCOME_STEPS: Readonly<Record<string, string>> = {
   "agent.send": "sent",
 };
 
+/** Events whose label says why: the label, then the event's `reason`. */
+const REASON_OUTCOME_STEPS: Readonly<Record<string, string>> = {
+  "stt.fallback": "local stt",
+  "stt.batch_failed": "live text kept",
+  "turn.dropped": "dropped",
+  "turn.lost": "lost",
+  "cleanup.skipped": "not cleaned",
+  "cleanup.failed": "cleanup failed",
+};
+
 /** The short label a turn event adds to the turn's outcome, or null for events that add none. */
 function outcomeStep(record: VoiceTraceRecord): string | null {
   switch (record.event) {
     case "stt.final":
       return record.outcome === "timeout" ? "stt timeout" : null;
-    case "stt.fallback":
-      return `local stt: ${stringField(record, "reason") ?? "?"}`;
-    case "turn.dropped":
-      return `dropped: ${stringField(record, "reason") ?? "?"}`;
-    case "turn.lost":
-      return `lost: ${stringField(record, "reason") ?? "?"}`;
     case "turn.route":
       return stringField(record, "to");
     case "stop_word":
       return `stop word "${stringField(record, "phrase") ?? "?"}"`;
     case "gate.send":
       return `send: ${stringField(record, "why") ?? "?"}`;
-    case "cleanup.skipped":
-      return `not cleaned: ${stringField(record, "reason") ?? "?"}`;
-    case "cleanup.failed":
-      return `cleanup failed: ${stringField(record, "reason") ?? "?"}`;
-    default:
+    default: {
+      const label = REASON_OUTCOME_STEPS[record.event];
+      if (label) return `${label}: ${stringField(record, "reason") ?? "?"}`;
       return FIXED_OUTCOME_STEPS[record.event] ?? null;
+    }
   }
 }
 

@@ -10,8 +10,8 @@ export interface IndicatorLoop {
   /**
    * `shared` puts every instance at the same point of the cycle, wherever and whenever it mounted:
    * the loop counts from the step grid's origin instead of from its own start. `own` starts
-   * the cycle at the step of the indicator step grid the loop starts in, so a stepped loop turns
-   * over with every other; see `steps.ts`.
+   * the cycle at the last even step of the indicator step grid, so a stepped loop turns over with
+   * every other, also when it holds each position for two steps; see `steps.ts`.
    */
   phase: "shared" | "own";
   /**
@@ -27,7 +27,9 @@ const STEPS_AFTER_WORDS = 15;
 // The start of the step of the indicator step grid the document timeline is in now.
 function currentStepStartMs(): number {
   const sinceOrigin = Number(document.timeline.currentTime ?? 0) - STEP_GRID_ORIGIN_MS;
-  return STEP_GRID_ORIGIN_MS + Math.floor(sinceOrigin / INDICATOR_STEP_MS) * INDICATOR_STEP_MS;
+  // Of every second step, so that loops that hold each position for two turn over together too.
+  const pairMs = 2 * INDICATOR_STEP_MS;
+  return STEP_GRID_ORIGIN_MS + Math.floor(sinceOrigin / pairMs) * pairMs;
 }
 
 interface MountedLoop {

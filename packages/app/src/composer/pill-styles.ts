@@ -1,10 +1,12 @@
 import { createContext, useContext, useLayoutEffect } from "react";
+import type { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { PILL_HEIGHT, pillStyles } from "@/components/ui/pill";
 import { useTouchSlop } from "@/components/ui/touch-slop";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useArtBehindContent } from "@/skins/apply-surfaces";
 import { SPACING } from "@/styles/theme";
+import type { Bounds } from "./bounds";
 import type { PillRowTaps } from "./pill-row-taps";
 import {
   COMPOSER_STATUS_LINE_HEIGHT,
@@ -63,6 +65,8 @@ export interface ComposerPillRow {
   pillsWidth: number | null;
   /** Scrolls the row back to its first pills, for a pill that says what he has just done. */
   showStart: () => void;
+  /** Where a pill stands in the window once the row shows its first pills. */
+  placeAtStart: (pill: View) => Bounds | null;
   /** Where he tapped the row last. */
   taps: PillRowTaps;
 }

@@ -161,14 +161,14 @@ export function OwnerTodoRowView({
 
   return (
     <View style={styles.item} testID={`${ids}-${row.todo.id}`}>
-      <View style={styles.row}>
+      <View style={inChat ? styles.stack : styles.row}>
         {inChat ? (
-          <View style={styles.text}>{body}</View>
+          <View style={styles.stackText}>{body}</View>
         ) : (
           <PressHighlight
             accessibilityRole="button"
             onPress={handleOpen}
-            style={styles.text}
+            style={styles.rowText}
             highlightStyle={styles.textPressed}
             testID={`${ids}-open-${row.todo.id}`}
           >
@@ -248,14 +248,14 @@ function TodoStepView({
   /** Null when the item names one command. */
   number: number | null;
 }): ReactElement {
-  const { step, scope, ids, todoId } = input;
+  const { step, scope, ids, todoId, inChat } = input;
   const { buttons, card } = useStep(input);
   return (
     <View style={styles.item} testID={`${ids}-step-${todoId}-${step.command.label}`}>
       <View style={styles.step}>
         {number !== null || step.ran ? <StepMark number={number ?? 1} ran={step.ran} /> : null}
-        <View style={[styles.row, styles.stepRow]}>
-          <View style={styles.text}>
+        <View style={[inChat ? styles.stack : styles.row, styles.stepRow]}>
+          <View style={inChat ? styles.stackText : styles.rowText}>
             <StepTitle step={step} />
             <StepMeta step={step} scope={scope} />
           </View>
@@ -426,13 +426,22 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
+  // The chat's panel is as big as what is in it. Measured with a row that wraps, an iPad made it too
+  // short for the text, so here the buttons always stand under the text.
+  stack: {
+    gap: theme.spacing[1],
+  },
+  stackText: {
+    gap: theme.spacing[1],
+    paddingVertical: theme.spacing[1],
+  },
   // The buttons go under the text when it would get less than this beside them. A phone needs the
   // minWidth for it (docs/design.md, "Responsiveness").
-  text: {
+  rowText: {
     flexGrow: 9999,
     flexShrink: 1,
-    flexBasis: 200,
-    minWidth: 200,
+    flexBasis: 280,
+    minWidth: 280,
     gap: theme.spacing[1],
     paddingVertical: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],

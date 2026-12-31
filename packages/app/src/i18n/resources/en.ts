@@ -330,6 +330,9 @@ export const en = {
       notSent: "Could not send: {{reason}}",
       waitingPill_one: "{{count}} queued",
       waitingPill_other: "{{count}} queued",
+      sentPill: "Sent",
+      saysQueued_one: "Queued, {{count}} waiting",
+      saysQueued_other: "Queued, {{count}} waiting",
       notes: "Notes for the agent",
       notesHeader: "Notes for the agent · {{count}}",
       clearNotes: "Clear notes",
@@ -1382,6 +1385,25 @@ export const en = {
       hideFolderTree: "Hide folder tree",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "{{count}} changed file goes in",
+        changed_other: "{{count}} changed files go in",
+        pick: "New files stay out until you tick them",
+        tickAll: "Tick all",
+        topFolder: "Top folder",
+        tooMany: "Too many files to pick here",
+        showMore: "Show {{more}} more",
+        show: "Show the files in {{folder}}",
+        hide: "Hide the files in {{folder}}",
+        updateHost:
+          "This host commits every new file, also ones that are missing below. Update the host to pick which ones go in.",
+        hostChanged:
+          "The host changed while you picked files. Nothing was committed. Commit again.",
+        notNamed: "There are too many changes to show the names of the new files",
+        commit_one: "Commit {{count}} file",
+        commit_other: "Commit {{count}} files",
+        commitAll: "Commit with all of them",
+      },
       actions: {
         moreOptions: "More options",
         moreActions: "More actions",
@@ -3518,8 +3540,14 @@ export const en = {
     showMe: "Show me",
     showMeHint: "Ask the agent for a screenshot of what it built",
     showMeFailed: "Couldn't send Show me.",
-    before: "Before (yours)",
+    before: "Before",
     after: "After",
+    compare: "Compare",
+    compareSlide: "Slide",
+    compareFlip: "Flip",
+    compareBoth: "Both",
+    yourShot: "Your shot, {{time}}",
+    flipHint: "Tap to flip",
     compareSlider: "Before and after split",
     pinDone: "{{number}} done",
     pinNeedsYou: "{{number}} needs you",
@@ -5004,6 +5032,9 @@ export const en = {
         enabled: "Dictation",
         enabledHint: "Speak into the message box instead of typing",
         muteAudio: "Mute audio while dictating",
+        wholeRecording: "Hear the whole recording",
+        wholeRecordingHint:
+          "When you stop, Scribe hears the whole recording again and its text replaces the live text. Takes a few seconds.",
       },
       phone: {
         title: "This phone",
@@ -5046,7 +5077,7 @@ export const en = {
         cleanupHint:
           "Removes filler words and keeps only what you meant when you correct yourself, before your spoken words reach the agent. Voice mode and the message box mic. Uses Mistral.",
         cleanupNoKeyHint:
-          "Removes filler words and spoken corrections before your words reach the agent. Needs MISTRAL_VIBE_API_KEY on this host; until then your words go as heard.",
+          "Removes filler words and spoken corrections before your words reach the agent. Needs OMP on this host; until then your words go as heard.",
         traceAudio: "Keep turn audio",
         traceAudioHint:
           "Saves what the mic heard for each turn next to the voice trace on this host, so a missed turn can be checked later. Kept 14 days, at most 5 GB. Never uploaded.",
@@ -6480,13 +6511,14 @@ type AgoPluralKey = `${"daysAgo" | "hoursAgo" | "minutesAgo"}_${PluralCategory}`
 type NoteMarkerPluralKey = `${"open" | "waiting" | "fired" | "resolved"}_${PluralCategory}`;
 type HeartbeatCountPluralKey = `heartbeatCount_${PluralCategory}`;
 type ComposerQueuePluralKey =
-  `${"attachmentCount" | "waitingPill" | "notesPill"}_${PluralCategory}`;
+  `${"attachmentCount" | "waitingPill" | "saysQueued" | "notesPill"}_${PluralCategory}`;
 type ComposerAttachmentsPluralKey = `kindImage_${PluralCategory}`;
 type ProjectConfirmationPluralKey =
   `${"workspaceCount" | "agentCount" | "runningAgentCount"}_${PluralCategory}`;
 type DeviceCountPluralKey = `deviceCount_${PluralCategory}`;
 type LabelDeletePluralKey = `deleteMessage_${PluralCategory}`;
 type ProjectSuggestionsPluralKey = `addSelected_${PluralCategory}`;
+type CommitNewFilesPluralKey = `${"changed" | "commit"}_${PluralCategory}`;
 type WorkspaceTabsBulkUnsavedPluralKey = `bulkUnsaved_${PluralCategory}`;
 type WorkspaceTabsBulkPluralKey =
   `${"archiveAgents" | "closeTerminals" | "closeTabs"}_${PluralCategory}`;
@@ -6505,6 +6537,9 @@ type ForkPluralForms<T> = {
 export type TranslationResources = TranslationResourcesBase &
   ForkPluralForms<TranslationResourcesBase> & {
     workspace: TranslationResourcesBase["workspace"] & {
+      git: {
+        commitNewFiles: Partial<Record<CommitNewFilesPluralKey, string>>;
+      };
       tabs: TranslationResourcesBase["workspace"]["tabs"] & {
         confirmations: TranslationResourcesBase["workspace"]["tabs"]["confirmations"] &
           Partial<Record<WorkspaceTabsBulkUnsavedPluralKey, string>> & {

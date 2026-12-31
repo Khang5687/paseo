@@ -91,6 +91,7 @@ import { WorkspaceSetupDialog } from "@/components/workspace-setup-dialog";
 import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-shortcut-targets-subscriber";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
+import { CommitNewFilesSheet } from "@/git/commit-new-files";
 import { FileLinkChooserSheet } from "@/assistant-file-links/file-link-chooser";
 import { SaveBeforeArchiveHost } from "@/workspace/save-before-archive";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
@@ -652,6 +653,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <FileLinkChooserSheet />
         <SaveBeforeArchiveHost />
         <HostConfirmationSheet />
+        <CommitNewFilesSheet />
         <NoteComposerHost />
         <MarkUpHost />
         <ExternalProtocolPromptSheet />

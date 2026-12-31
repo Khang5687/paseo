@@ -218,6 +218,12 @@ const FeatureDictationSchema = z
   .object({
     enabled: z.boolean().optional(),
     stt: DictationSttConfigSchema.optional(),
+    wholeRecording: z
+      .boolean()
+      .describe(
+        "With ElevenLabs Scribe: when dictation stops, send the whole recording to Scribe v3 and use its text in place of the live text. On unless false.",
+      )
+      .optional(),
   })
   .strict();
 
@@ -269,14 +275,14 @@ const FeatureVoiceModeSchema = z
     // Save each voice turn's audio (what speech-to-text heard) next to the voice trace, for
     // 14 days and at most 5 GB. On unless `false`. See `session/voice/voice-trace.ts`.
     traceAudio: z.boolean().optional(),
-    // "Clean up my words": one Mistral call cleans spoken words (voice mode and dictation)
-    // before they reach the agent. On unless `enabled` is `false`. The key comes from
-    // MISTRAL_VIBE_API_KEY in the daemon environment, never from this file.
-    // See `session/voice/voice-cleanup.ts`.
+    // "Clean up my words": one call through OMP's auth gateway cleans spoken words (voice
+    // mode and dictation) before they reach the agent. On unless `enabled` is `false`. OMP
+    // holds the Mistral subscription login, so no key is read here. `provider` stays
+    // backward-compatible with the old direct-Mistral value. See `session/voice/voice-cleanup.ts`.
     cleanup: z
       .object({
         enabled: z.boolean().optional(),
-        provider: z.literal("mistral").optional(),
+        provider: z.enum(["mistral", "omp"]).optional(),
         model: z.string().trim().min(1).optional(),
         timeoutMs: z.number().int().min(500).max(30_000).optional(),
       })

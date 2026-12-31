@@ -333,6 +333,9 @@ export const ja: TranslationResources = {
       notSent: "送信できませんでした: {{reason}}",
       waitingPill_one: "待機中 {{count}} 件",
       waitingPill_other: "待機中 {{count}} 件",
+      sentPill: "送信しました",
+      saysQueued_one: "キューに追加しました。待機中 {{count}} 件",
+      saysQueued_other: "キューに追加しました。待機中 {{count}} 件",
       notes: "エージェントへのメモ",
       notesHeader: "エージェントへのメモ · {{count}}",
       clearNotes: "メモを消去",
@@ -1391,6 +1394,25 @@ export const ja: TranslationResources = {
       hideFolderTree: "フォルダツリーを非表示",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "変更された{{count}}件のファイルが含まれます",
+        changed_other: "変更された{{count}}件のファイルが含まれます",
+        pick: "新しいファイルは、選ぶまで含まれません",
+        tickAll: "すべて選択",
+        topFolder: "最上位フォルダー",
+        tooMany: "ファイルが多すぎるため、ここでは選べません",
+        showMore: "さらに{{more}}件を表示",
+        show: "{{folder}}のファイルを表示",
+        hide: "{{folder}}のファイルを隠す",
+        updateHost:
+          "このホストは、下に表示されていないものも含め、新しいファイルをすべてコミットします。含めるファイルを選ぶには、ホストを更新してください。",
+        hostChanged:
+          "ファイルの選択中にホストが変わりました。何もコミットされていません。もう一度お試しください。",
+        notNamed: "変更が多すぎるため、新しいファイルの名前を表示できません",
+        commit_one: "{{count}}件のファイルをコミット",
+        commit_other: "{{count}}件のファイルをコミット",
+        commitAll: "すべて含めてコミット",
+      },
       actions: {
         moreOptions: "その他のオプション",
         moreActions: "その他のアクション",
@@ -3539,8 +3561,14 @@ export const ja: TranslationResources = {
     showMe: "見せて",
     showMeHint: "作ったもののスクリーンショットをエージェントに頼む",
     showMeFailed: "「見せて」を送れませんでした。",
-    before: "前(あなたの)",
+    before: "前",
     after: "後",
+    compare: "比較",
+    compareSlide: "スライド",
+    compareFlip: "切り替え",
+    compareBoth: "両方",
+    yourShot: "あなたの画像、{{time}}",
+    flipHint: "タップで切り替え",
     compareSlider: "前後の境目",
     pinDone: "{{number}} 完了",
     pinNeedsYou: "{{number}} 要対応",
@@ -4898,6 +4926,9 @@ export const ja: TranslationResources = {
         enabled: "音声入力",
         enabledHint: "入力する代わりにメッセージ欄に話しかけます",
         muteAudio: "音声入力中は音声をミュート",
+        wholeRecording: "録音全体を聞き直す",
+        wholeRecordingHint:
+          "停止すると Scribe が録音全体を聞き直し、その文章がリアルタイムの文章に置き換わります。数秒かかります。",
       },
       phone: {
         title: "このスマートフォン",
@@ -4940,7 +4971,7 @@ export const ja: TranslationResources = {
         cleanupHint:
           "話した言葉がエージェントに届く前に、つなぎ言葉を除き、言い直したときは最後の言い方だけを残します。ボイスモードとメッセージ欄のマイクで使います。Mistral を使用します。",
         cleanupNoKeyHint:
-          "話した言葉がエージェントに届く前に、つなぎ言葉と言い直しを除きます。このホストに MISTRAL_VIBE_API_KEY が必要です。それまでは聞き取ったまま送られます。",
+          "話した言葉がエージェントに届く前に、つなぎ言葉と言い直しを除きます。このホストに OMP が必要です。それまでは聞き取ったまま送られます。",
         traceAudio: "各ターンの音声を保存",
         traceAudioHint:
           "各ターンでマイクが聞いた音を、このホストの音声トレースの横に保存します。聞き逃したターンを後で確認できます。14日間、最大5 GBまで保存し、アップロードはしません。",

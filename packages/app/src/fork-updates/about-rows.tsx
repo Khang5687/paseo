@@ -10,6 +10,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { settingsStyles } from "@/styles/settings";
 import {
   formatForkBuildLabel,
+  formatOwnForkBuildLabel,
   type ForkUpdateDownload,
   type ForkUpdateInstall,
   type ForkUpdatePlatform,
@@ -54,9 +55,7 @@ export function ForkUpdateAboutRows() {
           hint={t("forkUpdates.about.thisDeviceHint")}
           testID="fork-about-this-device"
         >
-          <Text style={styles.value}>
-            {formatForkBuildLabel(own.build.builtAt) || own.build.sha.slice(0, 9)}
-          </Text>
+          <Text style={styles.value}>{formatOwnForkBuildLabel(own.build, status)}</Text>
         </SettingsRow>
       </View>
       {status?.newest ? (

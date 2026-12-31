@@ -162,6 +162,8 @@ export const SpeechSettingsSchema = z
         // `true`: dictation uses voice mode's speech-to-text ("Same as voice mode"), and `stt`
         // reports voice mode's site. Choose it by saving `stt.provider: "voice"`.
         sttFollowsVoiceMode: z.boolean().optional(),
+        // COMPAT(dictationWholeRecording): added after v0.22.4; older daemons omit it.
+        wholeRecording: z.boolean().optional(),
       })
       .passthrough(),
     voiceMode: z
@@ -207,8 +209,9 @@ export const SpeechSettingsSchema = z
         // `false` stops saving each voice turn's audio next to the voice trace.
         traceAudio: z.boolean().optional(),
         // COMPAT(voiceCleanup): added after v0.21.5; older daemons omit it.
-        // "Clean up my words" for voice mode and dictation. The key lives in the daemon
-        // environment; `hasApiKey` says whether the daemon found it.
+        // "Clean up my words" for voice mode and dictation. The historical field name
+        // `hasApiKey` now means "the daemon found the OMP executable at startup"; OMP owns the
+        // Mistral subscription login, so it is not a key check or a login-health check.
         cleanup: z
           .object({
             enabled: z.boolean(),
@@ -295,6 +298,7 @@ export const SpeechSettingsPatchSchema = z
       .object({
         enabled: z.boolean().nullable().optional(),
         stt: SpeechSttSettingsPatchSchema.optional(),
+        wholeRecording: z.boolean().nullable().optional(),
       })
       .passthrough()
       .optional(),

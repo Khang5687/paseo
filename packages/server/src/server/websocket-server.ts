@@ -313,6 +313,10 @@ import { FileCopySender } from "./file-copies/sender.js";
 import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "./session/voice/mic-flow.js";
+import {
+  unavailableOmpAuthGateway,
+  type OmpAuthGateway,
+} from "./session/voice/omp-auth-gateway.js";
 import { FileVoiceTraceStore, resolveVoiceTraceDir } from "./session/voice/voice-trace.js";
 import {
   DEFAULT_VOICE_CLEANUP_MODEL,
@@ -475,6 +479,8 @@ interface WebSocketServerConfig {
   suspendGapDetector?: SuspendGapDetector;
   workspaceFileObserver: FileObserver;
   projectConfigStore: ProjectConfigStore;
+  /** Cleanup's OMP route, injected in production and omitted in tests. */
+  ompAuthGateway?: OmpAuthGateway;
   /** Holds the creation and message receipts. Close it only after `closeReceiptStores`. */
   database: DaemonDatabase;
 }
@@ -1259,6 +1265,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly voiceTraceStore: FileVoiceTraceStore;
   /** "Clean up my words" for every voice session (`voice-cleanup.ts`). */
   private readonly voiceCleanup: MistralVoiceCleanup;
+  /** One OMP child for the daemon, started on the first cleanup and closed with the server. */
+  private readonly voiceCleanupGateway: OmpAuthGateway;
   private readonly pushNotifications: PushNotifications;
   private readonly pushNotificationSender: PushNotificationSender;
   // Per agent, the unread finish (by its attention timestamp) that a notification was delivered for.
@@ -1651,7 +1659,9 @@ export class VoiceAssistantWebSocketServer {
       audioEnabled: () => daemonConfigStore.get().features?.voiceMode.traceAudio !== false,
       logger: this.logger.child({ component: "voice-trace" }),
     });
+    this.voiceCleanupGateway = wsConfig.ompAuthGateway ?? unavailableOmpAuthGateway();
     this.voiceCleanup = new MistralVoiceCleanup({
+      gateway: this.voiceCleanupGateway,
       // The speech settings read fills in the defaults; no features at all means none stored.
       settings: () =>
         daemonConfigStore.get().features?.voiceMode.cleanup ?? {
@@ -1659,7 +1669,6 @@ export class VoiceAssistantWebSocketServer {
           model: DEFAULT_VOICE_CLEANUP_MODEL,
           timeoutMs: DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
         },
-      apiKey: () => daemonConfigStore.voiceCleanupApiKey(),
       // The words speech-to-text is told to expect are the names cleanup must spell right.
       keyterms: () => {
         const stt = daemonConfigStore.get().features?.voiceMode.stt;
@@ -2293,6 +2302,7 @@ export class VoiceAssistantWebSocketServer {
     await Promise.all(cleanupPromises);
     this.closeReceiptStores();
     this.providerSnapshotManager.destroy();
+    await this.voiceCleanupGateway.close();
     await this.checkoutDiffManager.dispose();
     await this.workspaceGitService.dispose();
     this.pendingConnections.clear();
@@ -3047,6 +3057,8 @@ export class VoiceAssistantWebSocketServer {
               finalTimeoutMs: this.dictation?.finalTimeoutMs,
               stt: () => this.speech?.resolveDictationStt() ?? null,
               sttLanguage: this.speech?.resolveDictationSttLanguage(),
+              wholeRecording: () =>
+                this.daemonConfigStore.get().features?.dictation.wholeRecording !== false,
               getSpeechReadiness: () => this.speech!.getReadiness(),
             }
           : undefined,
@@ -4260,6 +4272,8 @@ export class VoiceAssistantWebSocketServer {
         voiceMistralTts: true,
         // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
         dictationSttFollowsVoice: true,
+        // COMPAT(dictationWholeRecording): added after v0.22.4, remove gate after 2027-12-31.
+        dictationWholeRecording: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         voiceSendBeep: true,
         // COMPAT(voiceTraceAudio): added after v0.18.1, remove gate after 2027-12-01.
@@ -4520,6 +4534,8 @@ export class VoiceAssistantWebSocketServer {
         fsDirectorySubscriptions: true,
         // COMPAT(checkoutDiscardChanges): added in v0.3.0, remove gate after 2027-02-08.
         checkoutDiscardChanges: true,
+        // COMPAT(checkoutCommitNewFiles): added in v0.23.0, remove gate after 2027-06-29.
+        checkoutCommitNewFiles: true,
         checkoutDiffAll: true,
         // COMPAT(agentProfiles): added in v0.3.2, remove gate after 2027-02-11.
         agentProfiles: true,

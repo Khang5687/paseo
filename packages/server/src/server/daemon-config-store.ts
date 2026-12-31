@@ -80,6 +80,7 @@ const SPEECH_PERSISTED_PATHS = ["features.dictation", "features.voiceMode"];
 // Read at use time, so changing them must not rebuild the speech providers: a rebuild restarts
 // the local speech worker and stops a live voice session from hearing anything.
 const SPEECH_LIVE_PATHS = [
+  "features.dictation.wholeRecording",
   "features.voiceMode.sendMode",
   "features.voiceMode.listenMode",
   "features.voiceMode.replyWindowSeconds",
@@ -866,11 +867,6 @@ export class DaemonConfigStore {
     persisted: PersistedConfig,
   ): Pick<MutableDaemonConfig, "features" | "envOverrides"> {
     return this.speechOwner ? this.speechOwner.read(persisted) : {};
-  }
-
-  /** From the environment that also decides the `hasApiKey` clients see. Never send it to one. */
-  voiceCleanupApiKey(): string | undefined {
-    return this.speechOwner?.cleanupApiKey();
   }
 
   private readPatchedSpeech(
