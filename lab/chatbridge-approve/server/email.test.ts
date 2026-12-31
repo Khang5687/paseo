@@ -1,5 +1,6 @@
 // What is special about an email card. All the rest it shares with a chat message, and those tests hold it.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +44,7 @@ beforeEach(async () => {
   [runs, learned] = [[], []];
   mkdirSync(join(root, "mail", "vn"), { recursive: true });
   writeFileSync(join(root, "mail", "vn", "box.json"), JSON.stringify({ address: "shop@example.com", kind: "gmail", signature: { text: "Ken" } }));
+  writeFileSync(join(root, "mail", "vn", "card.key"), CARD_KEY);
   sends = start();
   server = await startServer(sends, 0, new Mailboxes(join(root, "mail")));
 });
@@ -52,6 +54,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+const CARD_KEY = "cd".repeat(32);
 const TEXT = "Subject: The price list\n\nHi Mai";
 const THREAD = { id: "19a2", from: "Mai", at: 1_798_000_000, text: "Can you send it?" };
 
@@ -82,7 +85,7 @@ const card = (): SendCard => {
   return one;
 };
 const record = (): SendRecord => sends.find(card().id, "test") as SendRecord;
-const decide = (action: DecideInput["action"], over: Partial<DecideInput> = {}) => sends.decide({ id: card().id, action, seen: card().digest, ...over });
+const decide = (action: DecideInput["action"], over: Partial<DecideInput> = {}) => sends.decide({ id: card().id, action, seen: card().digest, knowsMail: true, ...over });
 /** What the sender reports, as it was asked to send it. */
 const binding = (): Binding => bindingOf(record(), record().messages[0]);
 const lastToken = (): string => runs.at(-1)?.job.token ?? "";
@@ -116,6 +119,16 @@ test("an ask that is no whole email puts no card up", async () => {
     [{ mail: { thread: { ...THREAD, id: "19a2&x" } } }, /Gmail thread/],
     [{ over: { messages: [{ text: TEXT, images: [], files: [], later: [] }, { text: TEXT, images: [], files: [], later: [] }] } }, /own/],
     [{ over: { v: 4 } }, /own/],
+    // What the card could not show him.
+    [{ text: "Subject: a\u202eb\n\nHi" }, /U\+202E/],
+    [{ text: "Subject: a\n\nHi\u{e0041}" }, /U\+E0041/],
+    ...["\u200b", "\u3164", "\u115f", "\u034f", "\u{e0101}", "\u{1d173}", "\ud800"].map((sign): [Ask, RegExp] => [{ text: `Subject: a\n\nHi${sign}Mai` }, /nobody can see/]),
+    [{ files: [sized("a\u{e0101}.pdf", 1)] }, /plain file name/],
+    [{ files: [sized("a\nBcc: b@example.com.pdf", 1)] }, /plain file name/],
+    [{ images: [sized("a\u202egnp.png", 1)] }, /plain file name/],
+    // No date, and an app could not read the list with it.
+    [{ mail: { thread: { ...THREAD, at: 1e306 } } }, /at/],
+    [{ over: { at: 1e306 } }, /at/],
   ];
   for (const [what, why] of bad) {
     const { status, json } = await ask(what);
@@ -161,13 +174,25 @@ test("his yes is good for exactly this From, To, Cc, subject, text, files and th
   assert.deepEqual(runs.at(-1)?.job.mail, { from: "shop@example.com", to: ["mai@example.com"], cc: ["b@example.com"], thread: "19a2", signature: true });
 });
 
+test("an app that still draws the card from before emails cannot send one", async () => {
+  await ask();
+  for (const action of ["send", "later"] as const) assert.equal(await decide(action, { knowsMail: undefined, at: Date.now() + 3600_000 }), "changed");
+  assert.equal(runs.length, 0);
+  assert.equal(card().state, "waiting");
+});
+
 test("a field the plugin does not know is refused, not dropped", async () => {
   await ask();
   await decide("send");
   const { mail, platform, chatId, text, images, files } = binding();
-  const body = { v: 2, token: lastToken(), platform, chat_id: chatId, text, images, files };
+  const body = { v: 2, ref: "vn", token: lastToken(), platform, chat_id: chatId, text, images, files };
   assert.equal((await post("/consume", { ...body, mail: { ...mail, bcc: ["boss@example.com"] } })).status, 400);
-  assert.deepEqual((await post("/consume", { ...body, mail })).json, { ok: true });
+  const { ok, proof } = (await post("/consume", { ...body, mail })).json;
+  assert.equal(ok, true);
+  // What `mailboxes.is_from_card` holds it against.
+  assert.equal(proof, createHmac("sha256", Buffer.from(CARD_KEY, "hex")).update(body.token).digest("hex"));
+  // No yes, no proof.
+  assert.deepEqual((await post("/consume", { ...body, mail })).json, { ok: false });
 });
 
 test("what he changes is what goes out, and the agent hears it", async () => {
@@ -256,6 +281,7 @@ test("his note about the subject goes to the agent, whose edit keeps the subject
   assert.match(record().notices.at(-1)?.text ?? "", /Keep the first line, `Subject: \.\.\.`[^]*cannot change To or Cc/);
   const edit = (text: string) => post("/rewrite", { v: 2, profile: "test", id: card().id, message: null, round: 1, text });
   assert.match(String((await edit("Hi Mai")).json.error), /first line has to be the subject/);
+  assert.match(String((await edit("Subject: The price list\n\nHi\u200b Mai")).json.error), /U\+200B/);
   assert.equal((await edit("Subject: The price list for December\n\nHi Mai\n")).status, 200);
   assert.equal(card().messages[0].text, "Subject: The price list for December\n\nHi Mai");
   assert.equal(card().state, "waiting");
@@ -274,11 +300,21 @@ test("a notification names the subject, and a card from before emails still read
   assert.equal(new SendStore(root).load().find(({ id }) => id === record().id)?.messages[0].mail, null);
 });
 
+test("emoji and other scripts pass, and a hidden sign he pasted himself does not hold up the job", async () => {
+  assert.equal((await ask({ text: "Subject: Chào chị \u{1f468}\u200d\u{1f469}\u200d\u{1f467}\n\nCảm ơn \u2764\ufe0f {total}", over: { job: { sentence: null, wait: null } } })).status, 200);
+  const changes = [{ index: 0, text: "Subject: Chào chị\n\nCảm\u200b ơn {total}" }];
+  assert.equal(await decide("when-done", { terms: DEFAULT_TERMS, changes }), null);
+  const { status } = await post("/fill", { v: 4, profile: "test", id: card().id, values: { total: "17" }, files: [], refused: null, give_up: null });
+  assert.equal(status, 200);
+  assert.equal(card().state, "holding");
+});
+
 test("a line break never gets into the subject, also not with a job's words", async () => {
   await ask({ text: "Subject: Offer {number}\n\nHi {name}", over: { job: { sentence: null, wait: null } } });
   const { id } = card();
   const fill = (number: string) => post("/fill", { v: 4, profile: "test", id, values: { number, name: "Mai" }, files: [], refused: null, give_up: null });
   assert.match(String((await fill("17\nBcc: boss@example.com")).json.error), /subject of an email is one line/);
+  assert.match(String((await fill("17\u2066")).json.error), /U\+2066/);
   assert.equal(card().job?.done, false);
   assert.equal((await fill("17")).status, 200);
   assert.equal(card().messages[0].text, "Subject: Offer 17\n\nHi Mai");

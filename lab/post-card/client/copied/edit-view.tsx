@@ -33,6 +33,8 @@ interface EditViewProps {
   onDone: () => void;
   /** Null: closing the keyboard is no answer to this one. */
   onLeave?: (() => void) | null;
+  /** It takes email addresses, one on each line: nothing is corrected. */
+  isAddresses?: boolean;
   /** The cursor and the keyboard come with it. Not when he only comes back to a half written one. */
   autoFocus?: boolean;
   done?: string;
@@ -51,6 +53,7 @@ export function EditView({
   onRemove = null,
   onDone,
   onLeave = onDone,
+  isAddresses = false,
   autoFocus = true,
   done = "Done",
   blocked = false,
@@ -102,6 +105,7 @@ export function EditView({
         accessibilityLabel={label}
         autoFocus={autoFocus}
         multiline
+        {...(isAddresses ? ADDRESSES : null)}
         onBlur={Platform.OS === "web" ? undefined : leave}
         onChangeText={(next) => {
           setPut(undefined);
@@ -151,6 +155,13 @@ export function EditView({
     </View>
   );
 }
+
+/** Android leaves an email box on Enter instead of starting a new line (`TextView.shouldAdvanceFocusOnEnter`). */
+const ADDRESSES = {
+  keyboardType: Platform.OS === "android" ? "default" : "email-address",
+  autoCapitalize: "none",
+  autoCorrect: false,
+} as const;
 
 function EditButton({ label, onPress, styles }: { label: string; onPress: () => void; styles: CardStyles }) {
   return (

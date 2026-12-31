@@ -19,9 +19,9 @@ for dir in /tmp/t/paseo-plugins/post-card "$HOME/working/projects/chatbridge/pas
   rm -rf node_modules/@getpaseo/plugin/dist node_modules/@getpaseo/protocol
   cp -r "$kit/plugin/dist" node_modules/@getpaseo/plugin/dist
   ln -s "$kit/protocol" node_modules/@getpaseo/protocol
+  echo "== $dir types"; npx tsc --noEmit && echo "types OK" || status=1
   # Needs the chat command itself, which is not here.
   rm -f server/end-to-end.test.ts
-  echo "== $dir types"; npx tsc --noEmit && echo "types OK" || status=1
   echo "== $dir tests"; npm test || status=1
 done
 exit $status

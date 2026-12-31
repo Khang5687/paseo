@@ -40,7 +40,7 @@ print(json.dumps({"ok": ok, "msg_id": "ID1" if ok else None, "msg_ids": ["ID1"] 
                   "error": None if ok else "send refused", "not_sent": not ok}))
 `;
 
-async function setUp(t: TestContext) {
+async function setUp(t: TestContext, chat = CHAT) {
   const root = mkdtempSync(join(tmpdir(), "chatbridge-e2e-"));
   const project = join(root, "project");
   const home = join(root, "home");
@@ -62,7 +62,7 @@ async function setUp(t: TestContext) {
   const clock = { ahead: 0 };
   const data = join(root, "plugin");
   const mail = join(data, "mail");
-  const sends = new Sends(new SendStore(data), new YesBook(data), new ChatDeliverer(CHAT, { CHATBRIDGE_MAIL_DIR: mail }), {
+  const sends = new Sends(new SendStore(data), new YesBook(data), new ChatDeliverer(chat, { CHATBRIDGE_MAIL_DIR: mail }), {
     ...{ tokenTtlMs: 60_000, keepMs: 24 * 3600_000 },
     terms: () => ({ ...DEFAULT_TERMS, anyHour: true }),
     now: () => Date.now() + clock.ahead,
@@ -84,7 +84,7 @@ async function setUp(t: TestContext) {
     sends,
     clock,
     async chat(...args: string[]) {
-      const child = execFile(CHAT, args, { env, cwd: project });
+      const child = execFile(chat, args, { env, cwd: project });
       let out = "";
       child.stdout?.on("data", (chunk: string) => (out += chunk));
       child.stderr?.on("data", (chunk: string) => (out += chunk));
@@ -264,19 +264,20 @@ test("nobody but the card can hand out a token", async (t) => {
 
 /** Google's place, taken by tests/fake_google.py: `mode` says how the next emails end. */
 async function withGoogle(t: TestContext) {
-  const e2e = await setUp(t);
+  const e2e = await setUp(t, resolve("../tests/chat_with_fake_google.py"));
   const [mode, out] = [join(e2e.root, "mode"), join(e2e.root, "mailed.jsonl")];
   writeFileSync(mode, "ok");
   writeFileSync(out, "");
   const google = spawn("python3", [resolve("../tests/fake_google.py"), mode, out], { stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => google.kill());
   const [port] = (await once(google.stdout, "data")) as [Buffer];
-  Object.assign(process.env, { CHATBRIDGE_TEST_GOOGLE: `http://127.0.0.1:${String(port).trim()}` });
+  Object.assign(process.env, { FAKE_GOOGLE: `http://127.0.0.1:${String(port).trim()}` });
   Object.assign(e2e.env, { CHATBRIDGE_MAIL_DIR: e2e.mail });
   const box = join(e2e.mail, "shop");
   mkdirSync(box, { recursive: true });
   writeFileSync(join(box, "box.json"), JSON.stringify({ address: "shop@example.com", kind: "gmail", signature: { text: "Ken, the shop" } }));
-  writeFileSync(join(box, "token.json"), JSON.stringify({ client_id: "c", client_secret: "s", refresh_token: "r" }));
+  writeFileSync(join(box, "token.json"), JSON.stringify({ client_id: "c", client_secret: "s", refresh_token: "r", address: "shop@example.com", card_key: "ab".repeat(32) }));
+  writeFileSync(join(box, "card.key"), "ab".repeat(32));
   return {
     ...e2e,
     mode: (name: string) => writeFileSync(mode, name),
@@ -298,7 +299,7 @@ test("an email goes from the command to his tap to Google's server, with his cha
   assert.deepEqual(card.messages[0].mail?.signature, { text: "Ken, the shop" });
   assert.deepEqual(e2e.mailed(), []);
   const changes = [{ index: 0, text: "Subject: Our list\n\nHi Mai, here", to: ["mai@example.com", "boss@example.com"], cc: [] }];
-  assert.equal(await e2e.sends.decide({ id: card.id, action: "send", seen: card.digest, changes }), null);
+  assert.equal(await e2e.sends.decide({ id: card.id, action: "send", knowsMail: true, seen: card.digest, changes }), null);
   assert.equal((await e2e.until("sent")).messages[0].partsSent, 1);
   assert.deepEqual(e2e.mailed(), [
     {
@@ -315,12 +316,12 @@ test("an email whose line broke after his yes is unclear, and goes out again onl
   assert.equal((await e2e.chat("email", "--from", "shop", "--to", "mai@example.com", "--subject", "The list", "--text", "Hi {b}")).code, 0);
   const card = await e2e.until("waiting");
   e2e.mode("drops after it left");
-  assert.equal(await e2e.sends.decide({ id: card.id, action: "send", seen: card.digest }), null);
+  assert.equal(await e2e.sends.decide({ id: card.id, action: "send", knowsMail: true, seen: card.digest }), null);
   const unclear = await e2e.until("unknown");
   assert.match(unclear.error ?? "", /lost/);
   assert.equal(e2e.mailed().length, 1);
   await e2e.sends.tick();
-  assert.equal(await e2e.sends.decide({ id: card.id, action: "send", seen: unclear.digest }), "confirm-again");
+  assert.equal(await e2e.sends.decide({ id: card.id, action: "send", knowsMail: true, seen: unclear.digest }), "confirm-again");
   assert.equal(e2e.mailed().length, 1);
   assert.equal(await e2e.sends.decide({ id: card.id, action: "sent-already", seen: unclear.digest }), null);
   await e2e.until("sent");
@@ -335,7 +336,7 @@ test("an email that waits for a job goes out by itself with the blanks and the f
   assert.equal(asked.code, 0, asked.out);
   const card = await e2e.until("waiting");
   const terms = { waitMs: 0, anyHour: true, validMs: 3600_000 };
-  assert.equal(await e2e.sends.decide({ id: card.id, action: "when-done", seen: card.digest, terms }), null);
+  assert.equal(await e2e.sends.decide({ id: card.id, action: "when-done", knowsMail: true, seen: card.digest, terms }), null);
   const offer = join(e2e.root, "offer.pdf");
   writeFileSync(offer, "x");
   const filled = await e2e.chat("fill", card.id, "--set", "number=17", "--set", "total=5", "--file", offer);

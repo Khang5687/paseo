@@ -636,6 +636,7 @@ async function email({ variant, say, film, has, waitFor, back, drag }) {
     await type(".com");
     await tap("edit-view-Done");
     await say("y6-right-address");
+    await drag("send-card-body", -120);
     await tap("send-card-edit-subject");
     await say("y7-edit-subject");
     await type(" now");
@@ -683,9 +684,12 @@ async function email({ variant, say, film, has, waitFor, back, drag }) {
   await askMail(SUBJECT, { cc: FIVE, thread }, [PDF, NOTES, SHEET]);
   await film("w-email-18", async () => {
     await say("w1-open");
+    await drag("send-card-body", -250);
+    await say("w1-scrolled");
     await tap("send-card-edit-subject");
     await say("w2-edit-subject");
     await tap("edit-view-Cancel");
+    await drag("send-card-body", 250);
     await tap("send-card-edit-cc");
     await say("w3-edit-cc");
     await tap("edit-view-Cancel");

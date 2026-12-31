@@ -37,6 +37,7 @@ export function Attachments({ cardId, message, jobDone, without = [], openFile, 
             message={message.index}
             index={index}
             alone={shown.length === 1}
+            named={message.mail !== null}
           />
         ) : (
           <FileTile key={index} {...props} />
@@ -64,7 +65,8 @@ function PictureTile({
   message,
   index,
   alone,
-}: TileProps & { cardId: string; message: number; index: number; alone: boolean }) {
+  named,
+}: TileProps & { cardId: string; message: number; index: number; alone: boolean; named: boolean }) {
   const load = useRpc(previewImage);
   const { data } = useQuery({
     queryKey: ["chatbridge-preview", cardId, message, index, file.sha256],
@@ -74,7 +76,7 @@ function PictureTile({
   });
   if (!data?.uri) return <FileTile file={file} jobDone={jobDone} openFile={openFile} styles={styles} plan={plan} />;
   const { path } = file;
-  return (
+  const picture = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Open picture ${file.name}`}
@@ -85,6 +87,17 @@ function PictureTile({
     >
       <Image source={{ uri: data.uri }} resizeMode="cover" style={styles.pictureImage} />
     </Pressable>
+  );
+  // Whoever gets an email sees the name too.
+  return named ? (
+    <View style={alone ? plan.namedAlone : plan.named}>
+      {picture}
+      <Text numberOfLines={2} ellipsizeMode="middle" style={styles.small}>
+        {file.name}
+      </Text>
+    </View>
+  ) : (
+    picture
   );
 }
 

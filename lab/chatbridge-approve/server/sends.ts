@@ -12,8 +12,8 @@ import {
   type Refusal,
   type SendCard,
 } from "../shared/approval";
-import { subjectOf } from "../shared/mail";
-import { applyChanges, checkJob, checkMail, newRecord, type SendRequest, type Stage } from "./ask";
+import { EMAIL, subjectOf } from "../shared/mail";
+import { applyChanges, checkJob, checkMail, checkShows, newRecord, type SendRequest, type Stage } from "./ask";
 import {
   bindingDigest,
   bindingOf,
@@ -167,6 +167,8 @@ export class Sends {
 
       await this.orAsBefore(record, () => {
         for (const { message, at, file } of staged) message.attachments[at] = { ...file, later: true };
+        // Only what the agent brings: his own words are his, and the agent cannot change them.
+        if (record.platform === EMAIL) Object.values(values).forEach(checkShows);
         putIn(record, values);
         for (const message of keptOf(record)) {
           const heavy = tooMuchMail(record.platform, filesOf(message).map(({ size }) => size));
@@ -362,6 +364,8 @@ export class Sends {
   private goAhead(record: SendRecord, input: DecideInput, unclear: SendMessage | undefined): Refusal | null {
     const now = this.options.now();
     const approved = isApproved(record.state);
+    // An app that still runs the card from before emails cannot have shown him who gets it.
+    if (!input.knowsMail && record.messages.some(({ mail }) => mail !== null)) return "changed";
     // What is in the chat already, also in part, never goes out again.
     if (!unclear && unsentOf(record).length === 0) return "gone";
     if (input.action === "send") {
