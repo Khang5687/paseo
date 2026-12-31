@@ -61,6 +61,9 @@ import { fetchTimelinePage } from "./fetch-page.js";
 import type { TimelinePageRowShape, TimelinePageSource } from "./page-selector.js";
 import { buildSourceRow } from "./source-row.js";
 
+/** How long the search through a chat's replies may hold the daemon's thread in one go. */
+const SCAN_SLICE_MS = 8;
+
 /**
  * Tables of the timeline store. `timeline_rows` holds projected rows: `row` is the row's JSON,
  * with the text of streamed assistant and reasoning rows kept in `timeline_text` instead, one
@@ -779,17 +782,36 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
   }
 
-  scanAssistantMessagesNewestFirst(scope: TimelineScope, visit: (text: string) => boolean): void {
-    this.database.read((sql) => {
-      const { id } = requireScope(sql, scope);
-      for (const record of sql.iterate<RowRecord>(
-        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
-          "AND item_type = 'assistant_message' ORDER BY seq_start DESC",
-        id,
-      )) {
-        if (visit(extractStreamedText(withText(sql, id, parseRow(record)).item))) return;
-      }
-    });
+  async scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): Promise<void> {
+    let first: { id: number; epoch: string } | undefined;
+    let beforeSeq = Number.MAX_SAFE_INTEGER;
+    for (;;) {
+      const texts: string[] = [];
+      const more = this.database.read((sql) => {
+        // A chat that was deleted or replaced between two batches ends the search quietly.
+        const current = first ? findScope(sql, scope) : requireScope(sql, scope);
+        first ??= { id: current!.id, epoch: current!.epoch };
+        if (current?.id !== first.id || current.epoch !== first.epoch) return false;
+        // One long reply can take 20 ms to put together, so the time ends a batch, not a count.
+        const startedAt = performance.now();
+        for (const record of sql.iterate<RowRecord>(
+          `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+            "AND item_type = 'assistant_message' AND seq_start < ? ORDER BY seq_start DESC",
+          current.id,
+          beforeSeq,
+        )) {
+          texts.push(extractStreamedText(withText(sql, current.id, parseRow(record)).item));
+          beforeSeq = record.seq_start;
+          if (performance.now() - startedAt >= SCAN_SLICE_MS) return true;
+        }
+        return false;
+      });
+      if (texts.some(visit) || !more) return;
+      await setImmediate();
+    }
   }
 
   firstUserMessage(scope: TimelineScope): string | null {

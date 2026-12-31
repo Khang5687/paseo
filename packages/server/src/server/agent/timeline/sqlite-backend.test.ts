@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   sliceProjectedRowsAfter,
   sliceProjectedRowsBefore,
@@ -1977,5 +1977,76 @@ describe("timeline write byte bounds", () => {
     expect(after.hasNewer).toBe(false);
 
     raw.close();
+  });
+});
+
+describe("SQLite search through the replies, newest first", () => {
+  beforeEach(() => {
+    // Each look at the clock is a millisecond later, so a batch ends after a few replies.
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now++);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  function hundredReplies() {
+    const backend = new SqliteTimelineBackend(openTestTimelineDatabase());
+    backend.create(scope, { epoch: "e" });
+    const texts = Array.from({ length: 100 }, (_, index) => `reply ${index}`);
+    for (const text of texts) {
+      backend.append(scope, [
+        entry({ type: "user_message", text: `ask for ${text}` }),
+        entry({ type: "assistant_message", text }),
+      ]);
+    }
+    return { backend, newestFirst: texts.toReversed() };
+  }
+
+  it("reads all in order and lets other work run in between", async () => {
+    const { backend, newestFirst } = hundredReplies();
+    const seen: string[] = [];
+    const seenAtTurn: number[] = [];
+    await turnsUntil(
+      backend.scanAssistantMessagesNewestFirst(scope, (text) => {
+        seen.push(text);
+        return false;
+      }),
+      () => seenAtTurn.push(seen.length),
+    );
+
+    expect(seen).toEqual(newestFirst);
+    expect(seenAtTurn.length).toBeGreaterThan(8);
+    expect(seenAtTurn[0]).toBeLessThan(20);
+  });
+
+  it("stops at the first reply that says so", async () => {
+    const { backend, newestFirst } = hundredReplies();
+    const seen: string[] = [];
+    await backend.scanAssistantMessagesNewestFirst(scope, (text) => {
+      seen.push(text);
+      return text === "reply 50";
+    });
+    expect(seen).toEqual(newestFirst.slice(0, 50));
+  });
+
+  it("does not read a reply added while it reads", async () => {
+    const { backend, newestFirst } = hundredReplies();
+    const seen: string[] = [];
+    await backend.scanAssistantMessagesNewestFirst(scope, (text) => {
+      if (seen.push(text) === 1) {
+        backend.append(scope, [entry({ type: "assistant_message", text: "late reply" })]);
+      }
+      return false;
+    });
+    expect(seen).toEqual(newestFirst);
+  });
+
+  it("ends quietly when the chat is deleted while it reads", async () => {
+    const { backend } = hundredReplies();
+    const seen: string[] = [];
+    await backend.scanAssistantMessagesNewestFirst(scope, (text) => {
+      if (seen.push(text) === 1) backend.delete(scope);
+      return false;
+    });
+    expect(seen.length).toBeLessThan(20);
   });
 });
