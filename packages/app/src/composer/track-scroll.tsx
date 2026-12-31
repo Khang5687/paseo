@@ -212,7 +212,13 @@ export function ComposerTrackScroll({
   );
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      offset.current = event.nativeEvent.contentOffset.y;
+      const next = event.nativeEvent.contentOffset.y;
+      const shown = shownAtTop.current;
+      // A wheel starts no drag. Our own way to the view only ever comes nearer to it.
+      if (shown && Math.abs(next - shown.offset) > Math.abs(offset.current - shown.offset) + 1) {
+        shown.until = 0;
+      }
+      offset.current = next;
       dragScrollProps.onScroll(event);
     },
     [dragScrollProps],

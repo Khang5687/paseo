@@ -534,6 +534,10 @@ describe("a question tapped in the chat", () => {
     await expectAtTop("Q2");
     scrollTo(0);
     await settle();
+    // The card folds, which moves the ones under it.
+    act(() => element("open-question-Q0-pick").click());
+    await expect.poll(() => find("open-question-Q0-answered")).not.toBeNull();
+    await settle();
     expect(scroller().scrollTop).toBe(0);
   });
 
