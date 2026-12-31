@@ -84,6 +84,7 @@ import { MarkdownImageSizesContext } from "./image-sizes";
 import { drawRunnableFence, drawRunnableTaggedFence } from "@/code-run/fence";
 import { mayHaveFenceOption } from "@/code-run/target";
 import { useCodeRunScope } from "@/code-run/scope";
+import { useMarkdownPictures } from "@/markup/reply-pictures";
 import { usePictureMarkUp } from "@/markup/use-picture-mark-up";
 import { CodeFenceDocument, useCodeFenceSegments, type DrawPlainFence } from "./fence";
 import { HostMarkdownMatchersContext } from "./host-matchers";
@@ -746,15 +747,17 @@ function MarkdownPartWithImages({
   );
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
   const closeImage = useStableEvent(() => setImage(null));
+  const pictures = useMarkdownPictures(source);
   const pictureMarkUp = usePictureMarkUp({
     messageAt: bodyProps.messageAt,
     streaming: bodyProps.streaming,
     imageSources: source.imageSources,
+    pictures,
     lightbox: image,
     closeLightbox: closeImage,
   });
   const pressImage = useStableEvent(({ url }: { url: string }) => {
-    if (url === PENDING_MARKDOWN_IMAGE || pictureMarkUp.openCompare(url)) return;
+    if (url === PENDING_MARKDOWN_IMAGE) return;
     setImage({ type: "uri", uri: url });
   });
   return (
@@ -766,10 +769,10 @@ function MarkdownPartWithImages({
         <AttachmentLightbox
           source={image}
           onClose={closeImage}
-          bottomAction={pictureMarkUp.bottomAction}
+          bottomActions={pictureMarkUp.bottomActions}
+          cover={pictureMarkUp.compare}
         />
       ) : null}
-      {pictureMarkUp.compare}
     </>
   );
 }

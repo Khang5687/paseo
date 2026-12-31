@@ -98,7 +98,8 @@ function ViewportToolbarButton({
         size: "small",
         compact: isCompact,
         state: { hovered, pressed },
-        disabled,
+        // The look of a disabled button would bring a hidden one back half visible.
+        disabled: disabled && visible,
         style: visible ? styles.button : styles.buttonHidden,
       }),
     [disabled, isCompact, visible],

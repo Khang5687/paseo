@@ -1,0 +1,201 @@
+import {
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
+import {
+  StyleSheet as NativeStyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
+import Animated, { cubicBezier } from "react-native-reanimated";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import ListEnd from "lucide-react-native/icons/list-end";
+import { PILL_ICON_SIZE } from "@/components/ui/pill";
+import { boundsOf } from "@/composer/bounds";
+import { isNative } from "@/constants/platform";
+import type { Theme } from "@/styles/theme";
+import { placeFlight, START_SCALE, type Flight, type FlightPlace } from "./flight-place";
+import { QueueFlightsContext, type QueueFlights } from "./flights";
+
+export const FLIGHT_MS = 280;
+/** The copy goes while the pill under it swells. */
+const LAND_FADE_MS = 100;
+const MAX_WIDTH = 200;
+/** Long enough for a screen reader to take the words up. */
+const SAID_MS = 2_000;
+/** Strong ease-out that still shows the first frames beside Send. */
+const FLIGHT_CURVE = cubicBezier(0.32, 0.72, 0, 1);
+
+/**
+ * Draws a queued message on its way from Send to the pill. It stands inside the message box's own
+ * moving part and over all of it: Send closes the keyboard on a phone, and what flies goes down
+ * with Send and the pill instead of missing both.
+ */
+export const QueueFlightLayer = memo(function QueueFlightLayer(): ReactElement | null {
+  const flights = useContext(QueueFlightsContext);
+  return flights ? <Layer flights={flights} /> : null;
+});
+
+function Layer({ flights }: { flights: QueueFlights }): ReactElement {
+  const { flight, hasLanded, said } = useSyncExternalStore(
+    flights.subscribe,
+    flights.getView,
+    flights.getView,
+  );
+  useEffect(() => {
+    if (!hasLanded) return undefined;
+    const timer = setTimeout(() => flights.clear(), LAND_FADE_MS);
+    return () => clearTimeout(timer);
+  }, [flight, flights, hasLanded]);
+  useEffect(() => {
+    if (!said) return undefined;
+    const timer = setTimeout(flights.hush, SAID_MS);
+    return () => clearTimeout(timer);
+  }, [flights, said]);
+  return (
+    <View style={styles.layer} collapsable={false}>
+      {flight ? <FlyingMessage key={flight.id} flight={flight} hasLanded={hasLanded} /> : null}
+      {isNative ? null : (
+        <Text aria-live="polite" style={styles.said} testID="composer-queue-said">
+          {said}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function FlyingMessage({
+  flight,
+  hasLanded,
+}: {
+  flight: Flight;
+  hasLanded: boolean;
+}): ReactElement {
+  const copyRef = useRef<View>(null);
+  const [place, setPlace] = useState<FlightPlace | null>(null);
+  // Laid out in the layer's corner first, for its width and where the corner is, and drawn in the
+  // second commit of the same frame.
+  useLayoutEffect(() => {
+    const corner = boundsOf(copyRef.current);
+    if (corner) setPlace(placeFlight(flight, corner));
+  }, [flight]);
+  const flightStyle = useMemo(() => {
+    if (!place) return motionStyles.unplaced;
+    return {
+      ...place.stand,
+      animationName: {
+        from: {
+          transform: [
+            { translateX: place.awayX },
+            { translateY: place.awayY },
+            { scale: START_SCALE },
+          ],
+        },
+        to: { transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }] },
+      },
+      animationDuration: FLIGHT_MS,
+      animationTimingFunction: FLIGHT_CURVE,
+      animationFillMode: "both" as const,
+    };
+  }, [place]);
+  const fadeStyle = useMemo(() => [motionStyles.fade, hasLanded && motionStyles.gone], [hasLanded]);
+  return (
+    <Animated.View
+      ref={copyRef}
+      style={[motionStyles.flight, flightStyle]}
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      aria-hidden
+      testID="composer-queue-flight"
+    >
+      <Animated.View style={fadeStyle}>
+        <LitPillBody icon={litQueuedIcon} text={flight.words} style={styles.raised} />
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+/** A pill in the accent colour, the Send button's own: a message under way, or just there. */
+export function LitPillBody({
+  icon,
+  text,
+  style,
+}: {
+  icon: ReactElement;
+  text: string;
+  style?: StyleProp<ViewStyle>;
+}): ReactElement {
+  return (
+    <View style={[styles.body, style]}>
+      {icon}
+      <Text style={styles.label} numberOfLines={1}>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
+export const litIconColorMapping = (theme: Theme) => ({ color: theme.colors.accentForeground });
+const ThemedListEnd = withUnistyles(ListEnd);
+const litQueuedIcon = <ThemedListEnd size={PILL_ICON_SIZE} uniProps={litIconColorMapping} />;
+
+// Plain styles: Reanimated's views must not carry theme-driven ones (docs/unistyles.md).
+const motionStyles = {
+  ...NativeStyleSheet.create({
+    flight: { position: "absolute", maxWidth: MAX_WIDTH },
+    unplaced: { top: 0, left: 0, opacity: 0 },
+    gone: { opacity: 0 },
+  }),
+  fade: {
+    flex: 1,
+    transitionProperty: "opacity",
+    transitionDuration: LAND_FADE_MS,
+    transitionTimingFunction: "ease",
+  } as const,
+};
+
+const styles = StyleSheet.create((theme) => ({
+  // No height of its own: it only says where the composer's top left corner is.
+  layer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 0,
+    // Places in the window count from its left, also where the app is mirrored.
+    direction: "ltr",
+    pointerEvents: "none",
+  },
+  body: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    paddingHorizontal: theme.spacing[2],
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.accent,
+  },
+  raised: { ...theme.shadow.sm },
+  label: {
+    flexShrink: 1,
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.accentForeground,
+  },
+  said: {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    overflow: "hidden",
+    opacity: 0,
+  },
+}));

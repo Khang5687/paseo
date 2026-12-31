@@ -13,6 +13,8 @@ import { makeBlankPage } from "@/markup/blank-page";
 import { copyImageForMarkUp } from "@/markup/copy-image";
 import { sendMarkedPicture } from "@/markup/deliver";
 import { useEditorDictation, useEditorPhoto } from "@/markup/editor-parts";
+import { pictureToMarkUp } from "@/markup/pair";
+import { useMarkdownPictures } from "@/markup/reply-pictures";
 import { forgetPadDrawing, keepPadDrawing, readPadDraft, type PadPage } from "@/markup/session";
 import { askShowMe } from "@/markup/show-me";
 import { rememberMarkedPhoto } from "@/markup/store";
@@ -188,7 +190,7 @@ export function BoardMarkUpPad({ pad, phone }: { pad: BoardPad; phone: boolean }
   );
 }
 
-/** The first picture of the pad's reply, once the app has it from the host; null until then. */
+/** The picture of the pad's reply to mark up, once the app has it from the host; null until then. */
 function usePadPicture(pad: BoardPad, blank: boolean): string | null {
   const client = useHostRuntimeClient(pad.serverId);
   const workspaceRoot = useSessionStore(
@@ -199,7 +201,7 @@ function usePadPicture(pad: BoardPad, blank: boolean): string | null {
     workspaceRoot,
     serverId: pad.serverId,
   });
-  return Object.keys(source.imageSources)[0] ?? null;
+  return pictureToMarkUp(useMarkdownPictures(source));
 }
 
 const styles = StyleSheet.create({

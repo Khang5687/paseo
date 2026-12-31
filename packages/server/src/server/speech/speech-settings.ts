@@ -27,13 +27,14 @@ import {
 } from "./speech-config-resolver.js";
 import type { SpeechService } from "./speech-runtime.js";
 import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
+import { MISTRAL_API_KEY_ENV } from "./providers/mistral/tts-config.js";
 import { resolveOpenAiEndpoint } from "./providers/openai/config.js";
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
 import {
   DEFAULT_VOICE_CLEANUP_MODEL,
   DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
-  MISTRAL_API_KEY_ENV,
+  VOICE_CLEANUP_PROVIDER,
 } from "../session/voice/voice-cleanup.js";
 
 // Smart end-of-talk starts off until its measurements justify on (see docs/voice-send.md).
@@ -44,20 +45,19 @@ const DEFAULT_WAKE_WORD_THRESHOLD = 0.3;
 
 type PersistedVoiceMode = NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>;
 
-/** The key word cleanup sends; the app is told there is one only when this finds it. */
-function voiceCleanupApiKey(env: NodeJS.ProcessEnv): string | undefined {
-  return firstString(env[MISTRAL_API_KEY_ENV]);
-}
-
-/** "Clean up my words", stored or its default; on unless turned off. */
-function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, env: NodeJS.ProcessEnv) {
+/**
+ * "Clean up my words", stored or its default; on unless turned off. The wire field `hasApiKey`
+ * predates the OMP route: it now reports whether the daemon found the OMP executable. OMP owns
+ * the Mistral subscription login, so no key or login state is readable here.
+ */
+function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, cleanupAvailable: boolean) {
   const cleanup = voiceMode?.cleanup;
   return {
     enabled: cleanup?.enabled ?? true,
-    provider: cleanup?.provider ?? "mistral",
+    provider: cleanup?.provider ?? VOICE_CLEANUP_PROVIDER,
     model: cleanup?.model ?? DEFAULT_VOICE_CLEANUP_MODEL,
     timeoutMs: cleanup?.timeoutMs ?? DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
-    hasApiKey: voiceCleanupApiKey(env) !== undefined,
+    hasApiKey: cleanupAvailable,
   };
 }
 
@@ -95,23 +95,23 @@ export interface SpeechSettingsOwner {
   read(persisted: PersistedConfig): SpeechRead;
   merge(persisted: PersistedConfig, patch: SpeechSettingsPatch): PersistedConfig;
   apply(persisted: PersistedConfig): void;
-  cleanupApiKey(): string | undefined;
 }
 
 export function createSpeechSettingsOwner(params: {
   paseoHome: string;
   env: NodeJS.ProcessEnv;
   speechService: Pick<SpeechService, "reconfigure">;
+  /** Production passes whether OMP was found at daemon startup; standalone reads stay permissive. */
+  cleanupAvailable?: boolean;
 }): SpeechSettingsOwner {
-  const { paseoHome, env, speechService } = params;
+  const { paseoHome, env, speechService, cleanupAvailable } = params;
   return {
-    read: (persisted) => readSpeechSettings(persisted, env),
+    read: (persisted) => readSpeechSettings(persisted, env, { cleanupAvailable }),
     merge: (persisted, patch) => mergeSpeechSettingsPatch(persisted, patch, env),
     apply: (persisted) => {
       const resolved = resolveSpeechConfig({ paseoHome, env, persisted });
       speechService.reconfigure({ openaiConfig: resolved.openai, speechConfig: resolved.speech });
     },
-    cleanupApiKey: () => voiceCleanupApiKey(env),
   };
 }
 
@@ -161,7 +161,11 @@ export function resolveSpeechSpeed(persisted: PersistedConfig, env: NodeJS.Proce
   return Math.min(MAX_SPEECH_SPEED, Math.max(MIN_SPEECH_SPEED, speed));
 }
 
-export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.ProcessEnv): SpeechRead {
+export function readSpeechSettings(
+  persisted: PersistedConfig,
+  env: NodeJS.ProcessEnv,
+  options: { cleanupAvailable?: boolean } = {},
+): SpeechRead {
   const dictation = persisted.features?.dictation;
   const voiceMode = persisted.features?.voiceMode;
   const providers = resolveRequestedSpeechProviders({ persisted, env });
@@ -261,13 +265,14 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
           dictationFollows ? "PASEO_VOICE_LOCAL_STT_MODEL" : "PASEO_DICTATION_LOCAL_STT_MODEL",
         ),
         sttFollowsVoiceMode: dictationFollows,
+        wholeRecording: dictation?.wholeRecording !== false,
       },
       voiceMode: {
         enabled: providers.voiceStt.enabled !== false,
         ...readVoiceModeChoices(voiceMode),
         speechSpeed: resolveSpeechSpeed(persisted, env),
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
-        cleanup: readVoiceCleanup(voiceMode, env),
+        cleanup: readVoiceCleanup(voiceMode, options.cleanupAvailable ?? true),
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection
           ? {

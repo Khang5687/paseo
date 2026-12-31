@@ -1,0 +1,10 @@
+{
+  "pr": 791,
+  "title": "perf(app): move a tool label's highlight fifteen times a second",
+  "tests": [
+    "packages/app/src/components/indicator-motion/clock.test.ts",
+    "packages/app/src/components/label-shimmer/index.browser.test.tsx",
+    "packages/app/src/components/label-shimmer/sweep.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/running-indicators.spec.ts"]
+}

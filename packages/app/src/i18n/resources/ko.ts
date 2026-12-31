@@ -332,6 +332,9 @@ export const ko: TranslationResources = {
       notSent: "보내지 못했습니다: {{reason}}",
       waitingPill_one: "{{count}}개 대기 중",
       waitingPill_other: "{{count}}개 대기 중",
+      sentPill: "보냄",
+      saysQueued_one: "대기열에 추가됨, {{count}}개 대기 중",
+      saysQueued_other: "대기열에 추가됨, {{count}}개 대기 중",
       notes: "에이전트용 메모",
       notesHeader: "에이전트용 메모 · {{count}}",
       clearNotes: "메모 지우기",
@@ -1385,6 +1388,25 @@ export const ko: TranslationResources = {
       hideFolderTree: "폴더 트리 숨기기",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "변경된 파일 {{count}}개가 포함됩니다",
+        changed_other: "변경된 파일 {{count}}개가 포함됩니다",
+        pick: "새 파일은 선택하기 전에는 포함되지 않습니다",
+        tickAll: "모두 선택",
+        topFolder: "최상위 폴더",
+        tooMany: "파일이 너무 많아 여기서 고를 수 없습니다",
+        showMore: "{{more}}개 더 보기",
+        show: "{{folder}}의 파일 보기",
+        hide: "{{folder}}의 파일 숨기기",
+        updateHost:
+          "이 호스트는 아래에 없는 파일까지 새 파일을 모두 커밋합니다. 포함할 파일을 고르려면 호스트를 업데이트하세요.",
+        hostChanged:
+          "파일을 고르는 동안 호스트가 바뀌었습니다. 커밋된 내용이 없습니다. 다시 시도하세요.",
+        notNamed: "변경 사항이 너무 많아 새 파일 이름을 표시할 수 없습니다",
+        commit_one: "파일 {{count}}개 커밋",
+        commit_other: "파일 {{count}}개 커밋",
+        commitAll: "모두 포함해 커밋",
+      },
       actions: {
         moreOptions: "옵션 더 보기",
         moreActions: "작업 더 보기",
@@ -3525,8 +3547,14 @@ export const ko: TranslationResources = {
     showMe: "보여줘",
     showMeHint: "에이전트에게 만든 것의 스크린샷을 요청",
     showMeFailed: "보여줘를 보낼 수 없습니다.",
-    before: "이전 (내 것)",
+    before: "이전",
     after: "이후",
+    compare: "비교",
+    compareSlide: "슬라이드",
+    compareFlip: "전환",
+    compareBoth: "둘 다",
+    yourShot: "내 스크린샷, {{time}}",
+    flipHint: "탭하여 전환",
     compareSlider: "이전과 이후 구분선",
     pinDone: "{{number}} 완료",
     pinNeedsYou: "{{number}} 확인 필요",
@@ -4929,6 +4957,9 @@ export const ko: TranslationResources = {
         enabled: "받아쓰기",
         enabledHint: "입력하는 대신 메시지 상자에 말하세요",
         muteAudio: "받아쓰기 중 오디오 음소거",
+        wholeRecording: "전체 녹음 다시 듣기",
+        wholeRecordingHint:
+          "중지하면 Scribe가 전체 녹음을 다시 듣고, 그 텍스트가 실시간 텍스트를 대체합니다. 몇 초 걸립니다.",
       },
       phone: {
         title: "이 휴대폰",
@@ -4970,7 +5001,7 @@ export const ko: TranslationResources = {
         cleanupHint:
           "말한 내용이 에이전트에 닿기 전에 군말을 빼고, 스스로 고쳐 말하면 마지막 말만 남깁니다. 음성 모드와 메시지 상자 마이크에 적용됩니다. Mistral을 사용합니다.",
         cleanupNoKeyHint:
-          "말한 내용이 에이전트에 닿기 전에 군말과 고쳐 말한 부분을 뺍니다. 이 호스트에 MISTRAL_VIBE_API_KEY가 필요합니다. 그전까지는 들린 그대로 보냅니다.",
+          "말한 내용이 에이전트에 닿기 전에 군말과 고쳐 말한 부분을 뺍니다. 이 호스트에 OMP가 필요합니다. 그전까지는 들린 그대로 보냅니다.",
         traceAudio: "턴 오디오 보관",
         traceAudioHint:
           "각 턴에 마이크가 들은 소리를 이 호스트의 음성 기록 옆에 저장해, 놓친 턴을 나중에 확인할 수 있습니다. 14일, 최대 5GB까지 보관하며 업로드하지 않습니다.",

@@ -47,6 +47,7 @@ import {
   createNoopWorkspaceGitService,
 } from "../../test-utils/workspace-git-service-stub.js";
 import { createGitFixture } from "../../../test-utils/git-fixture.js";
+import { createTempDirSync } from "../../../test-utils/temp-dir.js";
 import { createTestProjectConfigStore } from "../../../test-utils/project-config-store.js";
 import { createWorktree, deletePaseoWorktree } from "../../../utils/worktree.js";
 import { expandTilde } from "../../../utils/path.js";
@@ -1043,6 +1044,85 @@ describe("CheckoutSession", () => {
           },
         },
       ]);
+    });
+  });
+
+  describe("commit with new files", () => {
+    function createRepo(): string {
+      const repo = createTempDirSync("checkout-session-commit-");
+      for (const args of [
+        ["init", "-b", "main"],
+        ["config", "user.email", "test@example.com"],
+        ["config", "user.name", "Test"],
+        ["config", "commit.gpgsign", "false"],
+        ["commit", "--allow-empty", "-m", "init"],
+      ]) {
+        execFileSync("git", args, { cwd: repo });
+      }
+      writeFileSync(join(repo, "mine.txt"), "mine\n");
+      writeFileSync(join(repo, "other.txt"), "other\n");
+      return repo;
+    }
+
+    function committedFiles(repo: string): string[] {
+      return execFileSync("git", ["ls-files"], { cwd: repo, encoding: "utf8" })
+        .split("\n")
+        .filter(Boolean);
+    }
+
+    it("names the new files, then commits and describes the picked one", async () => {
+      const repo = createRepo();
+      const described: unknown[] = [];
+      const { checkout, emitted } = makeCheckoutSession({
+        gitMetadataGenerator: {
+          generateCommitMessage: async (cwd, newFiles) => {
+            described.push({ cwd, newFiles });
+            return "Add mine";
+          },
+        },
+      });
+
+      await checkout.handleCommitChangesRequest({
+        type: "checkout.commit.get_changes.request",
+        cwd: repo,
+        requestId: "changes",
+      });
+      await checkout.handleCheckoutCommitRequest({
+        type: "checkout_commit_request",
+        cwd: repo,
+        addAll: true,
+        newFiles: ["mine.txt"],
+        requestId: "commit",
+      });
+
+      expect(emitted[0]).toEqual({
+        type: "checkout.commit.get_changes.response",
+        payload: {
+          cwd: repo,
+          changedFileCount: 0,
+          newFolders: [{ path: "", fileCount: 2, files: ["mine.txt", "other.txt"] }],
+          error: null,
+          requestId: "changes",
+        },
+      });
+      expect(emitted[1]).toMatchObject({ payload: { success: true, requestId: "commit" } });
+      expect(described).toEqual([{ cwd: repo, newFiles: ["mine.txt"] }]);
+      expect(committedFiles(repo)).toEqual(["mine.txt"]);
+    });
+
+    it("commits every new file for a client that does not name any", async () => {
+      const repo = createRepo();
+      const { checkout } = makeCheckoutSession();
+
+      await checkout.handleCheckoutCommitRequest({
+        type: "checkout_commit_request",
+        cwd: repo,
+        message: "All",
+        addAll: true,
+        requestId: "commit",
+      });
+
+      expect(committedFiles(repo)).toEqual(["mine.txt", "other.txt"]);
     });
   });
 

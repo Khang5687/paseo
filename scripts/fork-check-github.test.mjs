@@ -11,6 +11,7 @@ import {
   makeWay,
   planNextBuild,
   practiceMerge,
+  readPrs,
   startGithubCheck,
 } from "./fork-check-github.mjs";
 import { checksByTurn } from "./fork-build-lib.mjs";
@@ -188,6 +189,40 @@ function repoWithBranches(t, branches) {
   git("checkout", "--quiet", "main");
   return { root, git };
 }
+
+test("a check right after a push takes the pushed commit, though GitHub's PR still names the one before", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "fork-check-pushed-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const commit = (message) => {
+    git(
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      message,
+    );
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "fix/a");
+  git("remote", "add", "origin", dir);
+  const before = commit("before");
+  const pushed = commit("pushed");
+  const { runGh } = fakeGh([{ title: "A", headRefName: "fix/a", headRefOid: before }]);
+
+  const prs = await readPrs({ repo: "o/r", numbers: ["58"], runGh, git });
+  assert.deepEqual(prs, [{ pr: "58", title: "A", branch: "fix/a", head: pushed }]);
+
+  const gone = fakeGh([{ title: "B", headRefName: "fix/b" }]);
+  await assert.rejects(
+    readPrs({ repo: "o/r", numbers: ["59"], runGh: gone.runGh, git }),
+    /#59: origin has no branch fix\/b/,
+  );
+});
 
 test("the practice merge has the tree and the history the build's own merges get", (t) => {
   const { root, git } = repoWithBranches(t, {

@@ -328,6 +328,9 @@ export const vi: TranslationResources = {
       notSent: "Không gửi được: {{reason}}",
       waitingPill_one: "{{count}} đang chờ",
       waitingPill_other: "{{count}} đang chờ",
+      sentPill: "Đã gửi",
+      saysQueued_one: "Đã vào hàng đợi, {{count}} đang chờ",
+      saysQueued_other: "Đã vào hàng đợi, {{count}} đang chờ",
       notes: "Ghi chú cho agent",
       notesHeader: "Ghi chú cho agent · {{count}}",
       clearNotes: "Xóa ghi chú",
@@ -1379,6 +1382,24 @@ export const vi: TranslationResources = {
       hideFolderTree: "Ẩn cây thư mục",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "{{count}} tệp đã sửa sẽ vào commit",
+        changed_other: "{{count}} tệp đã sửa sẽ vào commit",
+        pick: "Tệp mới sẽ không vào cho đến khi bạn chọn",
+        tickAll: "Chọn tất cả",
+        topFolder: "Thư mục gốc",
+        tooMany: "Quá nhiều tệp để chọn ở đây",
+        showMore: "Hiện thêm {{more}}",
+        show: "Hiện các tệp trong {{folder}}",
+        hide: "Ẩn các tệp trong {{folder}}",
+        updateHost:
+          "Máy chủ này commit mọi tệp mới, kể cả tệp không hiện bên dưới. Hãy cập nhật máy chủ để chọn tệp nào sẽ vào.",
+        hostChanged: "Máy chủ đã thay đổi trong lúc bạn chọn tệp. Chưa commit gì cả. Hãy thử lại.",
+        notNamed: "Có quá nhiều thay đổi nên không hiện được tên các tệp mới",
+        commit_one: "Commit {{count}} tệp",
+        commit_other: "Commit {{count}} tệp",
+        commitAll: "Commit cùng tất cả",
+      },
       actions: {
         moreOptions: "Tùy chọn khác",
         moreActions: "Thao tác khác",
@@ -3534,8 +3555,14 @@ export const vi: TranslationResources = {
     showMe: "Cho xem",
     showMeHint: "Nhờ agent chụp màn hình thứ nó đã làm",
     showMeFailed: "Không gửi được Cho xem.",
-    before: "Trước (của bạn)",
+    before: "Trước",
     after: "Sau",
+    compare: "So sánh",
+    compareSlide: "Trượt",
+    compareFlip: "Lật",
+    compareBoth: "Cả hai",
+    yourShot: "Ảnh của bạn, {{time}}",
+    flipHint: "Chạm để lật",
     compareSlider: "Thanh chia trước và sau",
     pinDone: "{{number}} xong",
     pinNeedsYou: "{{number}} cần bạn",
@@ -4927,6 +4954,9 @@ export const vi: TranslationResources = {
         enabled: "Đọc chính tả",
         enabledHint: "Nói vào ô soạn tin thay vì gõ",
         muteAudio: "Tắt tiếng khi đang đọc chính tả",
+        wholeRecording: "Nghe lại toàn bộ bản ghi",
+        wholeRecordingHint:
+          "Khi bạn dừng, Scribe nghe lại toàn bộ bản ghi và văn bản đó thay cho văn bản trực tiếp. Mất vài giây.",
       },
       phone: {
         title: "Điện thoại này",
@@ -4968,7 +4998,7 @@ export const vi: TranslationResources = {
         cleanupHint:
           "Bỏ từ đệm và chỉ giữ ý cuối khi bạn tự sửa lời, trước khi lời nói tới agent. Dùng cho chế độ giọng nói và mic ở ô tin nhắn. Dùng Mistral.",
         cleanupNoKeyHint:
-          "Bỏ từ đệm và lời tự sửa trước khi lời nói tới agent. Cần MISTRAL_VIBE_API_KEY trên máy chủ này; trước đó lời nói được gửi nguyên văn.",
+          "Bỏ từ đệm và lời tự sửa trước khi lời nói tới agent. Cần OMP trên máy chủ này; trước đó lời nói được gửi nguyên văn.",
         traceAudio: "Giữ âm thanh từng lượt nói",
         traceAudioHint:
           "Lưu những gì mic nghe được ở mỗi lượt, cạnh nhật ký giọng nói trên máy chủ này, để kiểm tra lại lượt bị mất. Giữ 14 ngày, tối đa 5 GB. Không bao giờ tải lên.",

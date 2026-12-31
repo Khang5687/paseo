@@ -59,8 +59,21 @@ export interface StreamingTranscriptionSession {
   on(event: "error", handler: (err: unknown) => void): unknown;
 }
 
+/** Hears a finished recording in one request, for a text better than the live pieces joined. */
+export interface RecordingTranscriber {
+  readonly model: string;
+  /** The longest `transcribe` takes for this much audio before it rejects. */
+  budgetMs(audioSeconds: number): number;
+  /** Mono PCM16LE chunks in order. Resolves with words, never `""`; rejects otherwise. */
+  transcribe(pcm16: Buffer[], sampleRate: number): Promise<string>;
+}
+
 export interface SpeechToTextProvider {
   id: "openai" | "local" | (string & {});
+  /** The model its live sessions hear with, when it names one. */
+  readonly model?: string;
+  /** Only on a site that can also hear a whole recording (dictation on Scribe). */
+  readonly recordingTranscriber?: RecordingTranscriber;
   createSession(params: {
     logger: pino.Logger;
     language?: string;

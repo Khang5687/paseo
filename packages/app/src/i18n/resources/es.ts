@@ -333,6 +333,9 @@ export const es: TranslationResources = {
       notSent: "No se pudo enviar: {{reason}}",
       waitingPill_one: "{{count}} en cola",
       waitingPill_other: "{{count}} en cola",
+      sentPill: "Enviado",
+      saysQueued_one: "En cola, {{count}} en espera",
+      saysQueued_other: "En cola, {{count}} en espera",
       notes: "Notas para el agente",
       notesHeader: "Notas para el agente · {{count}}",
       clearNotes: "Borrar notas",
@@ -1395,6 +1398,25 @@ export const es: TranslationResources = {
       hideFolderTree: "Ocultar árbol de carpetas",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "Se incluye {{count}} archivo modificado",
+        changed_other: "Se incluyen {{count}} archivos modificados",
+        pick: "Los archivos nuevos quedan fuera hasta que los marques",
+        tickAll: "Marcar todos",
+        topFolder: "Carpeta principal",
+        tooMany: "Demasiados archivos para elegirlos aquí",
+        showMore: "Mostrar {{more}} más",
+        show: "Mostrar los archivos de {{folder}}",
+        hide: "Ocultar los archivos de {{folder}}",
+        updateHost:
+          "Este host incluye todos los archivos nuevos en el commit, también los que falten abajo. Actualiza el host para elegir cuáles entran.",
+        hostChanged:
+          "El host cambió mientras elegías archivos. No se hizo ningún commit. Vuelve a intentarlo.",
+        notNamed: "Hay demasiados cambios para mostrar los nombres de los archivos nuevos",
+        commit_one: "Hacer commit de {{count}} archivo",
+        commit_other: "Hacer commit de {{count}} archivos",
+        commitAll: "Hacer commit con todos",
+      },
       actions: {
         moreOptions: "Más opciones",
         moreActions: "Más acciones",
@@ -3560,8 +3582,14 @@ export const es: TranslationResources = {
     showMe: "Muéstramelo",
     showMeHint: "Pide al agente una captura de lo que hizo",
     showMeFailed: "No se pudo enviar Muéstramelo.",
-    before: "Antes (tuya)",
+    before: "Antes",
     after: "Después",
+    compare: "Comparar",
+    compareSlide: "Deslizar",
+    compareFlip: "Alternar",
+    compareBoth: "Ambas",
+    yourShot: "Tu captura, {{time}}",
+    flipHint: "Toca para alternar",
     compareSlider: "División antes y después",
     pinDone: "{{number}} hecho",
     pinNeedsYou: "{{number}} te necesita",
@@ -4923,6 +4951,9 @@ export const es: TranslationResources = {
         enabled: "Dictado",
         enabledHint: "Habla en el cuadro de mensaje en lugar de escribir",
         muteAudio: "Silenciar el audio durante el dictado",
+        wholeRecording: "Escuchar la grabación completa",
+        wholeRecordingHint:
+          "Al parar, Scribe vuelve a escuchar toda la grabación y su texto sustituye al texto en vivo. Tarda unos segundos.",
       },
       phone: {
         title: "Este teléfono",
@@ -4965,7 +4996,7 @@ export const es: TranslationResources = {
         cleanupHint:
           "Quita las muletillas y deja solo lo que quisiste decir cuando te corriges, antes de que tus palabras lleguen al agente. Modo de voz y micrófono del cuadro de mensaje. Usa Mistral.",
         cleanupNoKeyHint:
-          "Quita las muletillas y las correcciones habladas antes de que tus palabras lleguen al agente. Necesita MISTRAL_VIBE_API_KEY en este host; hasta entonces tus palabras van tal cual se oyeron.",
+          "Quita las muletillas y las correcciones habladas antes de que tus palabras lleguen al agente. Necesita OMP en este host; hasta entonces tus palabras van tal cual se oyeron.",
         traceAudio: "Guardar el audio de cada turno",
         traceAudioHint:
           "Guarda lo que oyó el micrófono en cada turno junto al registro de voz en este host, para revisar después un turno perdido. Se guarda 14 días, como máximo 5 GB. Nunca se sube.",

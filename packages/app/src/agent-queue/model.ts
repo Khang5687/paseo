@@ -38,6 +38,8 @@ export interface AgentQueueSnapshot {
   items: readonly PaseoAgentQueueItem[];
   /** Rows with a command or optimistic enqueue in flight. */
   busy: ReadonlySet<string>;
+  /** Rows he is taking out of the queue, until the host has answered. */
+  takingBack: ReadonlySet<string>;
 }
 
 /**
@@ -69,6 +71,7 @@ export function createAgentQueueModel({
     active: initialActive,
   });
   let busy: ReadonlySet<string> = new Set();
+  let takingBack: ReadonlySet<string> = new Set();
   let view: { source: unknown; busy: ReadonlySet<string>; snapshot: AgentQueueSnapshot } | null =
     null;
   const listeners = new Set<() => void>();
@@ -86,6 +89,7 @@ export function createAgentQueueModel({
           heldReason: source.data?.meta.heldReason ?? null,
           items: source.data?.items ?? stand?.items ?? [],
           busy: mergeSets(busy, source.pending),
+          takingBack,
         },
       };
     }
@@ -111,19 +115,20 @@ export function createAgentQueueModel({
   const command = async <T>(
     messageId: string,
     run: (client: AgentQueueClient) => Promise<T>,
+    takesBack = false,
   ): Promise<T | null> => {
     const snapshot = getSnapshot();
     const row = snapshot.items.find((entry) => entry.id === messageId);
     if (!row || row.state === "dispatching" || snapshot.busy.has(messageId)) return null;
     const client = connected();
     busy = new Set(busy).add(messageId);
+    if (takesBack) takingBack = new Set(takingBack).add(messageId);
     changed();
     try {
       return await run(client);
     } finally {
-      const next = new Set(busy);
-      next.delete(messageId);
-      busy = next;
+      busy = without(busy, messageId);
+      if (takesBack) takingBack = without(takingBack, messageId);
       changed();
     }
   };
@@ -147,27 +152,31 @@ export function createAgentQueueModel({
       messageId: string,
       options?: { optimistic?: boolean; restoreRunResults?: boolean },
     ) =>
-      command(messageId, async (client) => {
-        if (options?.optimistic) {
-          const overlay = optimisticRemoveAgentQueueItem(client, agentId, messageId);
-          try {
-            const result = await client.withdrawAgentQueueItem(agentId, messageId);
-            if (result.withdrawn) overlay.commit();
-            else overlay.rollback();
-            return result;
-          } catch (error) {
-            overlay.rollback();
-            throw error;
+      command(
+        messageId,
+        async (client) => {
+          if (options?.optimistic) {
+            const overlay = optimisticRemoveAgentQueueItem(client, agentId, messageId);
+            try {
+              const result = await client.withdrawAgentQueueItem(agentId, messageId);
+              if (result.withdrawn) overlay.commit();
+              else overlay.rollback();
+              return result;
+            } catch (error) {
+              overlay.rollback();
+              throw error;
+            }
           }
-        }
-        const result = await client.withdrawAgentQueueItem(agentId, messageId, {
-          restoreRunResults: options?.restoreRunResults,
-        });
-        // The host confirmed the removal. Hide the row now so it is not pressable again
-        // between this answer and the next update.
-        if (result.withdrawn) optimisticRemoveAgentQueueItem(client, agentId, messageId).commit();
-        return result;
-      }),
+          const result = await client.withdrawAgentQueueItem(agentId, messageId, {
+            restoreRunResults: options?.restoreRunResults,
+          });
+          // The host confirmed the removal. Hide the row now so it is not pressable again
+          // between this answer and the next update.
+          if (result.withdrawn) optimisticRemoveAgentQueueItem(client, agentId, messageId).commit();
+          return result;
+        },
+        true,
+      ),
     promote: (messageId: string, activeTurnBehavior: ActiveTurnBehavior) =>
       command(messageId, async (client) => {
         const overlay = optimisticPromoteAgentQueueItem(client, agentId, messageId);
@@ -216,6 +225,12 @@ export function createAgentQueueModel({
       }
     },
   };
+}
+
+function without(set: ReadonlySet<string>, value: string): ReadonlySet<string> {
+  const rest = new Set(set);
+  rest.delete(value);
+  return rest;
 }
 
 function mergeSets(left: ReadonlySet<string>, right: ReadonlySet<string>): ReadonlySet<string> {

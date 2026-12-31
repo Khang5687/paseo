@@ -156,7 +156,7 @@ beforeAll(async () => {
     JSON.stringify({
       version: 1,
       pluginsEnabled: true,
-      features: { voiceMode: { tts: { provider: "elevenlabs" } } },
+      features: { voiceMode: { stt: { provider: "mistral" }, tts: { provider: "elevenlabs" } } },
       agents: {
         providers: {
           ...Object.fromEntries(PROVIDERS.map((id) => [id, { enabled: true, command: probe(id) }])),
@@ -206,7 +206,7 @@ test("speech and the OpenRouter usage card still find their keys", async () => {
     hasApiKey: true,
     route: "direct",
   });
-  expect(config.features?.voiceMode.cleanup).toMatchObject({ hasApiKey: true });
+  expect(config.features?.voiceMode.stt).toMatchObject({ provider: "mistral", hasApiKey: true });
   const { reports } = await client.listUsageReports();
   // The card had a key to ask with: what failed is the closed proxy.
   expect(reports.find((report) => report.id === "openrouter-host:key")?.report).toEqual({
@@ -367,7 +367,10 @@ test("a terminal worker from before the list starts clean terminals", async () =
     process.kill(pid, "SIGKILL");
     await before.close().catch(() => undefined);
 
-    running = startDaemon(oldHome, { [LIST]: PRIVATE.join(",") });
+    running = startDaemon(oldHome, {
+      [LIST]: PRIVATE.join(","),
+      PASEO_VOICE_STT_PROVIDER: "mistral",
+    });
     const after = await connect(oldHome, running, pid);
     await openTerminal(after, [PROBE, "after-list"]);
     expect(await namesOf("after-list")).toEqual([SHARED]);
@@ -381,7 +384,7 @@ test("a terminal worker from before the list starts clean terminals", async () =
     await openTerminal(restarted, [PROBE, "after-restart"]);
     expect(await namesOf("after-restart")).toEqual([SHARED]);
     const { config } = await restarted.getDaemonConfig();
-    expect(config.features?.voiceMode.cleanup).toMatchObject({ hasApiKey: true });
+    expect(config.features?.voiceMode.stt).toMatchObject({ provider: "mistral", hasApiKey: true });
     await restarted.close();
   } finally {
     await stopDaemon(oldHome, running);

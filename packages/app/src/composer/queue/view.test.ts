@@ -45,6 +45,7 @@ function present(
       heldReason: options.heldReason ?? null,
       items,
       busy: new Set(options.busy),
+      takingBack: new Set(),
     },
     {
       t: i18n.t,
@@ -301,6 +302,7 @@ describe("presentQueue", () => {
           item("b", { seq: 2, state: "queued", held: true }),
         ],
         busy: new Set(),
+        takingBack: new Set(),
       },
       {
         t: i18n.t,
@@ -321,6 +323,7 @@ describe("presentQueue", () => {
         heldReason: null,
         items: [item("a", { state: "queued", held: true })],
         busy: new Set(),
+        takingBack: new Set(),
       },
       {
         t: i18n.t,

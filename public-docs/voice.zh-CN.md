@@ -298,6 +298,7 @@ ElevenLabs Scribe（v3 Live）可以负责收听：语音模式中你说的话�
 ```
 
 - **它需要主机环境中的 `ELEVENLABS_API_KEY`。** OpenRouter 没有实时 Scribe，所以 `OPENROUTER_API_KEY` 在这里无效。守护进程找不到密钥时，设置中会显示“缺少 API 密钥”，在此之前由本地模型收听。
+- **听写会把整段录音再听一遍。** 实时文字是分段识别的，段与段交界处的词可能出错。停止听写时，Paseo 会把整段录音发给 Scribe v3，用它的文字替换实时文字。这需要几秒钟，并在实时识别费用之外按每小时音频约 0.20 美元计费。请求失败或耗时过长时，发送实时文字。语音模式不这样做。默认开启；可在 **设置 > 语音 > 听写 > 重听整段录音** 中关闭，或设置 `features.dictation.wholeRecording: false`。
 - **本地模型随时待命。** 如果 Scribe 出错（没有网络、额度用完、返回错误）或 3 秒内没有回应，这一轮会改由本地模型从第一个词开始听写，你说的话不会丢失。之后 Paseo 会在 30 秒内继续使用本地模型，再尝试 Scribe。选择 ElevenLabs 会下载本地模型，让它随时可用。
 - **`keyterms`** 是 Scribe 应该预期的额外词语，例如人名。Paseo 已经发送一个简短列表（Paseo、Omen、Jarvis、subagent、worktree、fork、OMP、Claude、Opus、FitUp、Fretz、Codex、APK、daemon）；你的词会加在后面，最多 100 个。
 - **`language`** 指定一种语言，例如 `"en"`。不设置时由 Scribe 自动识别。

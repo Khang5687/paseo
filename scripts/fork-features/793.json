@@ -1,0 +1,5 @@
+{
+  "pr": 793,
+  "title": "fix(fork): check a PR's pushed commit, not the one GitHub still shows",
+  "tests": ["scripts/fork-check-github.test.mjs"]
+}

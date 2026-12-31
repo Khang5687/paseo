@@ -3,6 +3,7 @@ import { isWeb } from "@/constants/platform";
 import { darkHighlightColors, lightHighlightColors } from "@getpaseo/highlight/themes";
 import {
   deriveBorderLadder,
+  deriveControlBorder,
   derivePageSurfaceStates,
   deriveSurfaceStates,
   deriveTreeGuide,
@@ -398,6 +399,7 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     foregroundExtraMuted: tint.foregroundExtraMuted,
 
     ...borders,
+    borderControl: deriveControlBorder(tint, tint.foreground),
 
     accent: tint.accent,
     accentBright: tint.accentBright,
@@ -551,6 +553,7 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     foregroundExtraMuted: tint.foregroundExtraMuted,
 
     ...borders,
+    borderControl: deriveControlBorder(tint, foreground),
 
     accent: tint.accent,
     accentBright: tint.accentBright,

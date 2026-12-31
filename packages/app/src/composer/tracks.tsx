@@ -56,6 +56,7 @@ import {
   useSharesPillRow,
   type ComposerPillRow,
 } from "./pill-styles";
+import { boundsOf } from "./bounds";
 import { usePillRowStart } from "./pill-row-start";
 import { PillRowTaps, usePillRowTap } from "./pill-row-taps";
 import { COMPOSER_STATUS_LINE_SLOP, useComposerStatusLine } from "./status-line";
@@ -120,9 +121,25 @@ export function ComposerTrackBar({
   const hasOnePill = pillCount === 1;
   const { showStart, scrollRef, touch } = usePillRowStart();
   const [taps] = useState(() => new PillRowTaps());
+  const roomRef = useRef<View>(null);
+  const pillsRef = useRef<View>(null);
+  const placeAtStart = useCallback((pill: View) => {
+    const room = boundsOf(roomRef.current);
+    const pills = boundsOf(pillsRef.current);
+    const place = boundsOf(pill);
+    return room && pills && place && { ...place, x: room.x + place.x - pills.x };
+  }, []);
   const pillRow = useMemo<ComposerPillRow>(
-    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth, showStart, taps }),
-    [addPill, hasOnePill, pillsWidth, rowWidth, showStart, taps],
+    () => ({
+      addPill,
+      hasOnePill,
+      width: rowWidth,
+      pillsWidth,
+      showStart,
+      placeAtStart,
+      taps,
+    }),
+    [addPill, hasOnePill, pillsWidth, placeAtStart, rowWidth, showStart, taps],
   );
   const pills = <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>;
   return (
@@ -135,6 +152,7 @@ export function ComposerTrackBar({
     >
       <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
         <View
+          ref={roomRef}
           style={[styles.trackRoom, statusLine && styles.trackRoomLine]}
           pointerEvents="box-none"
           onLayout={handleRowLayout}
@@ -157,6 +175,7 @@ export function ComposerTrackBar({
                   scrollEventThrottle={16}
                 >
                   <View
+                    ref={pillsRef}
                     style={[styles.track, statusLine && styles.trackLine]}
                     pointerEvents="box-none"
                     onLayout={isCompact ? handlePillsLayout : undefined}
@@ -245,6 +264,8 @@ export interface ComposerTrackPillProps {
   onOpenChange?: (open: boolean) => void;
   /** It opens with the cursor in a field of the panel. */
   startsInField?: boolean;
+  /** It only says something: no button, and nothing opens. */
+  isStill?: boolean;
 }
 
 /**
@@ -324,6 +345,7 @@ export function ComposerTrackPill({
   open: controlledOpen,
   onOpenChange,
   startsInField,
+  isStill = false,
 }: ComposerTrackPillProps): ReactElement {
   const [targetOpen, setTargetOpen] = useKeyedState(targetKey ?? "", false);
   const followsTarget = targetKey !== undefined && controlledOpen === undefined;
@@ -346,6 +368,7 @@ export function ComposerTrackPill({
         testID={testID}
         accessibilityLabel={accessibilityLabel ?? segments.map((segment) => segment.text).join(" ")}
         roomy={roomy}
+        isStill={isStill}
       />
       <MenuSurface
         side="top"
@@ -378,11 +401,13 @@ function ComposerTrackPillTrigger({
   testID,
   accessibilityLabel,
   roomy,
+  isStill,
 }: {
   segments: readonly ComposerTrackPillSegment[];
   testID: string;
   accessibilityLabel: string;
   roomy: boolean;
+  isStill: boolean;
 }): ReactElement {
   const { open } = useMenuContext("ComposerTrackPill");
   const accessibilityState = useMemo(() => ({ expanded: open }), [open]);
@@ -433,6 +458,40 @@ function ComposerTrackPillTrigger({
     [open, pillLabel],
   );
 
+  const content = (
+    <View style={styles.segments}>
+      {segments.map((segment, index) => {
+        const { text, suffix } = (sharesRow && segment.shared) || segment;
+        return (
+          <View
+            key={segment.bucket ?? "plain"}
+            style={styles.segment}
+            testID={`${testID}-segment-${index}`}
+          >
+            {segment.icon ?? (
+              <ComposerTrackMark
+                bucket={segment.bucket}
+                scheduled={segment.scheduled}
+                waiting={segment.waiting}
+              />
+            )}
+            <Text style={labelStyle} numberOfLines={1}>
+              {text}
+            </Text>
+            {suffix ? <Text style={suffixStyle}>{suffix}</Text> : null}
+            {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+  if (isStill) {
+    return (
+      <View testID={testID} style={[pillBody, isCompact ? compactWidth : wideWidth]}>
+        {content}
+      </View>
+    );
+  }
   return (
     <MenuTrigger
       testID={testID}
@@ -446,31 +505,7 @@ function ComposerTrackPillTrigger({
       hitSlop={touchSlop.hitSlop}
     >
       {touchSlop.area}
-      <View style={styles.segments}>
-        {segments.map((segment, index) => {
-          const { text, suffix } = (sharesRow && segment.shared) || segment;
-          return (
-            <View
-              key={segment.bucket ?? "plain"}
-              style={styles.segment}
-              testID={`${testID}-segment-${index}`}
-            >
-              {segment.icon ?? (
-                <ComposerTrackMark
-                  bucket={segment.bucket}
-                  scheduled={segment.scheduled}
-                  waiting={segment.waiting}
-                />
-              )}
-              <Text style={labelStyle} numberOfLines={1}>
-                {text}
-              </Text>
-              {suffix ? <Text style={suffixStyle}>{suffix}</Text> : null}
-              {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
-            </View>
-          );
-        })}
-      </View>
+      {content}
     </MenuTrigger>
   );
 }

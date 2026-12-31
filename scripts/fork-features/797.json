@@ -1,0 +1,5 @@
+{
+  "pr": 797,
+  "title": "fix(app): an empty checkbox is visible in every theme",
+  "tests": ["packages/app/src/styles/theme-contrast.test.ts"]
+}

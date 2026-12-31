@@ -22,6 +22,10 @@ Explorer is a dedicated dock/overlay for workspace tools; the side pane is an or
 - Compact overlay selection and saved dock visibility are independent. Folding changes geometry, not either mode's intent.
 - Compact tabs show no inline close buttons and scroll at natural width; pointer tabs shrink toward their minimum first.
 
+## Commit in Changes
+
+Several agents can share one folder, so Commit never takes a file Git does not know yet without a tick from the user. Every commit started in the app goes through `commit` in `packages/app/src/git/actions-store.ts`, which asks (`git/commit-new-files`) when there are new files. The app always sends `newFiles` to a host that knows the field, even empty: a file that appears after the question then stays out. A request without `newFiles` still commits everything, for older clients and agents. A new file somebody staged already counts as chosen.
+
 ## Placement Intent
 
 | Mode      | New target               | Existing target            |

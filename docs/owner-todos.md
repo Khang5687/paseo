@@ -27,6 +27,7 @@ A chat with a waiting command to-do says so above its composer, next to the ques
 "Waiting on you: install the updated broker", with "+2 more" for the commands after it, and the
 command-colour mark. A command with no title goes by its C-number. Tapping it opens the same rows
 as Your to-dos, without the chat name: Run for each command, Skip and Done, acting the same way.
+Here the buttons always stand under the words, so a long title gets the panel's full width.
 When the last one is ticked off, the line goes with the command dot. Plain to-dos never make a chat
 wait, so they stay off this line. With open ❓ questions too, the questions pill comes first.
 The line reads the same rule the host uses for the wait (`waitingCommandTodos` in

@@ -240,6 +240,15 @@ describe.each(themes)("$name", ({ theme }) => {
     },
   );
 
+  it.each(["surface0", "surface1", "surface2"] as const)(
+    "outlines an empty control at 3:1 on %s",
+    (surface) => {
+      const background = paintedOver(colors.surface0, colors[surface]);
+      const outline = paintedOver(background, colors.borderControl);
+      expect(contrastRatio(background, outline)).toBeGreaterThanOrEqual(3);
+    },
+  );
+
   it("keeps the selected row's title readable", () => {
     const onSidebar = contrastRatio(colors.foreground, colors.surfaceSidebar);
     const onSelected = contrastRatio(colors.foreground, colors.surfaceSidebarSelected);
