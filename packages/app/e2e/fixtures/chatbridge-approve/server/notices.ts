@@ -1,11 +1,14 @@
 import { isApproved, isUnsent } from "../shared/approval";
-import { gapsOf, openBlanks } from "./content";
+import { EMAIL } from "../shared/mail";
+import { noteWords } from "../shared/notes";
+import { gapsOf, notesOf, openBlanks } from "./content";
+import { REWRITE_MS, editCommand, notedOf } from "./rewrite";
 import { filesOf } from "./store";
 import type { SendMessage, SendRecord } from "./store";
 import type { Sends } from "./sends";
 import { clockOf } from "./when";
 
-const PLATFORM: Record<string, string> = { wa: "WhatsApp", zalo: "Zalo" };
+const PLATFORM: Record<string, string> = { wa: "WhatsApp", zalo: "Zalo", [EMAIL]: "email" };
 const GIVE_UP_MS = 24 * 60 * 60 * 1000;
 const RETRY_MS = 30 * 1000;
 
@@ -13,6 +16,10 @@ export const platformName = (platform: string): string => PLATFORM[platform] ?? 
 
 /** In quotes and on one line, so a chat's name never reads as chatbridge's own sentence. */
 const chatOf = (r: SendRecord): string => (r.chatName === null ? r.chatId : JSON.stringify(r.chatName));
+/** Which send, and where it goes. */
+const whereOf = (r: SendRecord): string => (r.platform === EMAIL ? `${chatOf(r)} by email from ${r.chatId}` : `${chatOf(r)} on ${platformName(r.platform)}`);
+/** Where somebody sees whether an unclear one is out. */
+const check = (r: SendRecord): string => (r.platform === EMAIL ? `Check the Sent folder of ${r.chatId}` : "Check the chat");
 
 const editOf = (m: SendMessage): string => `You wrote:\n${m.originalText}\n\nWhat went out:\n${m.text}`;
 
@@ -21,6 +28,13 @@ const leftOut = (m: SendMessage): string => {
   const names = m.attachments.flatMap((a) => (a.off ? [a.name] : []));
   return names.length > 0 ? `\nThe owner took off ${names.join(", ")}, so it did not go out.` : "";
 };
+
+/** The people he changed, so the agent knows who has it. */
+const whomOf = ({ mail }: SendMessage): string =>
+  [
+    ...(mail?.agentTo ? [`\nThe owner changed To. You asked for ${mail.agentTo.join(", ")}. It says ${mail.to.join(", ")}.`] : []),
+    ...(mail?.agentCc ? [`\nThe owner changed Cc. You asked for ${mail.agentCc.join(", ") || "none"}. It says ${mail.cc.join(", ") || "none"}.`] : []),
+  ].join("");
 
 /** How each message of a set ended, by its place in the ask. */
 function messageLines(r: SendRecord): string {
@@ -80,7 +94,7 @@ function changesOf(r: SendRecord): string {
       ...(off.length > 0 ? [`${which}he took off ${off.join(", ")}.`] : []),
     ];
   });
-  return lines.map((line) => `\n${line}`).join("");
+  return lines.map((line) => `\n${line}`).join("") + r.messages.map(whomOf).join("");
 }
 
 /** A file name can hold anything, also what a shell would run. */
@@ -97,7 +111,7 @@ function fillCommand(r: SendRecord): string {
 /** A yes for later, and the end of one. */
 function earlyNoticeFor(r: SendRecord): string {
   const count = r.messages.length;
-  const what = `${count > 1 ? `The ${count} messages` : "The message"} to ${chatOf(r)} on ${platformName(r.platform)} (id ${r.id})`;
+  const what = `${count > 1 ? `The ${count} messages` : "The message"} to ${whereOf(r)} (id ${r.id})`;
   if (r.state === "armed") {
     const until = clockOf(r.job?.validUntil ?? 0, r.stateAt);
     return `The owner said yes ahead of time, until ${until}. ${what}: when the job is done, run\n${fillCommand(r)}\nIt goes out by itself after his wait. Anything that does not fit the blanks asks him again.${changesOf(r)}`;
@@ -110,18 +124,35 @@ function earlyNoticeFor(r: SendRecord): string {
   return `${what} did not go out: ${why}. The card waits for his tap, so do not ask for it a second time.${more}`;
 }
 
+/** His notes, and how to hand in the edit. */
+function rewriteNoticeFor(r: SendRecord): string {
+  const noted = notedOf(r);
+  const each = noted.map(({ message, number }) => {
+    const which = r.messages.length > 1 ? `Message ${number}, with his notes in it` : "The text, with his notes in it";
+    const notes = notesOf(r, message).map((note, at) => `${at + 1}. ${noteWords(note) || "(empty: fill in what fits there)"}`);
+    return `${which}:\n${message.text}\n\nThe notes:\n${notes.join("\n")}\n\nHand it in:\n${editCommand(r, number)}`;
+  });
+  const blanks = [...new Set(noted.flatMap(({ message }) => openBlanks(r, message)))].map((name) => `{${name}}`);
+  return [
+    `The owner wants you to edit the ${r.messages.length > 1 ? "messages" : "message"} to ${whereOf(r)} (id ${r.id}). Nothing went out, and nothing will until he taps again. He wrote notes to you inside the text, in {braces}.`,
+    ...each,
+    `Write the whole text into a file: do what each note asks and leave the note out, braces too. ${r.platform === EMAIL ? "Keep the first line, `Subject: ...`, and the empty line after it. You cannot change To or Cc. " : ""}Every word outside the notes is his and stays as it is, unless a note asks for a change there.${blanks.length > 0 ? ` The job's blanks stay blanks: ${blanks.join(", ")}.` : ""} Hand it in within ${REWRITE_MS / 60_000} minutes; then the card shows him what you changed. Do not ask for the send again.`,
+  ].join("\n\n");
+}
+
 /** What the asking agent hears when a send changes, or null when it already knows. */
 export function noticeFor(r: SendRecord): string | null {
   const [message, ...more] = r.messages;
+  if (r.state === "rewriting") return rewriteNoticeFor(r);
   if (r.state === "waiting" || isApproved(r.state)) return earlyNoticeFor(r);
   if (!message || more.length > 0) return setNoticeFor(r);
-  const what = `The message to ${chatOf(r)} on ${platformName(r.platform)} (id ${r.id})`;
+  const what = `The message to ${whereOf(r)} (id ${r.id})`;
   const edited = message.originalText === null ? "" : `\nThe owner changed the text on the card.\n${editOf(message)}`;
   const partly = message.msgIds.length > 0;
   switch (r.state) {
     case "sent":
       // The agent heard of the yes, and of his words, when he gave it.
-      return r.byItself ? null : `${what} was sent.${edited}${leftOut(message)}`;
+      return r.byItself ? null : `${what} was sent.${edited}${whomOf(message)}${leftOut(message)}`;
     case "declined":
       return `${what} was NOT sent: the owner tapped "Don't send". Do not send it again unless he asks.`;
     case "failed":
@@ -129,11 +160,11 @@ export function noticeFor(r: SendRecord): string | null {
         ? `${what} went out only in part: ${message.msgIds.length} of ${message.parts} messages, in the order text, pictures, files. Then: ${r.error}. Ask for a new send with only the missing parts.`
         : `${what} was NOT sent: ${r.error}. The card stays up with "Try again", so do not ask for it a second time.`;
     case "unknown":
-      return `${what} may or may not have gone out${partly ? ` (${message.msgIds.length} of ${message.parts} messages did)` : ""}: ${r.error}. Check the chat before you do anything. The owner settles it on the card; do not ask for it a second time.`;
+      return `${what} may or may not have gone out${partly ? ` (${message.msgIds.length} of ${message.parts} messages did)` : ""}: ${r.error}. ${check(r)} before you do anything. The owner settles it on the card; do not ask for it a second time.`;
     case "withdrawn":
       if (!r.error) return null;
       return message.maybeOut
-        ? `${what} may or may not have gone out, and its card is gone: ${r.error}. Check the chat before you ask for it again.`
+        ? `${what} may or may not have gone out, and its card is gone: ${r.error}. ${check(r)} before you ask for it again.`
         : `${what} was NOT sent and its card is gone: ${r.error}. If it still has to go out, ask for it again.`;
     default:
       return null;
@@ -189,8 +220,9 @@ export class NoticeRunner {
           }
           try {
             // The id makes a second try after a crash the same message, not another one.
-            await this.agents.tell(record.agentId, asScriptMessage(notice.text), `chatbridge-${notice.id}`);
+            const heard = await this.agents.tell(record.agentId, asScriptMessage(notice.text), `chatbridge-${notice.id}`);
             this.sends.told(record, notice.id);
+            if (!heard) await this.sends.agentGone(record.id);
           } catch (err) {
             failed = true;
             console.error(`chatbridge approval: agent ${record.agentId} not told yet`, err);

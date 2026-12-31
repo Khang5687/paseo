@@ -81,7 +81,7 @@ async function post(route: string, body: object) {
   const res = await fetch(`http://127.0.0.1:${PORT}${route}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ v: "messages" in body ? 4 : 2, ...body }),
+    body: JSON.stringify({ v: "mail" in body ? 5 : "messages" in body ? 4 : 2, ...body }),
   });
   const json = await res.json();
   expect(res.ok, JSON.stringify(json)).toBe(true);
@@ -1255,5 +1255,185 @@ test("Sends in the settings, and an empty page", async ({ page }) => {
     await page.goto(`/plugins/hosts/${server}/chatbridge-approve/sends`);
     await expect(page.getByText("Time to stop it")).toBeVisible({ timeout: 60_000 });
     await shootEverywhere(page, "settings");
+  });
+});
+
+const BOX = "fretztoolsvietnam@gmail.com";
+const THREAD = {
+  id: "19a2f0",
+  from: "Mai Tran <mai.tran@example.com>",
+  at: Math.floor(Date.now() / 1000) - 26 * 3600,
+  text: "Dear Ken,\n\nCan you send me the new price list before the weekend? We also need to know when the crates leave, because the warehouse is closed on Monday.\n\nMai",
+};
+const FIVE = ["an.le@example.com", "warehouse.saigon@example.com", "bao.pham.accounting@long-company-name.example.com", "ken@example.com", "tuan@example.com"];
+const LONG_SUBJECT = "Price list for January 2027, the two changes you asked for, and the packing notes for the crates that leave on Friday";
+const LETTER = "Hi Mai,\n\nThank you for your mail. The new price list for January is in the files, with the two changes you asked for.\n\nThe crates leave the dock on Friday, so they should be with you on Tuesday.\n\nBest,";
+
+async function mailbox() {
+  const box = path.join(process.env.E2E_PASEO_HOME!, "plugin-data/chatbridge-approve/mail/vn");
+  await mkdir(box, { recursive: true });
+  await writeFile(path.join(box, "box.json"), JSON.stringify({ address: BOX, kind: "gmail", signature: { text: "Ken Nguyen\nFretz Tools Vietnam\n+84 900 000 000" } }));
+}
+
+const askMail = (agentId: string | null, subject: string, mail: object = {}, over: object = {}) =>
+  ask(agentId, {
+    ...{ platform: "email", ref: "vn", chat_id: BOX, chat_name: null, text: `Subject: ${subject}\n\n${LETTER}` },
+    mail: { to: ["mai.tran@example.com"], cc: [], thread: null, ...mail },
+    ...over,
+  });
+
+test("email pictures: a reply, a long one, files, its ends, text 18, the wide window", async ({ page }) => {
+  await mailbox();
+  await withCard(page, "Fretz mail", async (agent) => {
+    const card = page.getByTestId("send-card");
+    const three = () => [
+      path.join(files, "price-list-december.pdf"),
+      path.join(files, "packing-notes.md"),
+      path.join(files, "a-very-long-file-name-that-nobody-should-ever-give-to-a-real-invoice-2026.xlsx"),
+    ];
+    const gone = async (id: string) => {
+      await post("/withdraw", { profile: "personal", id });
+      await expect(card).toHaveCount(0);
+    };
+    const round = async (size: number) => {
+      const plain = await askMail(agent.agentId, "Price list for January");
+      await expect(card).toBeVisible();
+      await page.waitForTimeout(800);
+      await shootEverywhere(page, `mail-1-plain-${size}`, "send-card-main");
+      await gone(plain.id);
+      const reply = await askMail(agent.agentId, "Re: Price list for January", { thread: THREAD });
+      await expect(card).toContainText("Reply by email");
+      await page.waitForTimeout(800);
+      await shootEverywhere(page, `mail-2-reply-${size}`, "send-card-main");
+      await card.getByTestId("send-card-answers").click();
+      await shoot(page, `mail-2-reply-open-${size}-phone`);
+      await gone(reply.id);
+      const full = await askMail(agent.agentId, LONG_SUBJECT, { cc: FIVE, thread: THREAD }, { files: three() });
+      await expect(card).toContainText("3 files");
+      await page.waitForTimeout(800);
+      await shootEverywhere(page, `mail-3-full-${size}`, "send-card-main");
+      for (const screen of ["phone", "mac"] as const) {
+        await page.setViewportSize(SCREENS[screen]);
+        await page.waitForTimeout(500);
+        for (let i = 0; i < 4 && (await card.getByTestId("send-card-more").isVisible()); i += 1) {
+          await card.getByTestId("send-card-more").click();
+          await page.waitForTimeout(700);
+          await shoot(page, `mail-3-full-${size}-down${i + 1}-${screen}`);
+        }
+      }
+      await page.setViewportSize(PHONE);
+      await card.getByTestId("send-card-body").evaluate((el) => el.scrollTo(0, 0));
+      for (const field of ["to", "cc", "subject"]) {
+        await card.getByTestId(`send-card-edit-${field}`).click();
+        await page.setViewportSize(PHONE_KEYBOARD);
+        await shoot(page, `mail-4-edit-${field}-${size}-phone`, "edit-view-input");
+        await expect(card.getByTestId("edit-view-Done")).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize(PHONE);
+        await card.getByTestId("edit-view-Cancel").click();
+      }
+      await gone(full.id);
+    };
+    await round(15);
+    await keepStorageOnNextLoad(page);
+    await setTextSize(page, 18);
+    await openAgentChat(page, agent);
+    await round(18);
+    await keepStorageOnNextLoad(page);
+    await setTextSize(page, 15);
+    await openAgentChat(page, agent);
+    await brightBackground(page);
+    await keepStorageOnNextLoad(page);
+    await openAgentChat(page, agent);
+    const bright = await askMail(agent.agentId, LONG_SUBJECT, { cc: FIVE, thread: THREAD }, { files: three() });
+    await expect(card).toBeVisible();
+    await page.waitForTimeout(800);
+    await shootEverywhere(page, "mail-5-bright", "send-card-main");
+    await gone(bright.id);
+  });
+});
+
+test("email: change it, send it, and the agent hears it", async ({ page }) => {
+  await mailbox();
+  await withCard(page, "Fretz mail", async (agent) => {
+    const card = page.getByTestId("send-card");
+    const input = page.getByTestId("edit-view-input");
+    const done = card.getByTestId("edit-view-Done");
+    const { id } = await askMail(agent.agentId, "Price list", { cc: ["an.le@example.com"], thread: THREAD }, { files: [path.join(files, "packing-notes.md")] });
+    await card.getByTestId("send-card-edit-to").click();
+    await expect(input).toHaveValue("mai.tran@example.com");
+    await input.fill("mai.tran@example.com\nmia@example");
+    await done.click();
+    await expect(card).toContainText("mia@example is not an email address");
+    await expect(card.getByTestId("send-card-main")).toBeDisabled();
+    await shootEverywhere(page, "mail-6-wrong-address");
+    await card.getByTestId("send-card-edit-to").click();
+    await input.fill("mai.tran@example.com, boss@example.com");
+    await done.click();
+    await card.getByTestId("send-card-edit-cc").click();
+    await input.fill("");
+    await done.click();
+    await expect(card.getByTestId("send-card-add-cc")).toBeVisible();
+    await card.getByTestId("send-card-edit-subject").click();
+    await input.fill("Price list for January");
+    await done.click();
+    await card.getByTestId("send-card-edit").click();
+    await expect(input).toHaveValue(LETTER);
+    await input.fill("Hi Mai, here it is.");
+    await done.click();
+    await shootEverywhere(page, "mail-7-changed");
+    await page.waitForTimeout(1200);
+    await card.getByTestId("send-card-main").click();
+    await expect(page.getByTestId("send-card-done")).toContainText(/Sent \d\d:\d\d to mai\.tran@example\.com and 1 more/, { timeout: 30_000 });
+    await shoot(page, "mail-8-sent-phone");
+    expect(await sent()).toEqual([
+      {
+        ...{ allowed: true, mode: "ok", text: "Subject: Price list for January\n\nHi Mai, here it is.", files: ["packing-notes.md"] },
+        mail: { from: BOX, to: ["mai.tran@example.com", "boss@example.com"], cc: [], thread: THREAD.id, signature: true },
+      },
+    ]);
+    await expect.poll(() => heard(agent), { timeout: 60_000 }).toContain("The owner changed To. You asked for mai.tran@example.com.");
+    expect((await post("/status", { profile: "personal", id })).sends[0]).toMatchObject({ state: "sent" });
+
+    // A wish in the subject, an unclear end, and Needs you.
+    await askMail(agent.agentId, "Price list");
+    await expect(card).toBeVisible();
+    await card.getByTestId("send-card-edit-subject").click();
+    await input.fill("Price list {add the month}");
+    await done.click();
+    await expect(card).toContainText("Let agent edit");
+    await shootEverywhere(page, "mail-9-note");
+    await card.getByTestId("send-card-edit-subject").click();
+    await input.fill("Price list for {the} month".replace("{the}", "this"));
+    await done.click();
+    await mode("timeout");
+    await page.waitForTimeout(1200);
+    await card.getByTestId("send-card-main").click();
+    await expect(card).toContainText("It may have gone out", { timeout: 30_000 });
+    await shootEverywhere(page, "mail-10-unclear");
+    await askMail(null, "A second one", { to: FIVE });
+    await page.goto("/needs-you");
+    await expect(page.getByTestId("send-card").first()).toBeVisible({ timeout: 60_000 });
+    await page.waitForTimeout(1500);
+    await shootEverywhere(page, "mail-11-needs-you");
+  });
+});
+
+test("email for later and for the end of a job, on the Sends page", async ({ page }) => {
+  await mailbox();
+  await withCard(page, "Fretz mail", async (agent) => {
+    const card = page.getByTestId("send-card");
+    await askMail(agent.agentId, "Offer {number}", {}, { job: { sentence: null, wait: null }, text: "Subject: Offer {number}\n\nHi Mai,\n\nthe offer is ready. The total is {total}." });
+    await expect(card).toContainText("Send when done");
+    await shootEverywhere(page, "mail-12-job", "send-card-main");
+    await card.getByTestId("send-card-main").click();
+    await page.waitForTimeout(2000);
+    await askMail(agent.agentId, LONG_SUBJECT, { to: FIVE });
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await card.first().getByTestId("send-card-details").click();
+    await shoot(page, "mail-13-details-phone");
+    await card.first().getByTestId("send-card-All sends").click();
+    await expect(page.getByTestId("sends-page")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1000);
+    await shootEverywhere(page, "mail-14-page");
   });
 });

@@ -8,6 +8,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -16,6 +17,7 @@ import {
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { cardState, jobTerms, messageState } from "../shared/approval";
+import { EMAIL, MAIL_FILES_MAX_BYTES, mailOf } from "../shared/mail";
 import { hashFile } from "./digest";
 
 const attachment = z.object({
@@ -37,10 +39,18 @@ const attachment = z.object({
 export type Attachment = z.infer<typeof attachment>;
 
 const sendMessage = z.object({
-  /** What goes out. Before the job is done it can hold blanks. */
+  /** What goes out. Before the job is done it can hold blanks. An email starts with its subject line. */
   text: z.string(),
-  /** What the agent wrote, when the owner changed it. */
+  /** Set for an email. */
+  mail: mailOf.nullable().default(null),
+  /** What the agent wrote, when the owner changed it. With the blanks filled in once its job is done. */
   originalText: z.string().nullable(),
+  /** The owner's words with his notes, while the agent's edit stands in their place. Older records have none of these three. */
+  beforeRewrite: z.string().nullable().default(null),
+  /** The notes that the agent worked in, over all rounds. */
+  notes: z.array(z.string()).default([]),
+  /** The owner said yes to the braces in the text as they stand. */
+  asIs: z.boolean().default(false),
   /** How the text came together. Null when it has no blanks, or the owner changed it after they were filled. */
   filled: z.object({ template: z.string(), values: z.record(z.string(), z.string()) }).nullable(),
   attachments: z.array(attachment),
@@ -75,6 +85,15 @@ const sendJob = jobTerms.extend({
 });
 export type SendJob = z.infer<typeof sendJob>;
 
+const rewrite = z.object({
+  since: z.number(),
+  /** Where the card goes back to, and what it said there. */
+  from: z.enum(["waiting", "failed"]),
+  error: z.string().nullable(),
+  /** Null while the agent works on it. */
+  ended: z.enum(["done", "no-answer"]).nullable(),
+});
+
 export const sendRecord = z.object({
   v: z.literal(3),
   id: z.string(),
@@ -99,6 +118,10 @@ export const sendRecord = z.object({
   editingSince: z.number().nullable(),
   state: cardState,
   stateAt: z.number(),
+  /** The owner's notes to the agent. Null once they are of no more use: he took them back, or said yes to the edit. */
+  rewrite: rewrite.nullable().default(null),
+  /** How many times he sent notes. An edit for older ones is refused. */
+  rounds: z.number().default(0),
   /** How many times a sender started, over all messages. */
   attempts: z.number(),
   /** On a waiting one: why it came back to him. */
@@ -107,6 +130,8 @@ export const sendRecord = z.object({
   closed: z.boolean(),
   /** The plugin started it at its time, on a yes from before. */
   byItself: z.boolean(),
+  /** The words he changes are kept once they are out, to learn how he writes. Older records do not say it. */
+  learn: z.boolean().default(true),
   /** What the asking agent still has to hear. */
   notices: z.array(z.object({ id: z.string(), text: z.string(), at: z.number(), done: z.boolean() })),
 });
@@ -163,6 +188,37 @@ export function markOf(from: string): Attachment["fromMark"] {
   } catch {
     return null;
   }
+}
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
+
+/** By its first bytes: a name says nothing about what is inside. */
+export function isPngOrJpeg(path: string): boolean {
+  const start = Buffer.alloc(PNG.length);
+  const fd = openSync(path, "r");
+  try {
+    readSync(fd, start);
+  } finally {
+    closeSync(fd);
+  }
+  return start.equals(PNG) || start.subarray(0, JPEG.length).equals(JPEG);
+}
+
+/** The sender's own limit: `maxImageBytes` in wa/send.go. A test holds the two together. */
+export const WA_IMAGE_MAX_BYTES = 16 * 1024 * 1024;
+
+/** WhatsApp takes bigger files, but no bigger picture. */
+export function isTooBigPicture(platform: string, path: string): boolean {
+  return platform === "wa" && statSync(path).size > WA_IMAGE_MAX_BYTES;
+}
+
+/** Why the files of an email do not fit in one. Null when they do, and for every other send. */
+export function tooMuchMail(platform: string, sizes: readonly (number | null)[]): string | null {
+  const all = sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0);
+  if (platform !== EMAIL || all <= MAIL_FILES_MAX_BYTES) return null;
+  // Rounded up, so it never says that 25.0 MB is over 25 MB.
+  return `the files are ${(Math.ceil(all / 100_000) / 10).toFixed(1)} MB together, and an email holds at most ${MAIL_FILES_MAX_BYTES / 1_000_000} MB`;
 }
 
 /** On disk before it returns, whole or not at all. */

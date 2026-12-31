@@ -1,5 +1,7 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { MAX_ADDRESSES, mailOf } from "./mail";
+import { notesIn, type Note } from "./notes";
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -22,6 +24,8 @@ const attachment = z.object({
   size: z.number().nullable(),
   /** The plugin's own copy on the host, which is what goes out. Null for a file that comes with the job. */
   path: z.string().nullable(),
+  /** Of that copy. A newer file takes the same place and the same path. */
+  sha256: z.string().nullable(),
   /** The agent hands it in when its job is done. */
   later: z.boolean(),
 });
@@ -29,6 +33,7 @@ export type CardAttachment = z.infer<typeof attachment>;
 
 /**
  * - `waiting`: only his tap can send it. `error` says why it came back to him, if it did.
+ * - `rewriting`: he wrote notes to the agent in it, and the agent works on them.
  * - `armed`: he said yes ahead of time, and the agent's job is not done yet.
  * - `holding`: the job is done and the message is whole. Goes out at `due` unless he stops it.
  * - `scheduled`: goes out at `due`, the time he tapped.
@@ -40,6 +45,7 @@ export type CardAttachment = z.infer<typeof attachment>;
  */
 export const cardState = z.enum([
   "waiting",
+  "rewriting",
   "armed",
   "holding",
   "scheduled",
@@ -59,7 +65,16 @@ export type MessageState = z.infer<typeof messageState>;
 const cardMessage = z.object({
   /** Its place in the ask. Stays the same when another one is removed. */
   index: z.number(),
+  /** Of an email: its subject line, an empty line, then its words. */
   text: z.string(),
+  /** Set for an email, which is always alone on its card. */
+  mail: mailOf.nullable(),
+  /** What the agent wrote, when the host holds his words in their place. */
+  agentText: z.string().nullable(),
+  /** His words with the notes in them, once the agent's edit stands in their place. Until his next yes. */
+  beforeRewrite: z.string().nullable(),
+  /** He said that the braces in it go out as they stand. */
+  asIs: z.boolean(),
   /** The words with their blanks, and what the agent filled in. Null once he wrote words of his own. */
   filled: z.object({ template: z.string(), values: z.record(z.string(), z.string()) }).nullable(),
   /** Without the ones he took off. */
@@ -75,6 +90,15 @@ type Outcome = { state: string; partsSent: number };
 export const isUnsent = (m: Outcome): boolean => m.partsSent === 0 && (m.state === "waiting" || m.state === "failed");
 /** Nobody knows. Only he can say, or send it a second time. */
 export const isUnclear = (m: Outcome): boolean => m.partsSent === 0 && m.state === "unknown";
+
+/** His notes to the agent in one message, by the same rule here and on the host. None once he said yes to the braces as they stand. */
+export function openNotes(job: Pick<CardJob, "blanks" | "done"> | null, message: Pick<CardMessage, "text" | "agentText" | "filled" | "asIs">): Note[] {
+  const { text, agentText, filled, asIs } = message;
+  if (asIs) return [];
+  // What the job filled in is no note, whatever it holds. After the job nobody fills a blank any more.
+  if (filled) return notesIn({ text: filled.template, agentText }, job?.blanks);
+  return notesIn({ text, agentText }, job && !job.done ? job.blanks : []);
+}
 
 /** How a no of the project's own check starts, on a card and from a sender. It is asked again at every send. */
 export const CHECK_SAID_NO = "the project's own check said no";
@@ -123,6 +147,10 @@ export const sendCard = z.object({
   due: z.number().nullable(),
   /** The plugin started it at its time. */
   byItself: z.boolean(),
+  /** The words he changes are kept once they are out. */
+  learn: z.boolean(),
+  /** How the agent's last try on his notes ended. Null before, during, and after his next yes. */
+  rewritten: z.enum(["done", "no-answer"]).nullable(),
   state: cardState,
   stateAt: z.number(),
   error: z.string().nullable(),
@@ -131,11 +159,16 @@ export const sendCard = z.object({
 });
 export type SendCard = z.infer<typeof sendCard>;
 
+/** What the CLI calls the owner's own chat. */
+export const OWN_CHAT = "self";
+/** Heads the card: the person, or "You" for his own chat. */
+export const titleOf = ({ chatName, chatId }: Pick<SendCard, "chatName" | "chatId">): string => (chatName === OWN_CHAT ? "You" : (chatName ?? chatId));
+
 /** Goes out by itself, on a yes he gave ahead of time. */
 export const isApproved = (state: string): boolean => state === "armed" || state === "holding" || state === "scheduled";
 /** Something is left to do, now or later. */
 export const isOpen = (state: string): boolean =>
-  isApproved(state) || state === "waiting" || state === "sending" || state === "failed" || state === "unknown";
+  isApproved(state) || state === "waiting" || state === "rewriting" || state === "sending" || state === "failed" || state === "unknown";
 /** Its job is not done, so there is nothing to send yet. */
 export const waitsForJob = (card: Pick<SendCard, "job">): boolean => card.job !== null && !card.job.done;
 
@@ -153,6 +186,9 @@ const change = z.object({
   text: z.string().max(65_000).nullable(),
   /** The files he took off, by `index`. */
   without: z.array(z.number().int().min(0)).optional(),
+  /** Whom an email goes to, when he changed it. */
+  to: z.array(z.string()).max(MAX_ADDRESSES).optional(),
+  cc: z.array(z.string()).max(MAX_ADDRESSES).optional(),
 });
 export type Change = z.infer<typeof change>;
 
@@ -161,23 +197,26 @@ export const decideInput = z.strictObject({
   id: z.string(),
   /**
    * - `send`: now. `when-done`: when the job is done, on `terms`. `later`: at `at`; also changes a scheduled one.
-   * - `stop`: takes an early yes back; the card waits for a tap again.
+   * - `rewrite`: his words hold notes, and the agent works on them.
+   * - `stop`: takes an early yes or the notes back; the card waits for a tap again.
    * - `edit`: he opened (`editing`) or left the words of a scheduled one, so it does not go out under his hands.
+   * - `learn`: turns that switch. No answer: whatever he said yes to stays as it is.
    * - `sent-already` settles an unknown outcome; `close` takes a finished card away.
    */
-  action: z.enum(["send", "when-done", "later", "stop", "edit", "decline", "sent-already", "close"]),
+  action: z.enum(["send", "when-done", "later", "rewrite", "stop", "edit", "learn", "decline", "sent-already", "close"]),
   /** The digest of the card that was on screen. A different one is refused. */
   seen: z.string(),
   changes: z.array(change).optional(),
   at: z.number().int().optional(),
   terms: jobTerms.optional(),
   editing: z.boolean().optional(),
-  /** His second yes: `old` for a card over a day old, `again` after an unknown outcome. */
-  confirm: z.enum(["old", "again"]).optional(),
+  learn: z.boolean().optional(),
+  /** His second yes: `old` for a card over a day old, `again` after an unknown outcome, `braces` for braces that are no note. */
+  confirm: z.enum(["old", "again", "braces"]).optional(),
 });
 export type DecideInput = z.infer<typeof decideInput>;
 
-/** `gaps`: a blank or a file is still open. `blanks`: his words hold one the agent does not know. */
+/** `gaps`: a blank or a file is still open. `notes`: his words hold a note to the agent. `no-agent`: no chat asked for it. `mail`: an email without a subject or a good address. */
 export const refusal = z.enum([
   "gone",
   "changed",
@@ -185,8 +224,10 @@ export const refusal = z.enum([
   "confirm-old",
   "confirm-again",
   "empty",
+  "mail",
   "gaps",
-  "blanks",
+  "notes",
+  "no-agent",
   "past",
   "not-owner",
 ]);

@@ -26,10 +26,11 @@ const res = await fetch(`http://127.0.0.1:${process.env.CHATBRIDGE_APPROVE_PORT}
     text: job.text,
     images: job.images.map(mark),
     files: job.files.map(mark),
+    ...(job.mail ? { mail: job.mail } : {}),
   }),
 });
 const { ok } = await res.json();
-appendFileSync(join(dir, "sent.jsonl"), `${JSON.stringify({ allowed: ok, mode, text: job.text, files: [...job.images, ...job.files].map((p) => basename(p)) })}\n`);
+appendFileSync(join(dir, "sent.jsonl"), `${JSON.stringify({ allowed: ok, mode, text: job.text, ...(job.mail ? { mail: job.mail } : {}), files: [...job.images, ...job.files].map((p) => basename(p)) })}\n`);
 if (!ok) answer({ error: "send refused: not approved", not_sent: true });
 else if (mode === "blocked") answer({ error: "WhatsApp said no: you are not in this group any more", not_sent: true });
 else if (mode === "timeout") answer({ error: "timed out waiting for message send response" });

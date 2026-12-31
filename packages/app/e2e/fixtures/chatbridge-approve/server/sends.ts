@@ -5,31 +5,38 @@ import {
   OLD_AFTER_MS,
   isApproved,
   isOpen,
+  titleOf,
   waitsForJob,
   type DecideInput,
   type JobTerms,
   type Refusal,
   type SendCard,
 } from "../shared/approval";
-import { applyChanges, checkJob, newRecord, type SendRequest, type Stage } from "./ask";
+import { subjectOf } from "../shared/mail";
+import { applyChanges, checkJob, checkMail, newRecord, type SendRequest, type Stage } from "./ask";
 import {
+  bindingDigest,
   bindingOf,
   contentDigest,
   gapsOf,
   isUnclearMessage,
   isUnsentMessage,
   keptOf,
+  notesOf,
   partCount,
   pathsOf,
   screenDigest,
   toCard,
   yesDigest,
+  type Binding,
 } from "./content";
 import type { Deliverer, DeliverJob, DeliverResult } from "./deliver";
-import { digestOf, hashFile, type SendBinding } from "./digest";
+import { hashFile } from "./digest";
 import { foreignWords, putIn, readFill, tooMuch, type FillRequest } from "./fill";
 import { noticeFor } from "./notices";
-import { filesOf, markOf, type SendMessage, type SendRecord, type SendStore } from "./store";
+import type { OwnerEdit } from "./owner-edits";
+import { REWRITE_MS, askForRewrite, dropNotice, keepBraces, notedOf, putHisWordsBack, readEdit, settleRewrite, takeEdit, type EditRequest } from "./rewrite";
+import { filesOf, isPngOrJpeg, isTooBigPicture, markOf, tooMuchMail, type Attachment, type SendMessage, type SendRecord, type SendStore } from "./store";
 import { clockOf, dueAfter } from "./when";
 import type { YesBook } from "./yes";
 
@@ -40,6 +47,8 @@ export interface SendsOptions {
   keepMs: number;
   /** What a send that waits for a job starts with. */
   terms(): JobTerms;
+  /** Takes the words he changed in a message that is out. Must not throw. */
+  keepEdit(edit: OwnerEdit): void;
   now(): number;
   /** Milliseconds that really went by, whatever the clock says. */
   uptime(): number;
@@ -57,6 +66,7 @@ const SETTLE_MS = 10 * 1000;
 
 const RESTARTED = "Paseo restarted in the middle, so the rest was not sent";
 const NO_FIT = "what is kept here does not fit your yes any more";
+const NOTE_LEFT = "it still holds a note to the agent";
 
 /**
  * Every send, from the ask to its end. It goes out on his tap through `decide`, which the plugin exposes to the
@@ -95,6 +105,7 @@ export class Sends {
     return this.oneAtATime(async () => {
       this.sweep();
       checkJob(req);
+      checkMail(req);
       if ([...this.records.values()].filter((r) => isOpen(r.state)).length >= MAX_OPEN) {
         throw new Error(`${MAX_OPEN} sends are open already`);
       }
@@ -102,6 +113,8 @@ export class Sends {
       try {
         const stage: Stage = (...file) => this.store.stage(id, ...file);
         const record = newRecord(id, req, stage, this.options.terms(), this.options.now());
+        const [heavy] = record.messages.flatMap((m) => tooMuchMail(record.platform, m.attachments.map(({ size }) => size)) ?? []);
+        if (heavy !== undefined) throw new Error(`${heavy}. Send fewer files, or a link to them`);
         const same = this.sameOpenAsk(record);
         if (same) {
           this.store.remove(id);
@@ -140,13 +153,27 @@ export class Sends {
       const staged = slots.map(({ message, at, from }) => ({
         message,
         at,
-        file: this.store.stage(record.id, record.messages.indexOf(message), at, "file", from),
+        file: this.store.stage(record.id, record.messages.indexOf(message), at, message.attachments[at].kind, from),
       }));
+      // Nothing in the record changed yet, so the agent can hand in the right one.
+      const fake = staged.find(({ file }) => file.kind === "image" && file.path !== null && !isPngOrJpeg(file.path));
+      if (fake) {
+        throw new Error(`${fake.file.name} is no PNG or JPEG inside, and the card promises a picture. Save it as a real one under this name and run the fill again`);
+      }
+      const big = staged.find(({ file }) => file.kind === "image" && file.path !== null && isTooBigPicture(record.platform, file.path));
+      if (big) {
+        throw new Error(`${big.file.name} is over 16 MB, the most WhatsApp takes for a picture. Make it smaller under this name and run the fill again`);
+      }
 
       await this.orAsBefore(record, () => {
         for (const { message, at, file } of staged) message.attachments[at] = { ...file, later: true };
         putIn(record, values);
-        for (const message of keptOf(record)) message.parts = partCount(record.platform, message);
+        for (const message of keptOf(record)) {
+          const heavy = tooMuchMail(record.platform, filesOf(message).map(({ size }) => size));
+          if (heavy !== null) throw new Error(`${heavy}. Make them smaller and run the fill again`);
+          if (message.mail && !subjectOf(message.text)) throw new Error("the subject of an email is one line, so a blank in it takes no line break. Run the fill again");
+          message.parts = partCount(record.platform, message);
+        }
         if (record.job) record.job.done = true;
         if (early && why.length === 0) this.approve(record, "holding", null);
         // One that ran out before says so already.
@@ -154,6 +181,41 @@ export class Sends {
       });
       return record;
     });
+  }
+
+  /** The agent's edit after his notes. The card goes back to him with it, and waits for his tap. */
+  edit(req: EditRequest): Promise<SendRecord> {
+    return this.oneAtATime(async () => {
+      const record = this.records.get(req.id);
+      if (!record || record.profile !== req.profile) throw new Error(`no send ${req.id} in profile ${req.profile}`);
+      const { message, text } = readEdit(record, req);
+      await this.orAsBefore(record, () => {
+        if (takeEdit(record, message, text)) return this.endRewrite(record, "done", null);
+        this.store.save(record);
+        this.changed();
+      });
+      return record;
+    });
+  }
+
+  /** Nobody is in the chat that wrote it, so nobody edits it. */
+  agentGone(id: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const record = this.records.get(id);
+      if (this.disposed || record?.state !== "rewriting") return;
+      this.endRewrite(record, "no-answer", "the chat that wrote it is gone, so no agent can edit it");
+    });
+  }
+
+  /** The card is his again. Without an edit it holds his own words, notes and all. */
+  private endRewrite(record: SendRecord, ended: "done" | "no-answer" | "taken-back", why: string | null): void {
+    const { rewrite } = record;
+    if (!rewrite) return;
+    if (ended !== "done") putHisWordsBack(record);
+    record.rewrite = ended === "taken-back" ? null : { ...rewrite, ended };
+    dropNotice(record);
+    record.askedAt = this.options.now();
+    this.setState(record, rewrite.from, why ?? rewrite.error);
   }
 
   /** Paseo took the notification about a finished message: his time to stop it starts now. */
@@ -175,6 +237,9 @@ export class Sends {
     return this.oneAtATime(async () => {
       for (const record of [...this.records.values()]) {
         if (this.disposed) return;
+        if (record.state === "rewriting" && this.options.now() - (record.rewrite?.since ?? 0) >= REWRITE_MS) {
+          this.endRewrite(record, "no-answer", `the agent did not edit it within ${REWRITE_MS / 60_000} minutes`);
+        }
         if (!isApproved(record.state)) continue;
         try {
           this.look(record);
@@ -189,6 +254,8 @@ export class Sends {
   private look(record: SendRecord): void {
     const now = this.options.now();
     if (!this.yes.holds(record.id, yesDigest(record))) return this.backToHim(record, NO_FIT);
+    // From a plugin that did not know notes yet.
+    if (notedOf(record).length > 0) return this.backToHim(record, NOTE_LEFT);
     if (record.state === "armed" && this.isOver(record)) return this.backToHim(record, this.ranOut(record));
     if (this.waitsOn(record)) return;
     const files = this.takeNewerFiles(record, now);
@@ -229,6 +296,10 @@ export class Sends {
       const unclear = record.messages.find(isUnclearMessage);
       // The next three only hold a send back, so they count from any screen.
       if (input.action === "stop") {
+        if (record.state === "rewriting") {
+          this.endRewrite(record, "taken-back", null);
+          return null;
+        }
         if (!isApproved(record.state)) return "gone";
         this.backToHim(record, null);
         return null;
@@ -239,24 +310,52 @@ export class Sends {
         this.saveOrLog(record);
         return null;
       }
+      if (input.action === "learn") {
+        // No part of a yes: no digest holds it, so every screen, yes and countdown stays as it is.
+        await this.orAsBefore(record, () => {
+          record.learn = input.learn ?? record.learn;
+          this.store.save(record);
+        });
+        this.changed();
+        return null;
+      }
       if (input.action === "decline") {
         // From a screen that was behind: it may be in the chat, so "not sent" would be a lie.
         if (unclear || unsentOf(record).length === 0) return "gone";
+        dropNotice(record);
         this.end(record, "declined");
         return null;
       }
       if (input.seen !== screenDigest(record)) return "changed";
+      if (record.state === "rewriting") return "gone";
       if (input.action === "sent-already") {
         if (!unclear) return "gone";
         Object.assign(unclear, { state: "sent", maybeOut: false, error: null });
+        this.keepEdit(record, unclear);
         this.conclude(record, null, false);
         return null;
       }
       const before = structuredClone(record);
-      const no = await this.orAsBefore(record, () => this.goAhead(record, input, unclear));
+      const no = await this.orAsBefore(record, () => input.action === "rewrite" ? this.sendNotes(record, input, unclear) : this.goAhead(record, input, unclear));
       if (no !== null && no !== "files") Object.assign(record, before);
       return no;
     });
+  }
+
+  /** His notes go to the agent, and nothing goes out. A refusal can leave the record half changed too. */
+  private sendNotes(record: SendRecord, input: DecideInput, unclear: SendMessage | undefined): Refusal | null {
+    const { state } = record;
+    if (unclear || (state !== "waiting" && state !== "armed" && state !== "scheduled" && state !== "failed")) return "gone";
+    if (record.agentId === null) return "no-agent";
+    const no = applyChanges(record, input.changes ?? []);
+    if (no) return no;
+    if (notedOf(record).length === 0) return "changed";
+    askForRewrite(record, this.options.now());
+    this.yes.drop(record.id);
+    if (record.job) record.job.validUntil = null;
+    Object.assign(record, { due: null, editingSince: null });
+    this.setState(record, "rewriting", null, true);
+    return null;
   }
 
   /** His yes, for now or for later. A refusal can leave the record half changed: the caller puts it back. */
@@ -273,6 +372,7 @@ export class Sends {
     const no = applyChanges(record, input.changes ?? []);
     if (no) return no;
     const going = unclear ? [unclear, ...unsentOf(record)] : unsentOf(record);
+    if (!keepBraces(record, going, input.confirm)) return "notes";
     if (input.action !== "when-done" && gapsOf(record, going).length > 0) return "gaps";
     if (!this.filesUntouched(going)) {
       this.yes.drop(record.id);
@@ -280,6 +380,7 @@ export class Sends {
       this.store.dropFiles(record.id);
       return "files";
     }
+    settleRewrite(record);
     if (input.action === "send") {
       this.yes.drop(record.id);
       Object.assign(record, { byItself: false, due: null, editingSince: null });
@@ -308,8 +409,11 @@ export class Sends {
   withdraw(id: string, profile: string): Promise<boolean> {
     return this.oneAtATime(async () => {
       const record = this.records.get(id);
-      if (!record || record.profile !== profile || (record.state !== "waiting" && !isApproved(record.state))) return false;
+      if (!record || record.profile !== profile) return false;
+      const nothingLeft = record.state === "waiting" || (record.state === "rewriting" && record.rewrite?.from === "waiting") || isApproved(record.state);
+      if (!nothingLeft) return false;
       this.yes.drop(id);
+      dropNotice(record);
       this.setState(record, "withdrawn", null);
       this.store.dropFiles(id);
       return true;
@@ -320,10 +424,10 @@ export class Sends {
    * Spends a token. True only once, only for exactly what the yes covered, and only after the fact is
    * on disk: a crash right after can then never look like "not sent".
    */
-  consume(token: string, sending: SendBinding): boolean {
+  consume(token: string, sending: Binding): boolean {
     const entry = this.tokens.get(token);
     this.tokens.delete(token);
-    if (!entry || entry.expires <= this.options.now() || entry.digest !== digestOf(sending)) return false;
+    if (!entry || entry.expires <= this.options.now() || entry.digest !== bindingDigest(sending)) return false;
     const record = this.records.get(entry.id);
     const attempt = record?.messages.find((m) => m.state === "sending")?.attempt;
     if (!record || !attempt || attempt.n !== entry.attempt || attempt.consumedAt !== null) return false;
@@ -403,6 +507,8 @@ export class Sends {
   private start(record: SendRecord, going: readonly SendMessage[]): void {
     const [message, ...rest] = going;
     if (!message) return;
+    // Every way out comes through here.
+    if (notesOf(record, message).length > 0) throw new Error(NOTE_LEFT);
     const now = this.options.now();
     const before = { record: { ...record }, message: { ...message } };
     const n = record.attempts + 1;
@@ -419,10 +525,11 @@ export class Sends {
     }
     this.next.set(record.id, rest);
     const token = randomBytes(32).toString("hex");
+    const binding = bindingOf(record, message);
     this.tokens.set(token, {
       id: record.id,
       attempt: n,
-      digest: digestOf(bindingOf(record, message)),
+      digest: bindingDigest(binding),
       expires: now + this.options.tokenTtlMs,
     });
     const job: DeliverJob = {
@@ -435,6 +542,7 @@ export class Sends {
       text: message.text,
       ...pathsOf([message]),
       to_check: pathsOf(going),
+      ...(binding.mail ? { mail: binding.mail } : {}),
     };
     let run: ReturnType<Deliverer["run"]>;
     try {
@@ -461,6 +569,7 @@ export class Sends {
     this.next.delete(record.id);
     if (result?.ok) {
       Object.assign(message, { state: "sent", msgIds: result.msg_ids, maybeOut: false });
+      this.keepEdit(record, message);
       this.goOn(record, rest);
       return;
     }
@@ -473,6 +582,21 @@ export class Sends {
     const state = !unsent || (message.maybeOut && message.msgIds.length === 0) ? "unknown" : "failed";
     Object.assign(message, { state, error });
     this.setState(record, state, error, true);
+  }
+
+  /** It is out, that is sure now. Before the record says so on disk: a crash in between does it again, under the same id. */
+  private keepEdit(record: SendRecord, message: SendMessage): void {
+    const { originalText: agentText, text: ownText, notes } = message;
+    if (!record.learn || agentText === null) return;
+    this.options.keepEdit({
+      id: `${record.id}-${record.messages.indexOf(message) + 1}`,
+      at: this.options.now(),
+      source: record.platform === "wa" ? "whatsapp" : record.platform,
+      to: titleOf(record),
+      agentText,
+      ownText,
+      ...(notes.length > 0 ? { notes } : {}),
+    });
   }
 
   private goOn(record: SendRecord, rest: readonly SendMessage[]): void {
@@ -514,7 +638,7 @@ export class Sends {
     this.yes.drop(record.id);
     this.toldAt.delete(record.id);
     if (record.job) record.job.validUntil = null;
-    Object.assign(record, { due: null, editingSince: null, byItself: false, askedAt: this.options.now() });
+    Object.assign(record, { due: null, editingSince: null, byItself: false, rewrite: null, askedAt: this.options.now() });
     this.setState(record, "waiting", why, tell);
   }
 
@@ -560,9 +684,9 @@ export class Sends {
     return `your yes ran out at ${clockOf(job?.validUntil ?? 0, this.options.now())}`;
   }
 
-  /** Takes in the files that changed on the agent's side since his yes, and names them. */
+  /** Takes in the files that changed on the agent's side since his yes, and names them. All of them or none. */
   private takeNewerFiles(record: SendRecord, now: number): string[] | "in-work" {
-    const names: string[] = [];
+    const newer: { message: SendMessage; at: number; file: Attachment }[] = [];
     for (const message of unsentOf(record)) {
       for (const [at, file] of message.attachments.entries()) {
         const mark = file.off || file.path === null ? null : markOf(file.from);
@@ -573,12 +697,27 @@ export class Sends {
           file.fromMark = mark;
           continue;
         }
-        const newer = this.store.stage(record.id, record.messages.indexOf(message), at, file.kind, file.from);
-        message.attachments[at] = { ...newer, later: file.later };
-        names.push(file.name);
+        newer.push({ message, at, file });
       }
     }
-    return names;
+    const spoiled = newer.find(({ file }) => file.later && file.kind === "image" && !isPngOrJpeg(file.from));
+    if (spoiled) {
+      throw new Error(`${spoiled.file.name} changed after your yes and is no picture any more. The card still has what you saw`);
+    }
+    const big = newer.find(({ file }) => file.later && file.kind === "image" && isTooBigPicture(record.platform, file.from));
+    if (big) {
+      throw new Error(`${big.file.name} changed after your yes and is over 16 MB now, too big for a WhatsApp picture. The card still has what you saw`);
+    }
+    for (const message of unsentOf(record)) {
+      const now = message.attachments.map((file) => (file.off ? null : newer.some((one) => one.file === file) ? (markOf(file.from)?.size ?? null) : file.size));
+      const heavy = tooMuchMail(record.platform, now);
+      if (heavy !== null) throw new Error(`${heavy}, since one changed after your yes. The card still has what you saw`);
+    }
+    for (const { message, at, file } of newer) {
+      const copy = this.store.stage(record.id, record.messages.indexOf(message), at, file.kind, file.from);
+      message.attachments[at] = { ...copy, later: file.later };
+    }
+    return newer.map(({ file }) => file.name);
   }
 
   private putAway(record: SendRecord): Refusal | null {
@@ -635,13 +774,16 @@ export class Sends {
 
   private sameOpenAsk(wanted: SendRecord): SendRecord | undefined {
     const digest = contentDigest(wanted);
+    // While it waits for an edit the agent may ask with its first words again, and has to hear about the notes.
+    const asAsked = (r: SendRecord): SendRecord =>
+      r.state === "rewriting" ? { ...r, messages: r.messages.map((m) => ({ ...m, text: m.originalText ?? m.text })) } : r;
     return [...this.records.values()].find(
       (r) =>
-        (r.state === "waiting" || r.state === "sending" || isApproved(r.state)) &&
+        (r.state === "waiting" || r.state === "rewriting" || r.state === "sending" || isApproved(r.state)) &&
         !r.job?.done &&
         r.agentId === wanted.agentId &&
         (wanted.at === null || r.at === wanted.at) &&
-        contentDigest(r) === digest,
+        contentDigest(asAsked(r)) === digest,
     );
   }
 

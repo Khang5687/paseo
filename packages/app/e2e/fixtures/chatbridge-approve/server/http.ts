@@ -1,8 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { MAX_MESSAGES } from "../shared/approval";
+import { EMAIL } from "../shared/mail";
 import type { SendRequest } from "./ask";
 import { gapsOf } from "./content";
+import type { Mailboxes } from "./mailboxes";
+import { editCommand, notedOf } from "./rewrite";
 import type { Sends } from "./sends";
 import { filesOf, type SendRecord } from "./store";
 
@@ -10,6 +13,8 @@ import { filesOf, type SendRecord } from "./store";
 export const WIRE_VERSION = 2;
 /** Of an ask, and of what fills it. An older plugin refuses the number: it would send a `{blank}` as it stands. */
 const ASK_VERSION = 4;
+/** Of an email. A plugin from before refuses it: it would show the words without the addresses. */
+const MAIL_VERSION = 5;
 const MAX_BODY = 4 * 1024 * 1024;
 
 const absolute = z.string().startsWith("/");
@@ -38,7 +43,23 @@ const askBody = z.object({
     .min(1)
     .max(MAX_MESSAGES),
 });
-const toRequest = (b: z.infer<typeof askBody>): SendRequest => ({
+type Ask = z.infer<typeof askBody>;
+
+const thread = z.object({
+  /** Goes into a request to Gmail, so nothing but an id. */
+  id: z.string().regex(/^[\w-]{1,200}$/, "must be the id of a Gmail thread"),
+  from: z.string().min(1).max(300),
+  /** Unix seconds. */
+  at: z.number(),
+  text: z.string().min(1).max(4000),
+});
+const mailBody = askBody.extend({
+  v: z.literal(MAIL_VERSION),
+  platform: z.literal(EMAIL),
+  mail: z.object({ to: z.array(z.string()).max(1000), cc: z.array(z.string()).max(1000), thread: thread.nullable() }),
+});
+
+const toRequest = (b: Omit<Ask, "v">): SendRequest => ({
   platform: b.platform,
   ref: b.ref,
   chatId: b.chat_id,
@@ -60,6 +81,15 @@ const fillBody = z.object({
   give_up: z.string().min(1).nullable(),
 });
 
+const editBody = z.object({
+  v: z.literal(WIRE_VERSION),
+  profile: z.string().min(1),
+  id: z.string().min(1),
+  message: z.number().int().min(1).nullable(),
+  round: z.number().int().min(1),
+  text: z.string(),
+});
+
 const lookupBody = z.object({ v: z.literal(WIRE_VERSION), profile: z.string().min(1), id: z.string().optional() });
 const withdrawBody = z.object({ v: z.literal(WIRE_VERSION), profile: z.string().min(1), id: z.string() });
 
@@ -72,6 +102,10 @@ const consumeBody = z.object({
   text: z.string(),
   images: z.array(mark),
   files: z.array(mark),
+  /** Only an email has it. Without it the token of one is good for nothing. */
+  mail: z
+    .strictObject({ from: z.string(), to: z.array(z.string()), cc: z.array(z.string()), thread: z.string().nullable(), signature: z.boolean() })
+    .optional(),
 });
 
 class BadRequest extends Error {}
@@ -104,11 +138,22 @@ function parse<T>(schema: z.ZodType<T>, body: unknown, version = WIRE_VERSION): 
   return schema.parse(body);
 }
 
+/** The box says which address it is and what he signs with. The agent only names it. */
+function toMailRequest(b: z.infer<typeof mailBody>, boxes: Mailboxes): SendRequest {
+  const box = boxes.find(b.ref);
+  if (box.address !== b.chat_id) throw new BadRequest(`the mailbox ${b.ref} is ${box.address}, not ${b.chat_id}`);
+  const { to, cc, thread: answered } = b.mail;
+  const mail = { from: box.address, to, cc, thread: answered && { ...answered, at: answered.at * 1000 }, signature: box.signature };
+  const request = toRequest(b);
+  return { ...request, messages: request.messages.map((m) => ({ ...m, mail })) };
+}
+
 /** What an agent may know about its own sends. One message keeps the fields it had before there were sets. */
 function toWire(r: SendRecord) {
   const messages = r.messages.map((m) => ({
     text: m.text,
     text_before_edit: m.originalText,
+    ...(m.mail ? { mail: { to: m.mail.to, cc: m.mail.cc, to_before_edit: m.mail.agentTo, cc_before_edit: m.mail.agentCc } } : {}),
     files: filesOf(m).map((a) => a.name),
     state: m.state,
     msg_ids: m.msgIds,
@@ -127,9 +172,11 @@ function toWire(r: SendRecord) {
     state_at: r.stateAt / 1000,
     at: r.at === null ? null : r.at / 1000,
     due: r.due === null ? null : r.due / 1000,
+    // The commands that hand in what he asked for with his notes.
+    edits: r.state === "rewriting" ? notedOf(r).map(({ number }) => editCommand(r, number)) : [],
     job: r.job && { wait: r.job.waitMs / 1000, valid_until: r.job.validUntil && r.job.validUntil / 1000, done: r.job.done, open: gapsOf(r) },
     ...(one && more.length === 0
-      ? { text: one.text, text_before_edit: one.text_before_edit, files: one.files, parts: one.parts }
+      ? { text: one.text, text_before_edit: one.text_before_edit, ...("mail" in one ? { mail: one.mail } : {}), files: one.files, parts: one.parts }
       : { messages }),
     msg_ids: messages.flatMap((m) => m.msg_ids),
     maybe_out: messages.some((m) => m.maybe_out),
@@ -139,10 +186,10 @@ function toWire(r: SendRecord) {
 
 /**
  * Loopback endpoints for chatbridge. There is deliberately none that answers a card: `/send` puts one
- * up and returns at once, `/fill` hands in what a yes from before left open, `/status` and `/withdraw` follow
- * them, and a sender spends its token on `/consume`.
+ * up and returns at once, `/fill` hands in what a yes from before left open, `/rewrite` the edit he asked for with a
+ * note, `/status` and `/withdraw` follow them, and a sender spends its token on `/consume`.
  */
-export function startServer(sends: Sends, port: number): Promise<{ port: number; close(): Promise<void> }> {
+export function startServer(sends: Sends, port: number, boxes: Mailboxes): Promise<{ port: number; close(): Promise<void> }> {
   const allowedHosts = new Set<string>();
   const server: Server = createServer((req, res) => {
     void handle(req, res).catch((err: unknown) => {
@@ -163,15 +210,21 @@ export function startServer(sends: Sends, port: number): Promise<{ port: number;
       return reply(res, 409, { error: reason }, reason);
     }
     if (route === "POST /send") {
-      const b = parse(askBody, await readJson(req), ASK_VERSION);
+      const body = await readJson(req);
+      const isMail = z.object({ v: z.literal(MAIL_VERSION) }).safeParse(body).success;
+      const b = isMail ? parse(mailBody, body, MAIL_VERSION) : parse(askBody, body, ASK_VERSION);
       for (const { text, images, files, later } of b.messages) {
         if (!text.trim() && images.length + files.length + later.length === 0) throw new BadRequest("nothing to send");
       }
-      return reply(res, 200, toWire(await sends.request(toRequest(b))));
+      return reply(res, 200, toWire(await sends.request("mail" in b ? toMailRequest(b, boxes) : toRequest(b))));
     }
     if (route === "POST /fill") {
       const { give_up: giveUp, v: _v, ...b } = parse(fillBody, await readJson(req), ASK_VERSION);
       return reply(res, 200, toWire(await sends.fill({ ...b, giveUp })));
+    }
+    if (route === "POST /rewrite") {
+      const { v: _v, ...b } = parse(editBody, await readJson(req));
+      return reply(res, 200, toWire(await sends.edit(b)));
     }
     if (route === "POST /status") {
       const b = parse(lookupBody, await readJson(req));
@@ -185,7 +238,7 @@ export function startServer(sends: Sends, port: number): Promise<{ port: number;
     if (route === "POST /consume") {
       const b = parse(consumeBody, await readJson(req));
       return reply(res, 200, {
-        ok: sends.consume(b.token, { platform: b.platform, chatId: b.chat_id, text: b.text, images: b.images, files: b.files }),
+        ok: sends.consume(b.token, { platform: b.platform, chatId: b.chat_id, text: b.text, images: b.images, files: b.files, mail: b.mail }),
       });
     }
     return reply(res, 404, { error: "not found" });

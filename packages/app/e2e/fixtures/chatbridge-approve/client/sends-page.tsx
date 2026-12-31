@@ -2,14 +2,15 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import type { SendCard } from "../shared/approval";
+import { titleOf, type SendCard } from "../shared/approval";
+import { headline } from "../shared/mail";
 import { CardWithChat } from "./chat-cards";
 import { makePlanStyles, type PlanStyles } from "./plan-styles";
 import { AppIcon } from "./send-card";
 import { makeStyles, type CardStyles } from "./styles";
 import { whenText } from "./times";
 import { useCards } from "./use-cards";
-import { chatTitle, clockText, needsHim, plural, problemText } from "./wording";
+import { clockText, needsHim, plural, problemText } from "./wording";
 
 const byTime = (time: (card: SendCard) => number) => (a: SendCard, b: SendCard) => time(a) - time(b);
 
@@ -44,6 +45,7 @@ export function SendsPage({ theme, layout, navigation, params }: PluginScreenPro
       // What goes out soon comes first: that one has the least time.
       cards: cards.filter(needsHim).sort(byTime((card) => (card.state === "holding" ? (card.due ?? 0) : Number.MAX_SAFE_INTEGER))),
     },
+    { title: "With the agent", cards: cards.filter(({ state }) => state === "rewriting") },
     { title: "Waits for a job", cards: cards.filter(({ state }) => state === "armed") },
     { title: "Scheduled", cards: cards.filter(({ state }) => state === "scheduled").sort(byTime((card) => card.due ?? 0)) },
     { title: "Last 7 days", cards: over },
@@ -116,7 +118,7 @@ function Row({
       <View style={plan.rowText}>
         <View style={plan.rowTop}>
           <Text numberOfLines={1} style={plan.rowName}>
-            {chatTitle(card)}
+            {titleOf(card)}
           </Text>
           <Text numberOfLines={1} style={plan.rowWhen}>
             {rowWhen(card, now)}
@@ -135,6 +137,8 @@ function rowWhen(card: SendCard, now: number): string {
   switch (card.state) {
     case "scheduled":
       return capital(whenText(card.due ?? now, now).replace(/^at /, "Today "));
+    case "rewriting":
+      return "The agent edits it";
     case "armed":
       return "When done";
     case "declined":
@@ -151,7 +155,7 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 /** "2 messages · 1 file · First words". */
 function contents(card: SendCard): string {
   const files = card.messages.reduce((sum, m) => sum + m.attachments.length, 0);
-  const words = card.messages.map((m) => m.text.replace(/\s+/g, " ").trim()).find((text) => text !== "");
+  const words = card.messages.map((m) => headline(m).replace(/\s+/g, " ").trim()).find((text) => text !== "");
   return [
     ...(card.messages.length > 1 ? [plural(card.messages.length, "message")] : []),
     ...(files > 0 ? [plural(files, "file")] : []),
@@ -165,7 +169,7 @@ function Empty({ plan }: { plan: PlanStyles }) {
       <Icon name="Send" size={28} color={plan.emptyText.color} />
       <Text style={plan.emptyTitle}>No messages to send</Text>
       <Text style={plan.emptyText}>
-        Ask an agent to write to someone on WhatsApp or Zalo. The message shows here first, and goes out when you say so: now, at a time, or when a job is done.
+        Ask an agent to write to someone on WhatsApp, on Zalo or by email. The message shows here first, and goes out when you say so: now, at a time, or when a job is done.
       </Text>
     </View>
   );

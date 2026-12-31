@@ -1,7 +1,8 @@
 // What the agent may hand in for a message he said yes to before the job was done.
 import { CHECK_SAID_NO } from "../shared/approval";
 import { blanksOf, fillIn } from "../shared/blanks";
-import { keptOf } from "./content";
+import { keptOf, notesOf } from "./content";
+import { editCommand, notedOf } from "./rewrite";
 import type { SendMessage, SendRecord } from "./store";
 
 /** What the agent hands in when its job is done. */
@@ -36,6 +37,10 @@ export interface Slot {
 export function readFill(record: SendRecord, req: FillRequest): { values: Record<string, string>; slots: Slot[] } {
   const { job } = record;
   if (!job) throw new Error("this send was not asked for with --when-done");
+  if (record.state === "rewriting") {
+    const commands = notedOf(record).map(({ number }) => editCommand(record, number));
+    throw new Error(`the owner wrote you a note in the text first. Hand in your edit, then run this again:\n${commands.join("\n")}`);
+  }
   if (record.state !== "armed" && record.state !== "waiting") throw new Error(`this send is over: ${record.state}`);
   if (job.done) throw new Error("this send was filled already. If it is wrong, take it back and ask for a new one");
   const strange = Object.keys(req.values).find((name) => !job.blanks.includes(name));
@@ -51,6 +56,10 @@ export function readFill(record: SendRecord, req: FillRequest): { values: Record
     Object.entries(req.values).flatMap(([name, value]) => (value.trim() === "" ? [] : [[name, value.trim()]])),
   );
   const kept = keptOf(record);
+  // In a value it would count as words of the agent, and his note would go out with it.
+  const notes = kept.flatMap((message) => notesOf(record, message).map(({ text }) => text));
+  const same = Object.keys(values).find((name) => notes.some((note) => values[name]?.includes(note)));
+  if (same !== undefined) throw new Error(`{${same}} holds a note that the owner wrote to you: ${values[same]}. Write it without the braces`);
   const wanted = kept.flatMap((message) =>
     message.attachments.flatMap((a, at) => (a.later && !a.off ? [{ message, at, name: a.name }] : [])),
   );
@@ -92,10 +101,15 @@ export function tooMuch(values: Readonly<Record<string, string>>, sentence: stri
 /** Puts the text of each message together from the fixed words and the values. */
 export function putIn(record: SendRecord, values: Readonly<Record<string, string>>): void {
   for (const message of keptOf(record)) {
+    // His words and the agent's differ by what he changed, not by what the job brought.
+    if (message.originalText !== null) message.originalText = fillIn(message.originalText, values);
+    if (message.beforeRewrite !== null) message.beforeRewrite = fillIn(message.beforeRewrite, values);
     const here = blanksOf([message.text]).filter((name) => record.job?.blanks.includes(name));
-    if (here.length === 0) continue;
-    const own = Object.fromEntries(here.flatMap((name) => (Object.hasOwn(values, name) ? [[name, values[name] ?? ""]] : [])));
-    message.filled = { template: message.text, values: own };
-    message.text = fillIn(message.text, own);
+    if (here.length > 0) {
+      const own = Object.fromEntries(here.flatMap((name) => (Object.hasOwn(values, name) ? [[name, values[name] ?? ""]] : [])));
+      message.filled = { template: message.text, values: own };
+      message.text = fillIn(message.text, own);
+    }
+    if (message.originalText === message.text) message.originalText = null;
   }
 }

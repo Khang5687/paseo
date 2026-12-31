@@ -1,14 +1,23 @@
 import { useCallback, useSyncExternalStore } from "react";
+import type { CardMessage } from "../shared/approval";
+import { addressesIn, sameList } from "../shared/mail";
+import { chooseOpen, lastOpenIn, useKeepOpen } from "./open-place";
 
 /** One message he is typing in. */
 export interface Draft extends Edit {
   index: number;
+  /** Of an email: the part he has open. */
+  field?: MailField;
 }
+export type MailField = "to" | "cc" | "subject" | "body";
 
 /** How he wants one message: his text, and the files he took off, by `index`. */
 export interface Edit {
   text: string;
   without: readonly number[];
+  /** Whom an email goes to, as he typed it. Unset: as it was asked. */
+  to?: string;
+  cc?: string;
 }
 
 /** What he changed but did not send yet, by message. Null for one he removed. */
@@ -52,6 +61,9 @@ export function useChanges(id: string): Changes {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** The same, at the moment of a tap: the words of the box he just left are in it. */
+export const changesNow = (id: string): Changes => memory.get(id)?.changes ?? NO_CHANGES;
+
 /** He has words or files here that the host does not know. */
 export const hasEdits = (id: string): boolean => {
   const { draft, changes } = memory.get(id) ?? {};
@@ -67,10 +79,10 @@ export function changeDraft(id: string, next: Partial<Edit>): void {
 export const setDraft = (id: string, draft: Draft | undefined): void => change(id, { draft });
 
 /** Keeps his words as a change. Once the edit ended, a late call does nothing. */
-export function endDraft(id: string, { index, text, without }: Draft, asked: string): void {
+export function endDraft(id: string, { index, field: _field, ...typed }: Draft, asked: Asked): void {
   if (!memory.get(id)?.draft) return;
   change(id, { draft: undefined });
-  const edit = { text: text.trimEnd(), without };
+  const edit = { ...typed, text: typed.text.trimEnd() };
   setChange(id, index, isChange(edit, asked) ? edit : undefined);
 }
 
@@ -92,36 +104,45 @@ export function removeMessage(id: string, { index, text, without }: Draft): void
 export const removedText = (id: string, index: number): string | undefined => memory.get(id)?.removed?.get(index)?.text;
 
 /** Puts it back as it was when he removed it. */
-export function putMessageBack(id: string, index: number, asked: string): void {
+export function putMessageBack(id: string, index: number, asked: Asked): void {
   const kept = memory.get(id)?.removed?.get(index);
   setChange(id, index, kept && isChange(kept, asked) ? kept : undefined);
 }
 
-export const isChange = ({ text, without }: Edit, asked: string): boolean => text.trimEnd() !== asked.trimEnd() || without.length > 0;
+type Asked = Pick<CardMessage, "text" | "mail">;
+const isOther = (typed: string | undefined, asked: readonly string[] = []): boolean => typed !== undefined && !sameList(addressesIn(typed), asked);
+export const isChange = ({ text, without, to, cc }: Edit, asked: Asked): boolean =>
+  text.trimEnd() !== asked.text.trimEnd() || without.length > 0 || isOther(to, asked.mail?.to) || isOther(cc, asked.mail?.cc);
 
 /** His changes are on the host now. A card that he said yes to folds by itself. */
 export const forgetEdits = (id: string): void =>
   change(id, { draft: undefined, changes: undefined, removed: undefined, folded: undefined });
 
+/** He took his yes back in the list, so it asks him again, though he folded it before. */
+export const askAnew = (id: string): void => change(id, { folded: undefined });
+
 /** He stopped its countdown, so he wants to see it, though he folded the same card before. */
 export const keepOpen = (id: string): void => change(id, { folded: false });
 
-/**
- * Which one of a chat's open cards shows in full: the one he opened, else the oldest he never folded. A `quiet` one
- * shows only when he opened it. `key` tells the times apart that one card asks for him.
- */
-export function useOpenCard(cards: readonly { key: string; quiet: boolean }[]): {
+/** Which one of a chat's open cards shows in full. */
+export function useOpenCard(
+  chat: string,
+  ready: boolean,
+  cards: readonly { key: string; id: string; quiet: boolean }[],
+): {
   openKey: string | null;
   /** He opened it, as opposed to one that opens by itself. */
   opened: boolean;
   open(key: string | null): void;
 } {
   const folded = (key: string) => memory.get(key)?.folded;
-  const read = () =>
-    (cards.find(({ key }) => folded(key) === false) ?? cards.find(({ key, quiet }) => !quiet && folded(key) === undefined))?.key ??
-    null;
+  const read = () => {
+    const candidates = cards.map((card) => ({ ...card, folded: folded(card.key), typed: memory.get(card.id)?.draft !== undefined }));
+    return chooseOpen(candidates, lastOpenIn(chat))?.key ?? null;
+  };
   const openKey = useSyncExternalStore(subscribe, read, read);
-  // Read on its own: his tap on the line of the card whose turn it is changes only this.
+  useKeepOpen(chat, ready, cards.find(({ key }) => key === openKey)?.id);
+  // Read on its own: his tap on the row of the card whose turn it is changes only this.
   const isOpened = () => openKey !== null && folded(openKey) === false;
   return {
     openKey,
