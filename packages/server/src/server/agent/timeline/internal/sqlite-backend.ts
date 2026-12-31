@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
 import {
   findTimelineTurnFooter,
@@ -241,6 +242,20 @@ export function cancelRunningChildren(database: DaemonDatabase): void {
   );
 }
 
+/**
+ * The agent a history belongs to while it is written in pieces, each as a child of its own, so no
+ * reader takes it for a chat.
+ */
+const IMPORTING_AGENT_ID = "importing";
+const IMPORT_SLICE_MS = 10;
+
+/** Removes what an import left behind when the daemon stopped halfway. */
+export function deleteUnfinishedImports(database: DaemonDatabase): void {
+  database.write((sql) =>
+    sql.run("DELETE FROM timeline_scopes WHERE agent_id = ?", IMPORTING_AGENT_ID),
+  );
+}
+
 /** Durable backend: history lives in the daemon database and survives restarts. */
 export class SqliteTimelineBackend implements AgentTimelineBackend {
   // Per-scope retained JSON content bytes per streamed text row (-1 = truncated marker recorded).
@@ -283,6 +298,43 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
     if (replacedId !== null) this.textContentBytes.delete(replacedId);
     return head;
+  }
+
+  async adopt(
+    scope: TimelineScope,
+    projection: TimelineProjection,
+    nextSeq: number,
+  ): Promise<TimelineHead> {
+    const record = newScopeRecord(projection, nextSeq);
+    const importing: TimelineScope = { agentId: IMPORTING_AGENT_ID, subagentId: randomUUID() };
+    this.database.write((sql) => insertScope(sql, importing, record));
+    try {
+      const writes = projectionWrites(record, projection);
+      let next = writes.next();
+      while (!next.done) {
+        this.database.write((sql) => {
+          const startedAt = performance.now();
+          while (!next.done && performance.now() - startedAt < IMPORT_SLICE_MS) {
+            next.value(sql);
+            next = writes.next();
+          }
+        });
+        await setImmediate();
+      }
+      return this.database.write((sql) => {
+        saveScopeCounters(sql, record);
+        sql.run(
+          "UPDATE timeline_scopes SET agent_id = ?, subagent_id = ? WHERE id = ?",
+          scope.agentId,
+          scope.subagentId ?? null,
+          record.id,
+        );
+        return describe(record);
+      });
+    } catch (error) {
+      this.delete(importing);
+      throw error;
+    }
   }
 
   delete(scope: TimelineScope): void {
@@ -944,22 +996,36 @@ function createScope(sql: WriteSql, scope: TimelineScope, seed: TimelineSeed): S
   const nextSeq = sourceRows.reduce((next, row) => Math.max(next, row.seq + 1), startSeq);
   // A seed is already in memory; projecting it there reuses the projection's seeding rules.
   const projection = new TimelineProjection(sourceRows);
-  const rows = projection.getRows();
-  const activeSegmentStartSeq = projection.getActiveSegmentStartSeq();
-  const record: ScopeRecord = {
+  const record = newScopeRecord(projection, nextSeq, seed.epoch);
+  insertScope(sql, scope, record);
+  for (const write of projectionWrites(record, projection)) write(sql);
+  saveScopeCounters(sql, record);
+  return record;
+}
+
+function newScopeRecord(
+  projection: TimelineProjection,
+  nextSeq: number,
+  epoch: string = randomUUID(),
+): ScopeRecord {
+  return {
     id: 0,
-    epoch: seed.epoch ?? randomUUID(),
+    epoch,
     next_seq: nextSeq,
-    min_seq: rows[0]?.seqStart ?? 0,
-    active_count: rows.length,
+    min_seq: projection.rowsAfter({ limit: 1 })[0]?.seqStart ?? 0,
+    active_count: projection.size,
     active_max_seq_end: 0,
     retirement_count: 0,
     rewind: null,
     provider_switch: null,
-    active_segment_start_seq: activeSegmentStartSeq,
+    active_segment_start_seq: projection.getActiveSegmentStartSeq(),
     descriptor: null,
     child_retired: 0,
   };
+}
+
+/** Inserts the scope without its rows and sets `record.id`. */
+function insertScope(sql: WriteSql, scope: TimelineScope, record: ScopeRecord): void {
   record.id = sql.get<{ id: number }>(
     "INSERT INTO timeline_scopes (agent_id, subagent_id, epoch, next_seq, min_seq, " +
       "active_count, active_max_seq_end, retirement_count, active_segment_start_seq) " +
@@ -972,31 +1038,48 @@ function createScope(sql: WriteSql, scope: TimelineScope, seed: TimelineSeed): S
     record.active_count,
     record.active_segment_start_seq,
   )!.id;
+}
+
+/**
+ * The writes that store a new scope's projection, one row or source range each. The caller runs
+ * them in order, in as many transactions as it likes, then saves the counters.
+ */
+function* projectionWrites(
+  record: ScopeRecord,
+  projection: TimelineProjection,
+): Generator<(sql: WriteSql) => void, void> {
+  const rows = projection.getRows();
   const liveIdentityAt = new Map<string, number>();
   for (const row of rows) {
     const identity = timelineItemIdentity(row.item);
     if (identity !== null) {
-      if (row.item.type === "tool_call" && row.seqStart <= activeSegmentStartSeq) continue;
+      if (row.item.type === "tool_call" && row.seqStart <= record.active_segment_start_seq) {
+        continue;
+      }
       liveIdentityAt.set(identity, row.seqStart);
     }
   }
   const ranges: (TimelineSeqRange & { rowSeqStart: number })[] = [];
   for (const row of rows) {
     const identity = timelineItemIdentity(row.item);
-    insertRow(sql, record.id, row, {
+    const flags = {
       spanStart: record.active_max_seq_end < row.seqStart,
       identityLive: identity !== null && liveIdentityAt.get(identity) === row.seqStart,
-    });
-    if (isTextItemType(row.item.type)) insertText(sql, record.id, row.seqStart, row.seqStart, row);
+    };
+    yield (sql) => {
+      insertRow(sql, record.id, row, flags);
+      if (isTextItemType(row.item.type)) {
+        insertText(sql, record.id, row.seqStart, row.seqStart, row);
+      }
+    };
     record.active_max_seq_end = Math.max(record.active_max_seq_end, row.seqEnd);
     for (const range of row.sourceSeqRanges) ranges.push({ ...range, rowSeqStart: row.seqStart });
   }
   ranges.sort((left, right) => left.startSeq - right.startSeq);
   for (const range of ranges) {
-    insertSourceRange(sql, record.id, range.startSeq, range.endSeq, range.rowSeqStart);
+    yield (sql) =>
+      insertSourceRange(sql, record.id, range.startSeq, range.endSeq, range.rowSeqStart);
   }
-  saveScopeCounters(sql, record);
-  return record;
 }
 
 /**

@@ -12,7 +12,11 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
-import type { ProjectedTimelineRow, TimelineRetirement } from "../../timeline-projection.js";
+import type {
+  ProjectedTimelineRow,
+  TimelineProjection,
+  TimelineRetirement,
+} from "../../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
 import type { ChatMessage } from "../../assistant-message.js";
 
@@ -203,6 +207,16 @@ export type MaybePromise<T> = T | Promise<T>;
  */
 export interface AgentTimelineBackend {
   create(scope: TimelineScope, seed: TimelineSeed): MaybePromise<TimelineHead>;
+  /**
+   * Creates the scope's history from one already projected, `nextSeq` being the sequence number
+   * after its last. The scope has none yet. The backend takes over `projection`. A long history may
+   * be written in pieces, but appears at once or not at all.
+   */
+  adopt(
+    scope: TimelineScope,
+    projection: TimelineProjection,
+    nextSeq: number,
+  ): MaybePromise<TimelineHead>;
   /** Deleting a root scope deletes every child scope of the agent too, retired ones included. */
   delete(scope: TimelineScope): MaybePromise<void>;
   head(scope: TimelineScope): MaybePromise<TimelineHead | null>;

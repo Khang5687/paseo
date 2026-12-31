@@ -17,7 +17,11 @@ import type {
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
 import { findPattern } from "@getpaseo/protocol/search/find-text";
-import type { ProjectedTimelineRow, TimelineRetirement } from "../../timeline-projection.js";
+import {
+  TimelineProjection,
+  type ProjectedTimelineRow,
+  type TimelineRetirement,
+} from "../../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
 import type { ChatMessage } from "../../assistant-message.js";
 import type {
@@ -39,6 +43,9 @@ import { toTimelinePrompt, UnknownTimelineError, type PromptTimelineRow } from "
 import { MemoryTimelineBackend } from "./memory-backend.js";
 import { planProviderHistory } from "./provider-history.js";
 import { matchTimelineSearchRow, SearchPageBuilder, type SearchPage } from "./search.js";
+import { buildSourceRow } from "./source-row.js";
+
+const IMPORT_SLICE_MS = 10;
 
 export type { SearchPage, TimelineSearchLocation } from "./search.js";
 
@@ -293,8 +300,9 @@ export class AgentTimeline {
   }
 
   /**
-   * Creates the scope's history from the provider's, in one commit, when the scope has none.
-   * Existing history is left as it is, so repeating an import adds nothing.
+   * Creates the scope's history from the provider's when the scope has none. It appears whole, or
+   * not at all when the import fails. Existing history is left as it is, so repeating an import
+   * adds nothing. Other work runs in between: a long chat takes seconds.
    */
   importHistory(
     scope: TimelineScope,
@@ -305,10 +313,16 @@ export class AgentTimeline {
       this.retain(scope, options);
       const existing = await this.backendFor(scope).head(scope);
       if (existing) return { kind: "present", head: existing };
-      const head = await this.backendFor(scope).create(scope, {
-        entries: entries.map(providerHistoryEntry),
-        timestamp: options.timestamp,
-      });
+      const timestamp = options.timestamp ?? new Date().toISOString();
+      const projection = new TimelineProjection();
+      let sliceStartedAt = performance.now();
+      for (const [index, entry] of entries.entries()) {
+        projection.append(buildSourceRow(providerHistoryEntry(entry), index + 1, timestamp));
+        if (performance.now() - sliceStartedAt < IMPORT_SLICE_MS) continue;
+        await setImmediate();
+        sliceStartedAt = performance.now();
+      }
+      const head = await this.backendFor(scope).adopt(scope, projection, entries.length + 1);
       return { kind: "imported", head: this.track(scope, head) };
     });
   }

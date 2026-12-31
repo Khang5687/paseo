@@ -92,10 +92,16 @@ export class DatabaseSchemaTooNewError extends Error {
 }
 
 const BUSY_TIMEOUT_MS = 5000;
-/** Holds the backstop's pages below, so the commit that restarts the WAL need not shorten it. */
+/**
+ * Holds what the checkpointer lets gather, so the commit that restarts the WAL need not shorten it.
+ */
 const JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 const SQLITE_DEFAULT_AUTOCHECKPOINT_PAGES = 1000;
-const OFF_THREAD_AUTOCHECKPOINT_BACKSTOP_PAGES = 16_000;
+/**
+ * The checkpointer looks once a second and acts at 12,000 pages at the latest. An import writes
+ * 6,000 pages a second, so a lower backstop makes the daemon thread copy the pages itself.
+ */
+const OFF_THREAD_AUTOCHECKPOINT_BACKSTOP_PAGES = 48_000;
 const STATEMENT_CACHE_MAX_ENTRIES = 256;
 const STATEMENT_CACHE_MAX_PARAM_BYTES = 64 * 1024;
 
