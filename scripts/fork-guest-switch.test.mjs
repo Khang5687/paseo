@@ -60,7 +60,8 @@ exit "\${answer:-0}"`,
   );
   const restarts = {
     works: `echo 200 >"$HOME/pid"; date +%s >"$HOME/started"; touch "$HOME/healthy"`,
-    "ends at its start": `echo 0 >"$HOME/pid"; date +%s >"$HOME/started"; rm -f "$HOME/healthy"`,
+    // systemd tries it again and again, which uses up the unit's start limit.
+    "ends at its start": `echo 0 >"$HOME/pid"; date +%s >"$HOME/started"; rm -f "$HOME/healthy"; touch "$HOME/start-limit-hit"`,
     "never answers": `echo 200 >"$HOME/pid"; date +%s >"$HOME/started"; rm -f "$HOME/healthy"`,
     "leaves the old daemon": `:`,
   };
@@ -69,7 +70,10 @@ exit "\${answer:-0}"`,
     `case "$*" in
   "--user show -p MainPID --value paseo.service") cat "$HOME/pid" ;;
   "--user show -p ExecMainStartTimestamp --value --timestamp=unix paseo.service") echo "@$(<"$HOME/started")" ;;
-  "--user restart paseo.service") echo >>"$HOME/restarts"; ${restarts[restart]} ;;
+  "--user reset-failed paseo.service") rm -f "$HOME/start-limit-hit" ;;
+  "--user restart paseo.service")
+    [[ ! -e $HOME/start-limit-hit ]] || exit 1
+    echo >>"$HOME/restarts"; ${restarts[restart]} ;;
   *) exit 1 ;;
 esac`,
   );

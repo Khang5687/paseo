@@ -54,6 +54,8 @@ fi
 mkdir -p "$state"
 echo "$build" >"$state/tried"
 echo "restarting paseo.service for build $build"
+# A build that could not start has used up the unit's start limit, and systemd would refuse this one.
+systemctl --user reset-failed paseo.service 2>/dev/null || true
 systemctl --user restart paseo.service || true
 deadline=$((SECONDS + serving_seconds))
 while ((SECONDS < deadline)); do
