@@ -22,11 +22,18 @@ import { createTempDir } from "../../../../test-utils/temp-dir.js";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import { streamOmpCoreHistory, type OmpCapturedUserMessageEntry } from "./message-history.js";
 import type { OmpAgentMessage } from "./rpc-types.js";
-import { FakeOmp } from "./test-utils/fake-omp.js";
 import { OMP_HISTORY_MAPPER_HOOKS } from "./history-hooks.js";
-import { readActiveOmpEntryChain, readOmpHistoryTodoState, streamOmpHistory } from "./history.js";
+import { readActiveOmpEntryChain, streamOmpHistory, type OmpHistoryReplay } from "./history.js";
 
 isolatePaseoHome();
+
+async function replayOf(sessionFile: string): Promise<OmpHistoryReplay> {
+  const history = streamOmpHistory({ sessionFile, provider: "omp" });
+  for (;;) {
+    const next = await history.next();
+    if (next.done) return next.value;
+  }
+}
 
 async function collectHistory(
   messages: OmpAgentMessage[],
@@ -510,7 +517,7 @@ describe("OMP history mapper", () => {
         .map((entry) => JSON.stringify(entry))
         .join("\n"),
     );
-    expect(await readOmpHistoryTodoState(sessionFile)).toEqual({
+    expect((await replayOf(sessionFile)).todo).toEqual({
       type: "todo",
       items: [{ text: "Wait for approval (blocked: review)", status: "pending", completed: false }],
     });
@@ -1125,13 +1132,10 @@ describe("OMP history mapper", () => {
       },
     ]);
 
-    const omp = new FakeOmp();
-    const runtimeSession = await omp.startSession({ cwd: dir });
-    runtimeSession.activeBranchEntryId = "assistant-old";
     const selectedEvents: AgentStreamEvent[] = [];
     for await (const event of streamOmpHistory({
       sessionFile,
-      runtimeSession,
+      activeBranchEntryId: "assistant-old",
       provider: "omp",
     })) {
       selectedEvents.push(event);
@@ -1779,7 +1783,7 @@ test("indexes out-of-order branches, duplicate IDs and cycles before selecting h
     await expect(readActiveOmpEntryChain(join(directory, "missing"))).rejects.toMatchObject({
       code: "ENOENT",
     });
-    await expect(readOmpHistoryTodoState(join(directory, "missing"))).resolves.toBeNull();
+    expect((await replayOf(join(directory, "missing"))).todo).toBeNull();
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

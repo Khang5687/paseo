@@ -102,7 +102,7 @@ describe("opening the daemon database", () => {
       tempStore: 2,
       busyTimeout: 5000,
       autoVacuum: 2,
-      walAutocheckpoint: 16_000,
+      walAutocheckpoint: 48_000,
     });
     expect(versions(database)).toEqual([{ module: "notes", version: 1, min_reader_version: 1 }]);
     const reopened = reopen(database, [notes]);
@@ -593,11 +593,11 @@ describe("statement cache hardening", () => {
   });
 });
 
-it("checkpoints the WAL off the daemon thread with a 16,000-page writer backstop", async () => {
+it("checkpoints the WAL off the daemon thread with a 48,000-page writer backstop", async () => {
   const database = open([notes]);
   expect(
     database.read((sql) => sql.get<{ wal_autocheckpoint: number }>("PRAGMA wal_autocheckpoint")),
-  ).toEqual({ wal_autocheckpoint: 16_000 });
+  ).toEqual({ wal_autocheckpoint: 48_000 });
   const fileSize = () => statSync(databasePath).size;
   const before = fileSize();
   const writeBatch = (sql: WriteSql) => {

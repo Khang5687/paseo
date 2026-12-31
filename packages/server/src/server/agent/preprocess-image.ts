@@ -2,6 +2,7 @@ import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import pLimit from "p-limit";
 import type { Logger } from "pino";
+import { threadEntry } from "../thread-entry.js";
 import type { ClampedImage, ClampImageJob } from "./clamp-image-worker.js";
 import {
   isAnimatedContainer,
@@ -114,22 +115,7 @@ function withCorrectedMimeType(
   return { data: image.data, mimeType: sniffedMimeType };
 }
 
-const FROM_SOURCE = import.meta.url.endsWith(".ts");
-const CLAMP_ENTRY = new URL(
-  FROM_SOURCE ? "./clamp-image-worker.ts" : "./clamp-image-worker.js",
-  import.meta.url,
-);
-
-// tsx registers itself on main threads only, so a source run brings its own loader.
-function sourceExecArgv(): string[] {
-  const loaderUrl = new URL("../../terminal/terminal-ts-loader.mjs", import.meta.url).href;
-  const importSource = `import { register } from "node:module"; register(${JSON.stringify(loaderUrl)});`;
-  return [
-    "--experimental-strip-types",
-    "--import",
-    `data:text/javascript,${encodeURIComponent(importSource)}`,
-  ];
-}
+const CLAMP_WORKER = threadEntry(import.meta.url, "clamp-image-worker");
 
 /**
  * Decoding and encoding a big picture takes about a second of computing, so it runs on a thread of
@@ -137,9 +123,9 @@ function sourceExecArgv(): string[] {
  */
 function clampOnThread(job: ClampImageJob, timeoutMs = CLAMP_TIMEOUT_MS): Promise<ClampedImage> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(CLAMP_ENTRY, {
+    const worker = new Worker(CLAMP_WORKER.url, {
       workerData: job,
-      execArgv: FROM_SOURCE ? sourceExecArgv() : [],
+      execArgv: CLAMP_WORKER.execArgv,
     });
     worker.once("message", resolve);
     worker.once("error", reject);

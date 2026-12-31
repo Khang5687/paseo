@@ -1,3 +1,4 @@
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { AgentProvider, AgentTimelineItem } from "../agent-sdk-types.js";
 import type {
   AgentTimelineFetchOptions,
@@ -61,6 +62,8 @@ export type ProviderSubagentStoreEvent =
       epoch: string;
     }
   | { type: "remove"; parentAgentId: string; subagentId: string };
+
+const HISTORY_BATCH_EVENTS = 32;
 
 function childScope(parentAgentId: string, subagentId: string): TimelineScope {
   return { agentId: parentAgentId, subagentId };
@@ -201,6 +204,7 @@ export class ProviderSubagentStore {
   /**
    * Applies the child events of a provider history read. Children the parent already holds,
    * listed or retired, are skipped: like the parent's, their owned history is never changed.
+   * Other work runs in between: the children of a long chat hold tens of thousands of rows.
    */
   async applyHistory(
     parentAgentId: string,
@@ -210,7 +214,13 @@ export class ProviderSubagentStore {
       (await this.timeline.listChildren(parentAgentId)).map((child) => child.subagentId),
     );
     const filtered = events.filter(({ event }) => !held.has(event.id));
-    return this.applyBatch(parentAgentId, filtered);
+    const updates: ProviderSubagentStoreEvent[] = [];
+    for (let start = 0; start < filtered.length; start += HISTORY_BATCH_EVENTS) {
+      if (start > 0) await yieldToEventLoop();
+      const batch = filtered.slice(start, start + HISTORY_BATCH_EVENTS);
+      updates.push(...(await this.applyBatch(parentAgentId, batch)));
+    }
+    return updates;
   }
 
   /** The parent's listed children, oldest first. Retired children are not listed. */

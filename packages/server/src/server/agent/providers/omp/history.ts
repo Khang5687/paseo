@@ -13,7 +13,6 @@ import { ompReplayedTurns } from "./metrics.js";
 import { normalizeProviderReplayTimestamp } from "../../provider-history-timestamps.js";
 import { OmpHistoryMapper, type OmpCapturedUserMessageEntry } from "./message-history.js";
 import type { OmpAgentMessage } from "./rpc-types.js";
-import type { OmpRuntimeSession } from "./runtime.js";
 import { OMP_HISTORY_MAPPER_HOOKS } from "./history-hooks.js";
 import { formatOmpSubagentTitle } from "./subagent-title.js";
 import { mapOmpTodoPhases } from "./todo-mapper.js";
@@ -32,13 +31,7 @@ type OmpReplayEntry =
   | { entry: OmpSessionEntry; message: OmpAgentMessage }
   | { entry: OmpSessionEntry; item: AgentTimelineItem };
 
-export async function readOmpHistoryTodoState(
-  sessionFile: string,
-): Promise<AgentTimelineItem | null> {
-  const entries = await readActiveOmpEntryChain(sessionFile).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  });
+function lastTodoState(entries: readonly OmpSessionEntry[]): AgentTimelineItem | null {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const message = entries[index]?.message;
     if (message?.role !== "toolResult" || message.toolName !== "todo") continue;
@@ -78,11 +71,15 @@ function buildOmpModelId(provider: unknown, model: unknown): string | null {
 export interface OmpHistoryReplay {
   lastReply: MeasuredStep | null;
   lastTimelineTimestamp: string | null;
+  /** The todo list as the transcript last recorded it. */
+  todo: AgentTimelineItem | null;
 }
 
+/** Plain data: it is copied to the thread that reads a long history. */
 export interface OmpHistoryStreamInput {
   sessionFile?: string;
-  runtimeSession?: OmpRuntimeSession;
+  /** The branch to replay. Without it, the newest leaf's. */
+  activeBranchEntryId?: string;
   provider: AgentProvider;
   bridgedTools?: ReadonlyMap<string, McpToolIdentity>;
   visitedSessionFiles?: Set<string>;
@@ -92,7 +89,7 @@ export interface OmpHistoryStreamInput {
 export async function* streamOmpHistory(
   input: OmpHistoryStreamInput,
 ): AsyncGenerator<AgentStreamEvent, OmpHistoryReplay> {
-  const replay: OmpHistoryReplay = { lastReply: null, lastTimelineTimestamp: null };
+  const replay: OmpHistoryReplay = { lastReply: null, lastTimelineTimestamp: null, todo: null };
   if (!input.sessionFile) {
     return replay;
   }
@@ -103,16 +100,14 @@ export async function* streamOmpHistory(
   visitedSessionFiles.add(input.sessionFile);
   let entries: OmpSessionEntry[];
   try {
-    entries = await readActiveOmpEntryChain(
-      input.sessionFile,
-      input.runtimeSession?.activeBranchEntryId,
-    );
+    entries = await readActiveOmpEntryChain(input.sessionFile, input.activeBranchEntryId);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return replay;
     }
     throw error;
   }
+  replay.todo = lastTodoState(entries);
   const messages: OmpAgentMessage[] = [];
   const replayEntries: OmpReplayEntry[] = [];
   const userEntries: OmpCapturedUserMessageEntry[] = [];
@@ -170,29 +165,6 @@ export async function* streamOmpHistory(
       visitedSessionFiles,
       input.blobDirectory,
     );
-  }
-  return replay;
-}
-
-/**
- * Replays the session, then the current todo snapshot. The snapshot has no session entry of
- * its own, so it takes the last replayed timestamp: unstamped, the daemon records it at
- * hydration time, and the last turn's footer then reads "now" and a duration spanning every
- * day since the turn really ended.
- */
-export async function* streamOmpHistoryWithTodos(
-  input: OmpHistoryStreamInput & {
-    readTodos: () => Promise<readonly AgentTimelineItem[]> | readonly AgentTimelineItem[];
-  },
-): AsyncGenerator<AgentStreamEvent, OmpHistoryReplay> {
-  const replay = yield* streamOmpHistory(input);
-  for (const item of await input.readTodos()) {
-    yield {
-      type: "timeline",
-      provider: input.provider,
-      item,
-      ...(replay.lastTimelineTimestamp ? { timestamp: replay.lastTimelineTimestamp } : {}),
-    };
   }
   return replay;
 }
@@ -266,6 +238,12 @@ interface OmpSubagentTranscript {
   status: "completed" | "failed" | "canceled";
 }
 
+/** Where a session keeps the transcripts of its subagents. */
+export function subagentDirectory(sessionFile: string): string {
+  const extension = extname(sessionFile);
+  return extension ? sessionFile.slice(0, -extension.length) : sessionFile;
+}
+
 function readSubagentTranscripts(
   messages: readonly OmpAgentMessage[],
   parentSessionFile: string,
@@ -282,7 +260,7 @@ function readSubagentTranscripts(
         id: result.id,
         title: result.agent ?? call.title,
         toolCallId: message.toolCallId,
-        sessionFile: join(stripExtension(parentSessionFile), `${basename(result.id)}.jsonl`),
+        sessionFile: join(subagentDirectory(parentSessionFile), `${basename(result.id)}.jsonl`),
         status: taskResultStatus(result, message.isError === true),
       });
     }
@@ -393,11 +371,6 @@ function taskResultText(message: Extract<OmpAgentMessage, { role: "toolResult" }
     : "";
 }
 
-function stripExtension(filePath: string): string {
-  const extension = extname(filePath);
-  return extension ? filePath.slice(0, -extension.length) : filePath;
-}
-
 interface OmpEntryLocation {
   id: string;
   parentId?: string | null;
@@ -421,16 +394,16 @@ async function* readOmpLines(
     const { bytesRead } = await file.read(chunk, 0, chunk.length, position);
     if (!bytesRead) break;
     let start = 0;
-    for (let index = 0; index < bytesRead; index++) {
-      if (chunk[index] !== 10) continue;
-      const tail = chunk.subarray(start, index);
+    const read = chunk.subarray(0, bytesRead);
+    for (let index = read.indexOf(10); index >= 0; index = read.indexOf(10, start)) {
+      const tail = read.subarray(start, index);
       const line = fragments.length ? Buffer.concat([...fragments, tail]) : tail;
       yield { line, offset: lineOffset };
       fragments = [];
       start = index + 1;
       lineOffset = position + start;
     }
-    if (start < bytesRead) fragments.push(chunk.subarray(start, bytesRead));
+    if (start < bytesRead) fragments.push(read.subarray(start));
     position += bytesRead;
     await setImmediate();
   }

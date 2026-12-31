@@ -75,9 +75,16 @@ function jsonCodeUnitBytes(code: number, next: number): number {
   return 3;
 }
 
+/** From this length on, encoding the text natively is faster than counting it here. */
+const NATIVE_ENCODE_MIN_LENGTH = 256;
+
 function jsonStringContentBytesWithLimit(text: string, limit?: number): number {
   if (limit !== undefined && text.length > limit) return limit + 1;
   if (!MULTI_BYTE_OR_ESCAPED_JSON.test(text)) return text.length;
+  if (text.length >= NATIVE_ENCODE_MIN_LENGTH) {
+    const total = Buffer.byteLength(JSON.stringify(text)) - 2;
+    return limit !== undefined && total > limit ? limit + 1 : total;
+  }
   let bytes = 0;
   for (let i = 0; i < text.length; ) {
     const charBytes = jsonCodeUnitBytes(text.charCodeAt(i), text.charCodeAt(i + 1));
