@@ -16,6 +16,7 @@
 #import "ENRMSpoilerTapUtils.h"
 #import "ENRMTailFadeInAnimator.h"
 #import "ENRMTextInteractionUtils.h"
+#import "ENRMTextPress.h"
 #import "ENRMTextRenderer.h"
 #import "ENRMTextViewSetup.h"
 #import "ENRMUIKit.h"
@@ -108,6 +109,8 @@ typedef NS_OPTIONS(NSUInteger, ENRMDirtyFlags) {
   BOOL _enableLinkPreview;
   BOOL _enableTaskListItemToggle;
   BOOL _enableImagePress;
+  BOOL _enableTextPress;
+  ENRMTextPress *_textPress;
   BOOL _enableCodeBlockPress;
   BOOL _streamingAnimation;
   BOOL _forceHeightUpdateOnNextRender;
@@ -334,6 +337,8 @@ typedef NS_OPTIONS(NSUInteger, ENRMDirtyFlags) {
     _enableLinkPreview = YES;
     _enableTaskListItemToggle = YES;
     _enableImagePress = NO;
+    _enableTextPress = NO;
+    _textPress = [[ENRMTextPress alloc] init];
     _enableCodeBlockPress = NO;
     _forceHeightUpdateOnNextRender = NO;
     _selectionMenuConfig = (ENRMSelectionMenuConfig){.copyAsMarkdown = YES, .copyImageURL = YES};
@@ -757,6 +762,7 @@ typedef NS_OPTIONS(NSUInteger, ENRMDirtyFlags) {
   _enableLinkPreview = newViewProps.enableLinkPreview;
   _enableTaskListItemToggle = newViewProps.enableTaskListItemToggle;
   _enableImagePress = newViewProps.enableImagePress;
+  _enableTextPress = newViewProps.enableTextPress;
   _enableCodeBlockPress = newViewProps.enableCodeBlockPress;
 
   if (ENRMLinkContextMenuItemsChanged(oldViewProps.linkContextMenuItems, newViewProps.linkContextMenuItems)) {
@@ -907,6 +913,7 @@ typedef NS_OPTIONS(NSUInteger, ENRMDirtyFlags) {
   const auto resetProps = std::make_shared<const EnrichedMarkdownTextProps>();
   _props = resetProps;
   [_renderCoordinator invalidate];
+  [_textPress cancel];
 
   [_fadeAnimator cancel];
   _fadeAnimator = nil;
@@ -995,6 +1002,15 @@ Class<RCTComponentViewProtocol> EnrichedMarkdownTextCls(void)
     emitter->onImagePress({.url = std::string(url.UTF8String ?: ""), .altText = std::string(altText.UTF8String ?: "")});
 }
 
+- (void)emitTextPressOnTextView:(ENRMPlatformTextView *)textView atIndex:(NSUInteger)index
+{
+  auto emitter = std::static_pointer_cast<EnrichedMarkdownTextEventEmitter const>(_eventEmitter);
+  if (emitter) {
+    NSString *through = ENRMTextThroughLine(ENRMGetAttributedText(textView).string, index);
+    emitter->onTextPress({.text = std::string(through.UTF8String ?: "")});
+  }
+}
+
 - (void)emitCodeBlockPress:(NSString *)code language:(NSString *)language
 {
   auto emitter = std::static_pointer_cast<EnrichedMarkdownTextEventEmitter const>(_eventEmitter);
@@ -1045,6 +1061,9 @@ Class<RCTComponentViewProtocol> EnrichedMarkdownTextCls(void)
     return;
   }
 
+  // The link check below clears the selection.
+  BOOL hadSelection = textView.selectedRange.length > 0;
+
   if (handleSpoilerTap(textView, recognizer, _spoilerManager)) {
     return;
   }
@@ -1071,6 +1090,16 @@ Class<RCTComponentViewProtocol> EnrichedMarkdownTextCls(void)
       [self emitCodeBlockPress:codeBlock[@"code"] language:codeBlock[@"language"]];
       return;
     }
+  }
+
+  if (_enableTextPress) {
+    __weak EnrichedMarkdownText *weakSelf = self;
+    [_textPress tapOnTextView:textView
+                   recognizer:recognizer
+                 hadSelection:hadSelection
+                         emit:^(ENRMPlatformTextView *tapped, NSUInteger index) {
+                           [weakSelf emitTextPressOnTextView:tapped atIndex:index];
+                         }];
   }
 }
 

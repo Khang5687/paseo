@@ -1826,12 +1826,14 @@ function ChatScopes({
   serverId,
   agentId,
   children,
-}: ComponentProps<typeof ChatQuestionsProvider> & { serverId: string; agentId: string }) {
+}: ComponentProps<typeof ChatQuestionsProvider>) {
   return (
     <ChatQuestionsProvider
       jumpToQuestion={jumpToQuestion}
       heldLabels={heldLabels}
       elsewhere={elsewhere}
+      serverId={serverId}
+      agentId={agentId}
     >
       <MarkUpChatProvider serverId={serverId} agentId={agentId}>
         {children}

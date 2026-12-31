@@ -40,6 +40,8 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
   private var isTouchWithinTextBounds: Boolean = true
   private var disallowsParentIntercept = false
   private var hadSelectionOnDown = false
+  private var movedPastSlop = false
+  private var textPressRunnable: Runnable? = null
 
   override fun onTouchEvent(
     widget: TextView,
@@ -51,6 +53,8 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
         startX = event.x
         startY = event.y
         hadSelectionOnDown = widget.hasSelection()
+        movedPastSlop = false
+        cancelTextPress()
 
         pressedLink = findLinkSpan(widget, buffer, event)
         pressedImage =
@@ -84,6 +88,7 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
         if (abs(event.x - startX) > config.scaledTouchSlop ||
           abs(event.y - startY) > config.scaledTouchSlop
         ) {
+          movedPastSlop = true
           cancelLongPress()
           isLinkTouchActive = false
           pressedLink = null
@@ -131,6 +136,8 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
           codeBlockPressHost(widget)?.emitOnCodeBlockPress(tappedCodeBlock.code, tappedCodeBlock.language)
           return true
         }
+
+        if (tappedLink == null && tappedImage == null && tappedCodeBlock == null) scheduleTextPress(widget, event)
       }
 
       MotionEvent.ACTION_CANCEL -> {
@@ -173,6 +180,32 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
       }.also {
         handler.postDelayed(it, ViewConfiguration.getLongPressTimeout().toLong())
       }
+  }
+
+  /**
+   * Reports a tap on plain text. The second tap of a double tap selects a word, so the
+   * press waits until none can come. A tap that clears a selection is no press.
+   */
+  private fun scheduleTextPress(
+    widget: TextView,
+    event: MotionEvent,
+  ) {
+    val isHeld = event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
+    if (movedPastSlop || hadSelectionOnDown || isHeld) return
+    val host = textPressHost(widget)?.takeIf { it.textPressEnabled } ?: return
+    val offset = charOffsetAt(widget, event) ?: return
+    textPressRunnable =
+      Runnable {
+        textPressRunnable = null
+        if (!widget.hasSelection()) host.emitOnTextPress(widget, offset)
+      }.also {
+        handler.postDelayed(it, ViewConfiguration.getDoubleTapTimeout().toLong())
+      }
+  }
+
+  private fun cancelTextPress() {
+    textPressRunnable?.let(handler::removeCallbacks)
+    textPressRunnable = null
   }
 
   private fun cancelLongPress() {
@@ -241,6 +274,15 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
       parent = parent.parent
     }
     return parent as? ImagePressHost
+  }
+
+  private fun textPressHost(widget: View): TextPressHost? {
+    if (widget is TextPressHost) return widget
+    var parent: ViewParent? = widget.parent
+    while (parent != null && parent !is TextPressHost) {
+      parent = parent.parent
+    }
+    return parent as? TextPressHost
   }
 
   // A code block is a whole-line box, so this matches a tap anywhere on the line

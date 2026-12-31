@@ -35,6 +35,7 @@ import { moveAnswersToMessageBox, showMessageBox } from "./message-box";
 import { sendQuestionAnswers } from "./send-answers";
 import { createPaneFocusContextValue, PaneFocusProvider } from "@/panels/pane-context";
 import { focusWaitingBox } from "@/waiting-focus";
+import { openQuestionPanelAt } from "./question-panel";
 import { OpenQuestionsTrack } from "./questions-track";
 
 /**
@@ -454,6 +455,141 @@ describe("answers in the message box", () => {
     write("Q0 (Question 0) round\nQ1 (Question 1) square");
     expect(find("open-questions-send")).toBeNull();
     expect(element("open-questions-pill").textContent).toContain("In your message box · Q0 · Q1");
+  });
+});
+
+describe("Send when nothing is answered", () => {
+  const room = { width: 360, height: 792, keyboard: 0 };
+  const send = () => element("open-questions-send");
+
+  beforeEach(() => vi.mocked(sendQuestionAnswers).mockClear());
+
+  it("sends the pick of the one open question with one tap", async () => {
+    await openPanel(cards(1), room);
+    expect(send().textContent).toBe("Send the pick");
+    act(() => send().click());
+    expect(sendQuestionAnswers).toHaveBeenCalledOnce();
+    const { questions, answerFor, press } = vi.mocked(sendQuestionAnswers).mock.calls[0][0];
+    expect(press).toBe("tap");
+    expect(questions.map((question) => [question.id, answerFor(question)?.pick])).toEqual([
+      ["Q0", true],
+    ]);
+    // Taken on the card too: a Send that fails leaves it there.
+    expect(find("open-question-Q0-answered")).not.toBeNull();
+  });
+
+  it("only says Send, and is off, with more than one open", async () => {
+    await openPanel(cards(2), room);
+    expect(send().textContent).toBe("Send");
+    expect(send().getAttribute("aria-disabled")).toBe("true");
+    act(() => element("open-question-Q1-pick").click());
+    expect(send().textContent).toBe("Send 1 answer");
+    expect(send().getAttribute("aria-disabled")).not.toBe("true");
+  });
+
+  it("only says Send, and is off, for one question without a pick", async () => {
+    await openPanel([{ ...cards(1)[0], pick: "" }], room);
+    expect(send().textContent).toBe("Send");
+    expect(send().getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("leaves the pick alone once he types or speaks an answer of his own", async () => {
+    await openPanel(cards(1), room);
+    await userEvent.fill(element("open-question-Q0-text"), "square");
+    expect(send().textContent).not.toBe("Send the pick");
+    await userEvent.clear(element("open-question-Q0-text"));
+    await expect.poll(() => send().textContent).toBe("Send the pick");
+    act(() => element("open-question-Q0-text-mic").click());
+    await act(() => spoken.whenStatus(`question:${serverId}:${agentId}:Q0`, "recording"));
+    expect(send().textContent).toBe("Send");
+  });
+});
+
+/** The room the list leaves above its first card. */
+const TOP_ROOM = 8;
+const topInList = (questionId: string) => {
+  const place =
+    find(`open-question-${questionId}`) ?? element(`open-question-${questionId}-answered`);
+  return place.getBoundingClientRect().top - scroller().getBoundingClientRect().top;
+};
+const expectAtTop = (questionId: string) =>
+  expect.poll(() => Math.abs(topInList(questionId) - TOP_ROOM)).toBeLessThanOrEqual(1);
+
+describe("a question tapped in the chat", () => {
+  const room = { width: 360, height: 792, keyboard: 0 };
+  const tapQuestion = (questionId: string) => () =>
+    openQuestionPanelAt({ serverId, agentId }, questionId);
+
+  it.each(TWO_ROOMS)("opens the panel at its card, on %s", async (_name, { width, height }) => {
+    await openPanel(cards(9), { width, height, keyboard: 0 }, tapQuestion("Q5"));
+    await expectAtTop("Q5");
+    expect(find("open-question-Q5-lit")).not.toBeNull();
+    expect(focusedID()).not.toBe("open-question-Q5-text");
+  });
+
+  it("brings the open panel to another card, and leaves the list alone once he scrolls", async () => {
+    await openPanel(cards(9), room, tapQuestion("Q5"));
+    await expectAtTop("Q5");
+    act(tapQuestion("Q2"));
+    await expectAtTop("Q2");
+    scrollTo(0);
+    await settle();
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it("opens at the top when he opens the panel by its bar after that", async () => {
+    await openPanel(cards(9), room, tapQuestion("Q5"));
+    await openPanel(cards(9), room);
+    expect(scroller().scrollTop).toBe(0);
+    expect(find("open-question-Q5-lit")).toBeNull();
+  });
+});
+
+describe("how many stay open", () => {
+  const room = { width: 360, height: 792, keyboard: 0 };
+  const goOn = () => act(() => element("open-questions-next-open").click());
+  const asked = (count: number, answered: readonly number[]) => {
+    const list = cards(count);
+    for (const index of answered) list[index].answered = true;
+    return list;
+  };
+
+  it("goes to the next card without an answer, and round again", async () => {
+    await openPanel(asked(8, [0, 2, 4, 5]), room);
+    expect(element("open-questions-next-open").textContent).toBe("4 stay open");
+    goOn();
+    await expectAtTop("Q1");
+    goOn();
+    await expectAtTop("Q3");
+    goOn();
+    await expect.poll(() => find("open-question-Q6-lit")).not.toBeNull();
+    goOn();
+    // The list ends before this one can stand at its top, and the button still gets there.
+    await expect.poll(() => find("open-question-Q7-lit")).not.toBeNull();
+    await settle();
+    goOn();
+    await expectAtTop("Q1");
+  });
+
+  it("goes on from where he scrolled to", async () => {
+    await openPanel(asked(9, [5]), room);
+    goOn();
+    await expectAtTop("Q1");
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    scrollTo(scroller().scrollTop + topInList("Q4"));
+    await settle();
+    goOn();
+    await expectAtTop("Q6");
+  });
+
+  it("is only words with one question, or none left open", async () => {
+    await openPanel(cards(1), room);
+    expect(element("open-questions-summary").textContent).toBe("0 of 1 answered · 1 stay open");
+    expect(find("open-questions-next-open")).toBeNull();
+    await openPanel(asked(2, [0, 1]), room);
+    expect(element("open-questions-summary").textContent).toBe("2 of 2 answered · 0 stay open");
+    expect(find("open-questions-next-open")).toBeNull();
   });
 });
 

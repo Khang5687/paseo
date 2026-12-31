@@ -7,6 +7,7 @@ import type {
   LinkLongPressEvent,
   LinkContextMenuEvent,
   ImagePressEvent,
+  TextPressEvent,
   TaskListItemPressEvent,
   CopyPressEvent,
   LatexErrorEvent,
@@ -213,6 +214,16 @@ export interface EnrichedMarkdownTextProps extends Omit<ViewProps, 'style'> {
    * @platform ios, android, macos, web
    */
   onImagePress?: (event: ImagePressEvent) => void;
+  /**
+   * Callback fired when plain text is tapped once: no link, picture, checkbox or
+   * hidden spoiler, no long press, and no tap that selects or clears a selection.
+   * It waits out a double tap, which selects a word.
+   *
+   * Receives the rendered text from its start to the end of the tapped line. Not
+   * fired for text in tables and in quotes that are views of their own.
+   * @platform ios, android
+   */
+  onTextPress?: (event: TextPressEvent) => void;
   /**
    * Callback fired when a task list checkbox is tapped.
    *

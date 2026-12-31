@@ -89,6 +89,7 @@ import { usePictureMarkUp } from "@/markup/use-picture-mark-up";
 import { CodeFenceDocument, useCodeFenceSegments, type DrawPlainFence } from "./fence";
 import { HostMarkdownMatchersContext } from "./host-matchers";
 import { LinkModeContext, type LinkMode } from "./link-mode";
+import { MarkdownTextPressContext } from "./text-press";
 
 export type { MarkdownDestinations };
 export type MarkdownSoftBreaks = "break" | "join";
@@ -540,6 +541,7 @@ function MarkdownPartBody({
   const { builtInLinkPattern, measuredPictures } = source;
   const { shownMarkdown, marked, markOpacity } = useFindMark(markdown, findMark);
   const actions = useAssistantFileLinkActions();
+  const pressText = useContext(MarkdownTextPressContext);
   const { t } = useTranslation();
   const toast = useOptionalToast();
   // Read where the link is drawn: an overlay can open inside the surface that owns the matchers.
@@ -713,6 +715,7 @@ function MarkdownPartBody({
                   onLinkPress={pressLink}
                   onSavedCopyLongPress={isNative ? longPressLink : undefined}
                   onImagePress={onImagePress}
+                  onTextPress={pressText}
                   renderers={isWeb ? WEB_RENDERERS : undefined}
                 />
               </CodeFenceDocument>
