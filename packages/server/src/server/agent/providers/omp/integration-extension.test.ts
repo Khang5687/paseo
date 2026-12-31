@@ -65,6 +65,93 @@ async function installExtension(): Promise<FakeHost> {
   return host;
 }
 
+interface StandInNote {
+  role: string;
+  content: Array<{ text: string }>;
+}
+
+async function contextNotes(
+  standIn: Parameters<typeof createOmpIntegrationExtensionFile>[1],
+  model: string,
+  changes: Array<Record<string, unknown>>,
+  changesAtStart = 0,
+): Promise<StandInNote[]> {
+  extensionFile = await createOmpIntegrationExtensionFile(undefined, standIn);
+  // The extension is a temp file written for this run, so no static import can name it.
+  const module = (await import(pathToFileURL(extensionFile.path).href)) as ExtensionModule;
+  const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+  module.default({
+    on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+      handlers.set(event, handler);
+    },
+  } as unknown as FakeHost["pi"]);
+  const [provider, id] = model.split("/");
+  const branch = changes.slice(0, changesAtStart);
+  const ctx = {
+    model: { provider, id },
+    modelRegistry: { find: () => ({ name: "Claude Opus 5.6" }) },
+    sessionManager: { getBranch: () => branch },
+    isIdle: () => true,
+    hasPendingMessages: () => false,
+    ui: { setStatus: () => undefined },
+  };
+  handlers.get("session_start")?.({}, ctx);
+  branch.push(...changes.slice(changesAtStart));
+  const result = handlers.get("context")?.({ messages: [] }, ctx) as
+    | { messages: StandInNote[] }
+    | undefined;
+  handlers.get("session_shutdown")?.({}, ctx);
+  return result?.messages ?? [];
+}
+
+const OPUS = "anthropic/claude-opus-5-6";
+const FELL_BACK = {
+  type: "model_change",
+  model: "mistral/mistral-5-flash",
+  resolvedModelIsFallback: true,
+  fallback: { from: `${OPUS}:medium` },
+};
+const PICKED = { type: "model_change", model: "mistral/devstral" };
+
+describe("the careful note for a stand-in model", () => {
+  test("reaches a model OMP fell back to, also after a restart", async () => {
+    for (const changesAtStart of [0, 1]) {
+      const notes = await contextNotes(
+        { startModel: OPUS },
+        "mistral/mistral-5-flash",
+        [FELL_BACK],
+        changesAtStart,
+      );
+      expect(notes).toHaveLength(1);
+      expect(notes[0]?.role).toBe("developer");
+      expect(notes[0]?.content[0]?.text).toContain("you are standing in for Claude Opus 5.6");
+      expect(notes[0]?.content[0]?.text).toContain("do not stop or restart services");
+    }
+  });
+
+  test("stays away from the chat's own model and from a model the user picked", async () => {
+    await expect(contextNotes({ startModel: OPUS }, OPUS, [])).resolves.toEqual([]);
+    await expect(
+      contextNotes({ startModel: OPUS }, "mistral/devstral", [FELL_BACK, PICKED]),
+    ).resolves.toEqual([]);
+    // The chat is now set to the model an old record shows standing in.
+    await expect(
+      contextNotes(
+        { startModel: "mistral/mistral-5-flash" },
+        "mistral/mistral-5-flash",
+        [FELL_BACK],
+        1,
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  test("covers a chat OMP started on the list because its model is gone", async () => {
+    const standIn = { startModel: "mistral/mistral-5-flash", standsInFor: "gone/model" };
+    await expect(contextNotes(standIn, "mistral/mistral-5-flash", [])).resolves.toHaveLength(1);
+    await expect(contextNotes(standIn, "mistral/devstral", [PICKED])).resolves.toEqual([]);
+  });
+});
+
 function fire(host: FakeHost, event: string, ctx: FakeContext): void {
   const handler = host.handlers.get(event);
   if (!handler) throw new Error(`No handler registered for ${event}`);

@@ -52,6 +52,8 @@ export interface OmpStartSessionInput {
   noSession?: boolean;
   systemPrompt?: string;
   extraArgs?: string[];
+  // Set when `model` lists stand-ins for this model, which OMP no longer has.
+  standsInFor?: string;
 }
 
 export interface OmpPromptInput {
@@ -103,6 +105,10 @@ export interface OmpRuntimeSession {
 
 export interface OmpRuntime {
   startSession(input: OmpStartSessionInput): Promise<OmpRuntimeSession>;
+  /** The models OMP's `retry.fallbackChains` names for this one. */
+  readFallbackModels(
+    input: Pick<OmpStartSessionInput, "cwd" | "env" | "wrap"> & { model: string },
+  ): Promise<string[]>;
 }
 
 export function buildOmpLaunch(input: {

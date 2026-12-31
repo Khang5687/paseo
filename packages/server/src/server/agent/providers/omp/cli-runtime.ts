@@ -9,7 +9,9 @@ import {
   type JsonlRpcLaunch,
 } from "../jsonl-rpc-process.js";
 import { ProviderStreamLimitError } from "../jsonl-frame-decoder.js";
+import { execCommand } from "../../../../utils/spawn.js";
 import { writeOmpConfigOverlay } from "./config-overlay.js";
+import { parseOmpFallbackModels } from "./stand-in.js";
 import {
   createOmpIntegrationExtensionFile,
   type OmpIntegrationExtensionFile,
@@ -87,9 +89,35 @@ export class OmpCliRuntime implements OmpRuntime {
     this.spawnProcess = options.spawnProcess;
   }
 
+  async readFallbackModels(
+    input: Parameters<OmpRuntime["readFallbackModels"]>[0],
+  ): Promise<string[]> {
+    const launch = buildOmpLaunch({
+      command: this.command,
+      runtimeSettings: this.options.runtimeSettings,
+      session: { cwd: input.cwd, env: input.env },
+    });
+    // `buildOmpLaunch` adds the RPC mode, which `config get` does not take.
+    const [command, ...args] = [
+      ...(input.wrap ?? []),
+      ...launch.argv.slice(0, launch.argv.indexOf("--mode")),
+      "config",
+      "get",
+      "retry.fallbackChains",
+      "--json",
+    ];
+    const { stdout } = await execCommand(command, args, {
+      cwd: input.cwd,
+      env: createProviderEnv({ baseEnv: globalThis.process.env, overlays: [launch.env] }),
+      timeout: this.options.requestTimeoutMs,
+    });
+    return parseOmpFallbackModels(stdout, input.model);
+  }
+
   async startSession(input: OmpStartSessionInput): Promise<OmpRuntimeSession> {
     const integrationExtension = await createOmpIntegrationExtensionFile(
       input.systemPrompt?.trim(),
+      { startModel: input.model, standsInFor: input.standsInFor },
     );
     let env: Record<string, string>;
     let process: JsonlRpcProcess;
