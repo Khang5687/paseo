@@ -615,6 +615,13 @@ async function email({ variant, say, film, has, waitFor, back, drag }) {
     if ((await has(testID)) !== there) throw new Error(`${testID} is ${there ? "not there" : "there"}`);
   };
   const enter = () => shell("input keyevent 66");
+  /** The text is taller than the card: a tap that has to scroll first can miss. */
+  const openText = async () => {
+    await tap("send-card-edit");
+    if (!(await has("edit-view"))) await tap("send-card-edit");
+    await waitFor("edit-view");
+    await sleep(3000);
+  };
 
   await askMail(SUBJECT, { cc: FIVE, thread }, [PDF, NOTES, SHEET]);
   await film("y-email", async () => {
@@ -644,7 +651,7 @@ async function email({ variant, say, film, has, waitFor, back, drag }) {
     await say("y8-subject-changed");
     await drag("send-card-body", -260);
     await say("y9-scrolled");
-    await tap("send-card-edit");
+    await openText();
     await say("y10-edit-text");
     await type(" Ken");
     await say("y11-typed");
@@ -696,7 +703,7 @@ async function email({ variant, say, film, has, waitFor, back, drag }) {
     await drag("send-card-body", -300);
     await say("w4-scrolled");
     await drag("send-card-body", -300);
-    await tap("send-card-edit");
+    await openText();
     await say("w5-edit-text");
     await tap("edit-view-Cancel");
   });
@@ -791,7 +798,7 @@ for (const variant of variants) {
     await waitFor("send-card");
     await film("a-one-file", async () => {
       await say("a1-open");
-      await tap("send-card-edit");
+      await openText();
       await say("a2-edit");
       await type(" Typed words.");
       await say("a3-typed");
@@ -809,12 +816,12 @@ for (const variant of variants) {
       await say("a7-folded");
       if (await has("send-card-line")) await tap("send-card-line");
       await say("a8-open-again");
-      await tap("send-card-edit");
+      await openText();
       await tap("edit-view-chip-X");
       await say("a9-file-off");
       await tap("edit-view-Done");
       await say("a10-done");
-      await tap("send-card-edit");
+      await openText();
       await tap("edit-view-chip-Undo2");
       await tap("edit-view-Cancel");
       await say("a11-cancelled");
@@ -830,7 +837,7 @@ for (const variant of variants) {
     await waitFor("send-card");
     await film("b-long-text", async () => {
       await say("b1-open");
-      await tap("send-card-edit");
+      await openText();
       await say("b2-edit");
       await type("Typed ");
       await say("b3-typed");
@@ -949,7 +956,7 @@ for (const variant of variants) {
     await waitFor("send-card");
     await film("g-text-18", async () => {
       await say("g1-open");
-      await tap("send-card-edit");
+      await openText();
       await say("g2-edit");
       await type(" Typed.");
       await back();
