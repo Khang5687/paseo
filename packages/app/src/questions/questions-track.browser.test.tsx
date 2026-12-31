@@ -595,7 +595,6 @@ describe("how many stay open", () => {
     goOn();
     await expectAtTop("Q1");
     await settle();
-    await new Promise((resolve) => setTimeout(resolve, 1000));
     scrollTo(scroller().scrollTop + topInList("Q4"));
     await settle();
     goOn();

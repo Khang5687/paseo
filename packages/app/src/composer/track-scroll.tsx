@@ -29,7 +29,17 @@ const FIELD_ROOM = SPACING[3];
 /** Left above a view shown at the top of the list: a panel's own room above its first one. */
 const TOP_ROOM = SPACING[2];
 /** How long the list keeps a view at its top while the panel or the keyboard still moves. */
-const SETTLE_MS = 1000;
+const SETTLE_MS = 2000;
+
+/** The view the list was brought to. */
+interface ShownAtTop {
+  view: View;
+  until: number;
+  /** Where the list was sent. */
+  offset: number;
+  /** It glides there, so where it is now says nothing. */
+  isGliding: boolean;
+}
 
 export interface TrackScrollHandle {
   /** Scrolls a view to the top of the list, or as far up as the list goes. */
@@ -85,7 +95,7 @@ export function ComposerTrackScroll({
   const contentHeight = useRef(0);
   const viewHeight = useRef(0);
   const offset = useRef(0);
-  const shownAtTop = useRef<{ view: View; until: number; offset: number } | null>(null);
+  const shownAtTop = useRef<ShownAtTop | null>(null);
 
   const placeAtTop = useCallback((animated: boolean) => {
     const content = contentRef.current;
@@ -95,8 +105,10 @@ export function ComposerTrackScroll({
       if (shownAtTop.current !== shown || viewHeight.current === 0) return;
       const end = Math.max(contentHeight.current - viewHeight.current, 0);
       const next = Math.min(Math.max(top - TOP_ROOM, 0), end);
-      if (next === shown.offset) return;
+      const isThere = shown.isGliding || Math.abs(offset.current - next) <= 1;
+      if (next === shown.offset && isThere) return;
       shown.offset = next;
+      shown.isGliding = animated;
       scrollRef.current?.scrollTo({ y: next, animated });
       if (!animated) offset.current = next;
     });
@@ -108,7 +120,8 @@ export function ComposerTrackScroll({
         // The field with the cursor would take the list back when the keyboard moves.
         fieldRef.current = null;
         shownRef.current = null;
-        shownAtTop.current = { view, until: Date.now() + SETTLE_MS, offset: -1 };
+        const until = Date.now() + SETTLE_MS;
+        shownAtTop.current = { view, until, offset: -1, isGliding: false };
         placeAtTop(animated);
       },
       isWhereShown: () => {
@@ -215,15 +228,15 @@ export function ComposerTrackScroll({
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const next = event.nativeEvent.contentOffset.y;
       const shown = shownAtTop.current;
+      const left = shown ? Math.abs(next - shown.offset) : 0;
       // A wheel starts no drag. Our own way to the view only ever comes nearer to it.
-      const from = offset.current;
-      if (isWeb && shown && Math.abs(next - shown.offset) > Math.abs(from - shown.offset) + 1) {
-        shown.until = 0;
-      }
+      if (isWeb && shown && left > Math.abs(offset.current - shown.offset) + 1) shown.until = 0;
       offset.current = next;
       dragScrollProps.onScroll(event);
+      // A native list that is still growing stops short of the view.
+      if (!isWeb && shown && !shown.isGliding && left > 1) placeAtTop(false);
     },
-    [dragScrollProps],
+    [dragScrollProps, placeAtTop],
   );
 
   return (
