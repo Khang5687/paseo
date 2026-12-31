@@ -95,13 +95,14 @@ class Observation implements ManagedObservation, ObservationHost {
     if (!this.isActive()) return;
     const next = this.input.paths.normalizeIgnoredRoots(this.root, paths);
     if (samePaths(this.ignoredRoots, next)) return;
+    const previous = this.ignoredRoots;
     this.ignoredRoots = next;
     this.ignoreMatcher = this.input.paths.createIgnoreMatcher(next);
     for (const path of this.pendingEvents.keys()) {
       if (this.isIgnored(path)) this.pendingEvents.delete(path);
     }
     try {
-      await this.backend.updateIgnore();
+      await this.backend.updateIgnore(previous.filter((path) => !this.isIgnored(path)));
     } catch (error) {
       this.fail(toError(error));
       throw error;

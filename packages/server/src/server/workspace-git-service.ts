@@ -1234,7 +1234,13 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     this.worktreesRoot = options.worktreesRoot;
     this.releaseGraceMs = options.releaseGraceMs ?? WORKSPACE_GIT_RELEASE_GRACE_MS;
     this.workingTreeWatchIdleMs = options.workingTreeWatchIdleMs ?? WORKING_TREE_WATCH_IDLE_MS;
-    this.fileObserver = options.fileObserver ?? createFileObserver();
+    this.fileObserver =
+      options.fileObserver ??
+      createFileObserver({
+        largeTrees: true,
+        onThreadLost: (error) =>
+          this.logger.warn({ err: error }, "The file observer's thread was lost; starting anew"),
+      });
     this.deps = resolveWorkspaceGitServiceDeps({
       subscribe: this.fileObserver.subscribe.bind(this.fileObserver),
       paseoHome: this.paseoHome,

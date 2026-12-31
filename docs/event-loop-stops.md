@@ -18,6 +18,8 @@ Low `cpuMs` and a slow `database` entry is a disk wait or a lock. One `database`
 
 An empty `work` while an agent starts, wakes up or reloads: `agent.launch.ended` comes once per launch, with the agent, its provider, and the time and `busyMs` of every step. The step with about as much `busyMs` as `stopMs` held the thread, unless other work ran beside it.
 
+Watching a checkout is not in `work`: on Linux, where every directory needs a watch of its own, the file observer does that on another thread. `fileChanges` is what the daemon does with the changes it reports.
+
 A kind can hold another: a `request` includes the `database` time of its first synchronous part, so the times do not add up to `stopMs`. On macOS and Windows the clock runs on while the machine sleeps, so there a stop of 10 seconds or more with hardly any CPU time says `maybeSlept`.
 
 ## While the daemon is idle
