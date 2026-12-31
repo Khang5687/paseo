@@ -108,7 +108,11 @@ import {
   checkClientAvailability,
 } from "./agent-sdk-types.js";
 import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
-import { assertModelEnabled, pickDefaultEnabledModel } from "./provider-disabled-models.js";
+import {
+  assertModelEnabled,
+  catalogOffersModel,
+  pickDefaultEnabledModel,
+} from "./provider-disabled-models.js";
 import type {
   AgentPermissionDraft,
   JsonValue,
@@ -1037,6 +1041,11 @@ export interface AgentManagerOptions {
   hasActiveVoiceTools?: (agentId: string) => boolean;
   resolvePaseoToolPolicy?: (provider: AgentProvider) => ProviderPaseoToolsPolicy | undefined;
   resolveFeatureDefaults?: (provider: AgentProvider) => ProviderFeatureDefaults | undefined;
+  /** The models already kept for a directory, or undefined when the provider has to be asked. */
+  readKeptModels?: (
+    provider: AgentProvider,
+    cwd: string,
+  ) => Promise<AgentModelDefinition[] | undefined>;
   /** Resolve project-resource trust by opaque workspace ID. Missing/error is untrusted. */
   resolveWorkspaceProjectResourceApproval?: (workspaceId: string, cwd: string) => Promise<boolean>;
   appendSystemPrompt?: string;
@@ -2095,6 +2104,7 @@ export class AgentManager {
   private readonly resolveFeatureDefaults?: (
     provider: AgentProvider,
   ) => ProviderFeatureDefaults | undefined;
+  private readonly readKeptModels: AgentManagerOptions["readKeptModels"];
   private appendSystemPrompt: string;
   private onAgentAttention?: AgentAttentionCallback;
   private onAgentArchived?: AgentArchivedCallback;
@@ -2125,6 +2135,7 @@ export class AgentManager {
     this.configurePaseoTools(options);
     this.resolvePaseoToolPolicy = options.resolvePaseoToolPolicy ?? (() => undefined);
     this.resolveFeatureDefaults = options.resolveFeatureDefaults;
+    this.readKeptModels = options.readKeptModels;
     this.resolveWorkspaceProjectResourceApproval = options.resolveWorkspaceProjectResourceApproval;
     this.appendSystemPrompt = options.appendSystemPrompt ?? "";
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
@@ -12056,10 +12067,14 @@ export class AgentManager {
   private async requireEnabledModel(input: RequireEnabledModelInput): Promise<void> {
     const disabledModelIds = this.providerDefinitions.get(input.provider)?.disabledModels ?? [];
     if (disabledModelIds.length === 0) return;
+    const selection = { requestedModel: input.model, disabledModelIds };
+    // Asking the provider can cost a process start for every agent created, so the kept catalogue
+    // may allow a model. Only a fresh one refuses it.
+    const kept = await this.readKeptModels?.(input.provider, input.cwd);
+    if (kept && catalogOffersModel({ ...selection, catalog: kept })) return;
     assertModelEnabled({
+      ...selection,
       provider: input.provider,
-      requestedModel: input.model,
-      disabledModelIds,
       catalog: input.client ? await this.fetchCatalogModels(input.client, input.cwd) : null,
     });
   }

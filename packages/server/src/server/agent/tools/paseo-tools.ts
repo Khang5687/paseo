@@ -4641,12 +4641,15 @@ function createToolCatalog(
       },
     },
     async ({ provider, model }) => {
-      const allModels = await providerSnapshotManager.listModels({
-        provider,
-        cwd: resolveCallerAgent()?.cwd,
-        wait: true,
-      });
-      const models = model ? allModels.filter((candidate) => candidate.id === model) : allModels;
+      const read = { provider, cwd: resolveCallerAgent()?.cwd, wait: true };
+      const allModels = await providerSnapshotManager.listModels(read);
+      const matching = (candidates: typeof allModels) =>
+        model ? candidates.filter((candidate) => candidate.id === model) : candidates;
+      let models = matching(allModels);
+      if (model && models.length === 0) {
+        // The kept list may be older than the model.
+        models = matching(await providerSnapshotManager.listModels({ ...read, acceptKept: false }));
+      }
       if (model && models.length === 0) {
         throw new PaseoToolInputError(`Model '${model}' not found for provider '${provider}'`);
       }

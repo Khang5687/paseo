@@ -48,6 +48,27 @@ export function pickDefaultEnabledModel(
   return enabled.find((model) => model.isDefault) ?? enabled[0];
 }
 
+/** Whether this catalogue shows the requested model, or any model when none is, and enabled. */
+export function catalogOffersModel(input: {
+  requestedModel: string | undefined;
+  disabledModelIds: readonly string[];
+  catalog: readonly AgentModelDefinition[];
+}): boolean {
+  const { requestedModel, disabledModelIds, catalog } = input;
+  if (!requestedModel) return catalog.some((model) => !disabledModelIds.includes(model.id));
+  const model = findRequestedModel(catalog, requestedModel);
+  return model !== undefined && !disabledModelIds.includes(model.id);
+}
+
+function findRequestedModel(
+  catalog: readonly AgentModelDefinition[],
+  requestedModel: string,
+): AgentModelDefinition | undefined {
+  return catalog.find(
+    (model) => model.id === requestedModel || model.aliases?.includes(requestedModel),
+  );
+}
+
 /**
  * Throws when a new selection would land on a disabled model. `requestedModel` may be an
  * alias; `catalog` resolves it to the canonical ID when available. An omitted model is
@@ -63,9 +84,7 @@ export function assertModelEnabled(input: {
   if (disabledModelIds.length === 0) return;
   if (requestedModel) {
     const canonicalId =
-      catalog?.find(
-        (model) => model.id === requestedModel || model.aliases?.includes(requestedModel),
-      )?.id ?? requestedModel;
+      (catalog && findRequestedModel(catalog, requestedModel)?.id) ?? requestedModel;
     if (disabledModelIds.includes(canonicalId)) {
       throw new DisabledModelError(provider, requestedModel);
     }
