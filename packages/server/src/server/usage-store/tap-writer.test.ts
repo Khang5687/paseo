@@ -24,8 +24,8 @@ beforeEach(() => {
   file = join(dir, "usage.db");
 });
 
-afterEach(() => {
-  writer?.close();
+afterEach(async () => {
+  await writer?.close();
   writer = null;
   removeTempDirSync(dir);
 });
@@ -148,5 +148,14 @@ describe("UsageTapWriter", () => {
     const accepted = Promise.all([1, 2, 3].map((count) => taps.record([tap("send", count)])));
     await expect(accepted).resolves.toEqual([1, 2, 3]);
     expect(rows()).toMatchObject([{ event: "send", count: 6 }]);
+  });
+
+  test("closing waits for the write under way", async () => {
+    createStore();
+    const taps = newWriter();
+    const recorded = taps.record([tap("send", 1)]);
+    await taps.close();
+    expect(rows()).toMatchObject([{ event: "send", count: 1 }]);
+    await expect(recorded).resolves.toBe(1);
   });
 });

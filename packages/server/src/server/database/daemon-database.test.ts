@@ -601,16 +601,16 @@ it("checkpoints the WAL off the daemon thread with a 16,000-page writer backstop
   const fileSize = () => statSync(databasePath).size;
   const before = fileSize();
   const writeBatch = (sql: WriteSql) => {
-    for (let row = 0; row < 50; row++) insert(sql, "x".repeat(4000));
+    for (let row = 0; row < 130; row++) insert(sql, "x".repeat(4000));
   };
+  // More pages than a checkpoint waits for on a busy disk, so the disk's speed does not matter.
   for (let batch = 0; batch < 100; batch++) database.write(writeBatch);
   // Writes go to the WAL. Only a checkpoint copies them into the database file.
   await vi.waitFor(() => expect(fileSize()).toBeGreaterThan(before + 500_000), {
-    // It waits for ten seconds without a slow sync.
-    timeout: 25_000,
+    timeout: 10_000,
     interval: 50,
   });
-}, 30_000);
+});
 
 it("keeps checkpointing on-thread when the database does not enter WAL mode", () => {
   const database = openDaemonDatabase({
@@ -672,6 +672,7 @@ describe("the WAL checkpointer", () => {
         checkpointAfterMs: Number.MAX_VALUE,
         checkpointAfterPages: 100,
         quickSyncMs: Number.MAX_VALUE,
+        quietMs: 0,
       },
     },
     {
@@ -681,6 +682,7 @@ describe("the WAL checkpointer", () => {
         checkpointAfterMs: 2_000,
         checkpointAfterPages: 1_000_000,
         quickSyncMs: Number.MAX_VALUE,
+        quietMs: 0,
       },
     },
     {
@@ -728,6 +730,34 @@ describe("the WAL checkpointer", () => {
     },
   );
 
+  it("watches the disk from when a checkpoint falls due, also with no new commits", async () => {
+    const writer = new DatabaseSync(databasePath);
+    writer.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+    writer.exec("CREATE TABLE notes_items (id INTEGER PRIMARY KEY, text TEXT NOT NULL)");
+    const before = statSync(databasePath).size;
+    const checkpointer = new WalCheckpointer({
+      path: databasePath,
+      logger: createTestLogger(),
+      onExit: () => {},
+      intervalMs: 5,
+      checkpointAfterMs: 500,
+      quickSyncMs: Number.MAX_VALUE,
+      quietMs: 1_000,
+    });
+    const startedAt = performance.now();
+    try {
+      writer.prepare("INSERT INTO notes_items (text) VALUES (?)").run("x".repeat(40_000));
+      await vi.waitFor(() => expect(statSync(databasePath).size).toBeGreaterThan(before), {
+        timeout: 10_000,
+        interval: 5,
+      });
+      expect(performance.now() - startedAt).toBeGreaterThanOrEqual(1_500);
+    } finally {
+      checkpointer.stop();
+      writer.close();
+    }
+  });
+
   it.each([
     { while: "no checkpoint is due", reader: false },
     { while: "a reader holds a due checkpoint back", reader: true },
@@ -764,6 +794,7 @@ describe("the WAL checkpointer", () => {
         intervalMs: 5,
         checkpointAfterMs: ${reader ? 0 : Number.MAX_VALUE},
         quickSyncMs: Number.MAX_VALUE,
+        quietMs: 0,
       });
       process.stdin.on("data", () => writer.exec("INSERT INTO t VALUES (1)"));
       // Or its read ends when it is collected.
@@ -825,6 +856,7 @@ describe("the WAL checkpointer", () => {
         intervalMs: 5,
         checkpointAfterMs: 0,
         quickSyncMs: Number.MAX_VALUE,
+        quietMs: 0,
       });
       await done;
       expect(statSync(databasePath).size).toBe(before);
@@ -873,6 +905,7 @@ describe("the WAL checkpointer", () => {
       intervalMs: 15,
       checkpointAfterMs: 0,
       quickSyncMs: Number.MAX_VALUE,
+      quietMs: 0,
       maxBackoffMs: 60,
       degradedThreshold: 3,
       busyTimeoutMs: 0,
@@ -952,6 +985,7 @@ describe("the WAL checkpointer", () => {
       intervalMs: 20,
       checkpointAfterMs: 0,
       quickSyncMs: Number.MAX_VALUE,
+      quietMs: 0,
     });
 
     try {

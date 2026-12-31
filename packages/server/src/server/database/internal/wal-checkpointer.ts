@@ -58,7 +58,8 @@ let frameSize = 0;
 let syncedVersion;
 let checkpointedVersion;
 let pendingSince;
-let slowSyncAt = -Infinity;
+let wasDue = false;
+let slowSyncAt;
 let quiet = false;
 
 function saltAt(position) {
@@ -83,6 +84,7 @@ function syncWal(due) {
     fs.fdatasyncSync(wal);
   }
   const endedAt = performance.now();
+  if (!due) return;
   if (endedAt - startedAt > workerData.quickSyncMs) slowSyncAt = endedAt;
   quiet = endedAt - slowSyncAt >= workerData.quietMs;
 }
@@ -94,6 +96,12 @@ function keepOnDisk() {
   const due =
     performance.now() - pendingSince >= workerData.checkpointAfterMs ||
     holds(workerData.checkpointAfterPages);
+  if (due && !wasDue) {
+    // Earlier syncs say nothing about the disk now.
+    slowSyncAt = performance.now();
+    quiet = false;
+  }
+  wasDue = due;
   if (version !== syncedVersion || (due && !quiet)) {
     syncWal(due);
     syncedVersion = version;
@@ -104,6 +112,7 @@ function keepOnDisk() {
   if (!result.busy && result.checkpointed === result.log) {
     checkpointedVersion = version;
     pendingSince = undefined;
+    wasDue = false;
   }
 }
 
@@ -182,7 +191,7 @@ export interface WalCheckpointerInput {
   checkpointAfterMs?: number;
   checkpointAfterPages?: number;
   /**
-   * A due checkpoint waits until for `quietMs` no sync took longer than `quickSyncMs`, or until the
+   * A due checkpoint waits until for `quietMs` since it fell due no sync took longer than `quickSyncMs`, or until the
    * WAL has this many pages.
    */
   quickSyncMs?: number;

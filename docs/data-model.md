@@ -94,7 +94,8 @@ Restoring the `.migrated` names alone is not enough for a build from before v0.2
 
 ### Checkpoints and power loss
 
-A power loss can drop the commits of about the last second.
+A power loss can drop the commits of about the last second, or of the time a checkpoint takes while
+one runs.
 The first write after a checkpoint still waits for the disk: it starts the WAL over, and SQLite syncs
 the new header on the writing thread. So the worker checkpoints only once the WAL holds 4,000 pages or
 commits have waited 5 minutes, then waits until no sync took over 20 ms for 10 seconds (or the WAL

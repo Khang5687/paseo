@@ -109,6 +109,7 @@ function writeInWorker(path: string, taps: readonly PendingTap[]): Promise<Write
 export class UsageTapWriter {
   private readonly pending = new Map<string, PendingTap>();
   private retryTimer: NodeJS.Timeout | null = null;
+  private closed = false;
   private lastWrite: Promise<WriteResult> = Promise.resolve("written");
 
   constructor(
@@ -127,12 +128,17 @@ export class UsageTapWriter {
       this.keep({ hour, event, platform, form, count });
       accepted += tap.count;
     }
+    if (accepted === 0) return 0;
     return (await this.flush()) === "dropped" ? 0 : accepted;
   }
 
-  close(): void {
+  /** Waits for the write under way. Taps that find the store busy now are lost. */
+  async close(): Promise<void> {
+    this.closed = true;
     clearTimeout(this.retryTimer ?? undefined);
     this.retryTimer = null;
+    // Its `record` call reports an error.
+    await this.lastWrite.catch(() => {});
   }
 
   private keep(tap: PendingTap): void {
@@ -164,7 +170,7 @@ export class UsageTapWriter {
   }
 
   private retryLater(): void {
-    if (this.retryTimer) return;
+    if (this.retryTimer || this.closed) return;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       // Not busy: the taps were dropped, as a batch the app could not send is.
