@@ -3826,6 +3826,8 @@ export const zhCN: TranslationResources = {
     summary: "已回答 {{answered}}/{{total}} · 跳过的问题保留",
     send_one: "发送 {{count}} 个回答",
     send_other: "发送 {{count}} 个回答",
+    queued_one: "在 {{count}} 个对话的队列中等待",
+    queued_other: "在 {{count}} 个对话的队列中等待",
     sent_one: "已发送到 {{count}} 个对话",
     sent_other: "已发送到 {{count}} 个对话",
     sendFailed: "无法发送到 {{title}}",
@@ -3870,6 +3872,7 @@ export const zhCN: TranslationResources = {
       show: "显示在对话旁",
     },
     peek: {
+      queued: "✓ “{{answer}}”正在队列中等待。本轮结束后代理会收到。",
       sent: "✓ 已发送“{{answer}}”。它已重新开始工作。",
       more_one: "还有 {{count}} 个等你处理",
       more_other: "还有 {{count}} 个等你处理",

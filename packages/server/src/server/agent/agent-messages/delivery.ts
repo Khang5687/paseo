@@ -462,6 +462,8 @@ export interface AgentMessageDelivery {
   pendingMessageIds(recipientId: string): string[];
   /** Sources of messages currently queued in memory for `recipientId`. */
   pendingMessageSources(recipientId: string): Array<AgentPromptSource | null>;
+  /** The user's own messages currently queued in memory for `recipientId`, as text. */
+  pendingOwnerTexts(recipientId: string): string[];
   /** Message IDs whose durable clear failed and still require startup purge. */
   unclearedMessageIds(recipientId: string): string[];
   /** Remove matching messages that the queue still owns before dispatcher handoff. */
@@ -2009,6 +2011,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.messages.unshift(...restored);
     inbox.restoring = true;
     inboxes.set(recipientId, inbox);
+    changed(recipientId);
     if (stoppedRecipients.has(recipientId)) hold(recipientId, inbox);
     const interrupted = restored.filter((_, index) => saved[index]!.state === "dispatching");
     if (interrupted.length) run(recipientId, () => reconcile(recipientId, interrupted));
@@ -2556,6 +2559,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     },
     pendingMessageSources(recipientId) {
       return (inboxes.get(recipientId)?.messages ?? []).map((message) => message.source);
+    },
+    pendingOwnerTexts(recipientId) {
+      return (inboxes.get(recipientId)?.messages ?? []).flatMap((message) =>
+        message.source === null ? message.text : [],
+      );
     },
     unclearedMessageIds(recipientId) {
       return Array.from(unclearedIds.get(recipientId) ?? []);

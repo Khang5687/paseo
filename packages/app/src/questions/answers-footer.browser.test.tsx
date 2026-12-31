@@ -1,5 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { array, assert as assertProperty, constantFrom, integer, property } from "fast-check";
-import React, { act } from "react";
+import React, { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -10,6 +11,15 @@ import { AnswersFooter } from "./answers-footer";
 void testI18n;
 
 const nothing = () => null;
+const NOWHERE: { serverId: string; agentId: string }[] = [];
+
+// The words of a hold come from the Send setting.
+const queries = new QueryClient();
+const Footer = (props: ComponentProps<typeof AnswersFooter>) => (
+  <QueryClientProvider client={queries}>
+    <AnswersFooter {...props} />
+  </QueryClientProvider>
+);
 
 let container: HTMLDivElement;
 let root: Root;
@@ -42,12 +52,13 @@ it("rule: Send stays whole on the screen however long its words and narrow the p
         container.style.width = `${width}px`;
         act(() =>
           root.render(
-            <AnswersFooter
+            <Footer
               summary="1 of 24 answered · skipped ones stay open"
               sendLabel={words.join(" ")}
               getCopyText={nothing}
               answered={1}
               sending={false}
+              sendsTo={NOWHERE}
               onSend={nothing}
               ids="footer"
             />,
@@ -72,12 +83,13 @@ describe("the bar with Send", () => {
       await page.viewport(800, 800);
       act(() =>
         root.render(
-          <AnswersFooter
+          <Footer
             summary="1 of 24 answered · skipped ones stay open"
             sendLabel={sendLabel}
             getCopyText={nothing}
             answered={1}
             sending={false}
+            sendsTo={NOWHERE}
             onSend={nothing}
             ids="footer"
           />,
@@ -95,4 +107,30 @@ describe("the bar with Send", () => {
       expect(box("summary").bottom).toBeGreaterThan(box("send").top);
     },
   );
+});
+
+it("sends once for a tap, and the other way once for a hold", async () => {
+  await page.viewport(400, 800);
+  const onSend = vi.fn();
+  act(() =>
+    root.render(
+      <Footer
+        summary="1 of 1 answered"
+        sendLabel="Send 1 answer"
+        sendsTo={NOWHERE}
+        getCopyText={nothing}
+        answered={1}
+        sending={false}
+        onSend={onSend}
+        ids="footer"
+      />,
+    ),
+  );
+  const send = page.getByTestId("footer-send");
+  await send.click();
+  expect(onSend.mock.calls).toEqual([["tap"]]);
+
+  onSend.mockClear();
+  await send.click({ delay: 900 });
+  expect(onSend.mock.calls).toEqual([["hold"]]);
 });

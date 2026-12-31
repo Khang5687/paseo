@@ -3956,6 +3956,8 @@ export const fr: TranslationResources = {
     summary: "{{answered}} sur {{total}} répondues · les autres restent ouvertes",
     send_one: "Envoyer {{count}} réponse",
     send_other: "Envoyer {{count}} réponses",
+    queued_one: "En attente dans la file de {{count}} chat",
+    queued_other: "En attente dans la file de {{count}} chats",
     sent_one: "Envoyé à {{count}} chat",
     sent_other: "Envoyé à {{count}} chats",
     sendFailed: "Impossible d’envoyer à {{title}}",
@@ -4000,6 +4002,7 @@ export const fr: TranslationResources = {
       show: "Afficher à côté des chats",
     },
     peek: {
+      queued: "✓ « {{answer}} » attend dans la file. L’agent le reçoit à la fin de ce tour.",
       sent: "✓ « {{answer}} » envoyé. Il reprend le travail.",
       more_one: "{{count}} autre pour vous",
       more_other: "{{count}} autres pour vous",

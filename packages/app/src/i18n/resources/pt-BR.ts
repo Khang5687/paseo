@@ -3894,6 +3894,8 @@ export const ptBR: TranslationResources = {
     summary: "{{answered}} de {{total}} respondidas · as puladas continuam abertas",
     send_one: "Enviar {{count}} resposta",
     send_other: "Enviar {{count}} respostas",
+    queued_one: "Aguarda na fila de {{count}} chat",
+    queued_other: "Aguarda na fila de {{count}} chats",
     sent_one: "Enviado para {{count}} chat",
     sent_other: "Enviado para {{count}} chats",
     sendFailed: "Não foi possível enviar para {{title}}",
@@ -3938,6 +3940,7 @@ export const ptBR: TranslationResources = {
       show: "Mostrar ao lado dos chats",
     },
     peek: {
+      queued: "✓ “{{answer}}” aguarda na fila. O agente recebe quando este turno terminar.",
       sent: "✓ “{{answer}}” enviado. Voltou a trabalhar.",
       more_one: "Mais {{count}} para você",
       more_other: "Mais {{count}} para você",

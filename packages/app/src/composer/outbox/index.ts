@@ -13,10 +13,9 @@ import { describeSendError } from "@/composer/submit";
 import { isNative } from "@/constants/platform";
 import { getAppSettings } from "@/hooks/use-settings";
 import {
-  clearQuestionAnswers,
-  emptyQuestionAnswers,
-  findQuestionsAnsweredIn,
   pushAnswersBeforeSend,
+  settleMessageBoxAnswers,
+  settleSentAnswers,
 } from "@/questions/answer-store";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -265,7 +264,7 @@ async function settleAlone(
   delivery: Promise<OutboxDelivery>,
   box?: SendingBox,
 ): Promise<void> {
-  const { id, serverId, agentId, questionIds } = entry;
+  const { id, serverId, agentId } = entry;
   try {
     const result = await delivery;
     const row = createMessageSubmissionWriter(serverId);
@@ -274,8 +273,7 @@ async function settleAlone(
     else row.reject(agentId, id);
     if (result === "cancelled") return;
     useOutboxStore.getState().remove(id);
-    if (questionIds) clearQuestionAnswers({ serverId, agentId, questionIds });
-    else emptyAnswersInMessage(entry);
+    settleAnswersInMessage(entry, result);
   } catch (error) {
     createMessageSubmissionWriter(serverId).reject(agentId, id);
     box?.onReturned(error);
@@ -346,14 +344,18 @@ export async function sendThroughOutbox(
     return "returned";
   }
   useOutboxStore.getState().remove(entry.id);
-  if (!entry.questionIds) emptyAnswersInMessage(entry);
+  if (!entry.questionIds) settleAnswersInMessage(entry, result);
   return result;
 }
 
-/** The host has the answers he sent from the message box, so their cards offer them no more. */
-function emptyAnswersInMessage({ serverId, agentId, text }: OutboxEntry): void {
-  const questionIds = findQuestionsAnsweredIn({ serverId, agentId }, text);
-  emptyQuestionAnswers({ serverId, agentId, questionIds });
+/** The host has the answers of this message, sent from their cards or from the message box. */
+function settleAnswersInMessage(
+  { serverId, agentId, questionIds, text }: OutboxEntry,
+  result: "delivered" | "queued",
+): void {
+  const isQueued = result === "queued";
+  if (questionIds) settleSentAnswers({ serverId, agentId, questionIds, isQueued });
+  else settleMessageBoxAnswers({ serverId, agentId, text, isQueued });
 }
 
 /** Takes a message back. Does nothing once it left this device, for the host may have it. */

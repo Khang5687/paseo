@@ -152,22 +152,28 @@ export function computeCanStartDictation(input: {
   );
 }
 
-/** Queue while a turn runs and the composer can queue; otherwise send. */
+/** What a send does now: "queue" only while a turn runs and the message can wait behind it. */
+export function resolveSendAction(
+  behavior: SendBehavior,
+  ctx: Pick<
+    SendActionContext,
+    "defaultSendBehavior" | "alternateSendBehavior" | "isAgentRunning"
+  > & {
+    canQueue: boolean;
+  },
+): SendBehavior {
+  if (behavior !== "queue") return behavior;
+  if (ctx.isAgentRunning && ctx.canQueue) return "queue";
+  return resolveSendNowBehavior({
+    sendBehavior: ctx.defaultSendBehavior,
+    alternateSendBehavior: ctx.alternateSendBehavior,
+  });
+}
+
 function runSendAction(behavior: SendBehavior, ctx: SendActionContext): void {
-  if (behavior !== "queue") {
-    ctx.handleSendMessage(behavior);
-    return;
-  }
-  if (ctx.isAgentRunning && ctx.onQueue) {
-    ctx.handleQueueMessage();
-    return;
-  }
-  ctx.handleSendMessage(
-    resolveSendNowBehavior({
-      sendBehavior: ctx.defaultSendBehavior,
-      alternateSendBehavior: ctx.alternateSendBehavior,
-    }),
-  );
+  const action = resolveSendAction(behavior, { ...ctx, canQueue: ctx.onQueue !== undefined });
+  if (action === "queue") ctx.handleQueueMessage();
+  else ctx.handleSendMessage(action);
 }
 
 export function runDefaultSendAction(ctx: SendActionContext): void {

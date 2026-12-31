@@ -7,6 +7,7 @@ import { PermissionRequestCard } from "@/agent-stream/view";
 import { HostsAwayLine } from "@/components/hosts/hosts-away-line";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import type { SendPress } from "@/composer/send-to-chat";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
 import { hostReadsGoWithPick } from "@/questions/host-reads-go-with-pick";
@@ -18,7 +19,7 @@ import { usePageGutter } from "@/styles/page-gutter";
 import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "./model";
 import { openChatFromCard } from "./open";
-import { useSendEveryChat } from "./send-every-chat";
+import { listAnsweredAgents, useSendEveryChat } from "./send-every-chat";
 import { useChatListState } from "./use-needs-you";
 
 /**
@@ -182,7 +183,8 @@ export function NeedsYouFooter({
     [inColumn, insets.bottom, pageFooter],
   );
 
-  const handleSend = useCallback(() => void send(chats), [chats, send]);
+  const handleSend = useCallback((press: SendPress) => void send(chats, press), [chats, send]);
+  const sendsTo = useMemo(() => listAnsweredAgents(chats, answerFor), [answerFor, chats]);
 
   const getCopyText = useCallback(() => copyAnswersText(chats, answerFor), [answerFor, chats]);
 
@@ -190,6 +192,7 @@ export function NeedsYouFooter({
     <AnswersFooter
       summary={t("needsYou.summary", { answered, total })}
       sendLabel={t("needsYou.send", { count: answered })}
+      sendsTo={sendsTo}
       getCopyText={getCopyText}
       answered={answered}
       sending={sending}

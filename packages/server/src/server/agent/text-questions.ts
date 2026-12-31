@@ -1,5 +1,6 @@
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { isQuestionHeld, parseHoldLine } from "@getpaseo/protocol/question-hold";
+import { holdsAnswerLine } from "@getpaseo/protocol/question-answer-line";
 import { parseAnsweredLine } from "@getpaseo/protocol/question-answered";
 import { parseWithdrawLine } from "@getpaseo/protocol/question-withdraw";
 import { answersThisWording, questionVersion } from "@getpaseo/protocol/question-version";
@@ -241,7 +242,7 @@ export function answerTextQuestions(
     return labelled.flatMap((question) => {
       const said = named.get(question.label ?? "");
       if (said === undefined) return [question];
-      return said.answers ? [] : [withReply(question, said.text, now)];
+      return said.answers ? [] : [withReply(withoutQueuedMark(question), said.text, now)];
     });
   }
   const text = message.trim();
@@ -279,6 +280,31 @@ function withReply(question: AgentOpenQuestion, text: string, now: Date): AgentO
   // Empty rather than absent, and just newer than what was sent: every device drops its own copy
   // of it, and words typed since stay.
   return { ...question, reply, answer: { pick: false, text: "", updatedAt: answer.updatedAt + 1 } };
+}
+
+function withoutQueuedMark(question: AgentOpenQuestion): AgentOpenQuestion {
+  if (!question.queued) return question;
+  const { queued: _queued, ...unmarked } = question;
+  return unmarked;
+}
+
+/**
+ * The open questions with a mark on each one that a message waiting in the agent's queue answers on
+ * a line of its own. `keepsMarks`: a marked message can have left the queue a moment before the
+ * agent has it, so only new marks are set. Null when nothing changes.
+ */
+export function markQueuedQuestions(
+  open: readonly AgentOpenQuestion[],
+  queuedTexts: readonly string[],
+  { keepsMarks }: { keepsMarks: boolean },
+): AgentOpenQuestion[] | null {
+  const marked = open.map((question): AgentOpenQuestion => {
+    if (queuedTexts.some((text) => holdsAnswerLine(text, question))) {
+      return question.queued ? question : { ...question, queued: true };
+    }
+    return keepsMarks ? question : withoutQueuedMark(question);
+  });
+  return marked.some((question, index) => question !== open[index]) ? marked : null;
 }
 
 /** One step of a stretch of chat: an agent reply, or a message in the owner's own words. */

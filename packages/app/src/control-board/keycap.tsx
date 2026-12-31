@@ -9,8 +9,15 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-// oxlint-disable-next-line paseo/no-raw-pressable -- Keycaps draw their own press: the cap sinks onto its wall.
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import {
+  // oxlint-disable-next-line paseo/no-raw-pressable -- Keycaps draw their own press: the cap sinks onto its wall.
+  Pressable,
+  Text,
+  View,
+  type GestureResponderEvent,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import * as Haptics from "expo-haptics";
 import Svg, { Circle, Defs, Line, Pattern, Rect } from "react-native-svg";
@@ -23,7 +30,7 @@ import { boardText } from "./text-size";
 
 // Keycaps (docs/control-board.md): a raised cap with a printed legend and a lamp. The cap sits on
 // a dark wall drawn with a hard shadow, and sinks 3 px while pressed. Tap is the only gesture,
-// except the guarded key, which needs a 1 s hold.
+// except on SEND, which a hold sends the other way, and the guarded key, which needs a 1 s hold.
 
 /** `quiet`: a live key beside more important ones. Only `disabled` makes a key look dead. */
 type KeyTone = "plain" | "lit" | "quiet" | "ok";
@@ -44,6 +51,7 @@ const LEGEND_INK = {
 export function Key({
   label,
   onPress,
+  onLongPress,
   tone = "plain",
   small = false,
   lamp,
@@ -53,9 +61,11 @@ export function Key({
   style,
   testID,
   accessibilityLabel,
+  accessibilityHint,
 }: {
   label: string;
-  onPress: () => void;
+  onPress: (event: GestureResponderEvent) => void;
+  onLongPress?: (event: GestureResponderEvent) => void;
   tone?: KeyTone;
   small?: boolean;
   /** A lamp inside the cap: "off", "on", or none. A lit key's lamp is always on. */
@@ -68,6 +78,7 @@ export function Key({
   style?: StyleProp<ViewStyle>;
   testID?: string;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
   const words = useContext(KeyLegendContext) === "words";
@@ -93,9 +104,11 @@ export function Key({
     <Pressable
       onPressIn={disabled ? undefined : tick}
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={accessibilityState}
       testID={testID}
       style={keyStyle}

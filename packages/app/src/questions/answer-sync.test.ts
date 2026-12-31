@@ -206,7 +206,7 @@ async function typeAndSend(input: {
       useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)]?.[
         question.id
       ],
-    activeTurnBehavior: "steer",
+    press: "tap",
   });
   if (input.during) {
     await vi.advanceTimersByTimeAsync(input.during[1]);
@@ -262,7 +262,7 @@ describe("Go with pick", () => {
         useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)]?.[
           question.id
         ],
-      activeTurnBehavior: "steer",
+      press: "tap",
     });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await sending).toBe("sent");

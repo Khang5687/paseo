@@ -3889,6 +3889,8 @@ export const vi: TranslationResources = {
     summary: "Đã trả lời {{answered}}/{{total}} · câu bỏ qua vẫn giữ lại",
     send_one: "Gửi {{count}} câu trả lời",
     send_other: "Gửi {{count}} câu trả lời",
+    queued_one: "Đang chờ trong hàng đợi của {{count}} chat",
+    queued_other: "Đang chờ trong hàng đợi của {{count}} chat",
     sent_one: "Đã gửi tới {{count}} chat",
     sent_other: "Đã gửi tới {{count}} chat",
     sendFailed: "Không gửi được tới {{title}}",
@@ -3933,6 +3935,7 @@ export const vi: TranslationResources = {
       show: "Hiện bên cạnh chat",
     },
     peek: {
+      queued: "✓ “{{answer}}” đang chờ trong hàng đợi. Agent nhận khi xong lượt này.",
       sent: "✓ Đã gửi “{{answer}}”. Agent đang làm tiếp.",
       more_one: "Còn {{count}} cần bạn",
       more_other: "Còn {{count}} cần bạn",

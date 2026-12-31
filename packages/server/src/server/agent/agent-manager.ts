@@ -149,6 +149,7 @@ import {
   answerTextQuestions,
   applyChatQuestions,
   closeLabelledQuestions,
+  markQueuedQuestions,
   setQuestionAnswer,
   type QuestionChatStep,
 } from "./text-questions.js";
@@ -2030,6 +2031,7 @@ export class AgentManager {
   private queuedFollowUpHook: {
     hasReadyFollowUp: (agentId: string) => boolean;
     onForegroundTurnFinalized: (agentId: string) => void;
+    queuedOwnerTexts?: (agentId: string) => readonly string[];
   } | null = null;
   private readonly usageListeners = new Set<UsageObservedListener>();
   private readonly idFactory: () => string;
@@ -2720,6 +2722,8 @@ export class AgentManager {
     hook: {
       hasReadyFollowUp: (agentId: string) => boolean;
       onForegroundTurnFinalized: (agentId: string) => void;
+      /** The user's own messages that wait in the agent's queue. */
+      queuedOwnerTexts?: (agentId: string) => readonly string[];
     } | null,
   ): void {
     this.queuedFollowUpHook = hook;
@@ -6291,6 +6295,58 @@ export class AgentManager {
   }
 
   /**
+   * Marks the open questions that a message in the agent's queue answers, on every device, and with
+   * `isTakenBack` takes the mark from those no message there answers any more. A message the agent
+   * is about to get has left the queue too: it closes its questions when it arrives. A loaded
+   * agent's state goes out before this returns, so a client knows of the mark before it hears that
+   * its message is queued.
+   */
+  markQueuedAnswers(agentId: string, options?: { isTakenBack?: boolean }): void {
+    const liveAgent = this.agents.get(agentId);
+    if (liveAgent) {
+      if (!liveAgent.openQuestions) return;
+      const next = this.withQueuedMarks(liveAgent, liveAgent.openQuestions, options);
+      if (!next) return;
+      liveAgent.openQuestions = next;
+      this.emitState(liveAgent);
+      return;
+    }
+    const marked = this.markStoredQueuedAnswers(agentId).catch((err: unknown) => {
+      this.logger.warn({ err, agentId }, "agent.questions.mark_queued_failed");
+    });
+    this.trackBackgroundTask(marked);
+  }
+
+  private async markStoredQueuedAnswers(agentId: string): Promise<void> {
+    const record = await this.registry?.get(agentId);
+    if (!record?.openQuestions || record.archivedAt || this.agents.has(agentId)) return;
+    const next = markQueuedQuestions(record.openQuestions, this.queuedOwnerWords(agentId), {
+      keepsMarks: false,
+    });
+    if (!next) return;
+    const nextRecord: StoredAgentRecord = { ...record, openQuestions: next };
+    await this.requireRegistry().upsert(nextRecord);
+    this.dispatchStoredAgentUpdated(nextRecord);
+  }
+
+  private queuedOwnerWords(agentId: string): string[] {
+    const texts = this.queuedFollowUpHook?.queuedOwnerTexts?.(agentId) ?? [];
+    return texts.flatMap((text) => ownerWords(text) ?? []);
+  }
+
+  /** See `markQueuedAnswers`. Null when no mark changes. */
+  private withQueuedMarks(
+    agent: ManagedAgent,
+    open: readonly AgentOpenQuestion[],
+    options?: { isTakenBack?: boolean },
+  ): AgentOpenQuestion[] | null {
+    const isTurnOnItsWay = agent.pendingTurnClaim !== null || this.hasInFlightRun(agent.id);
+    return markQueuedQuestions(open, this.queuedOwnerWords(agent.id), {
+      keepsMarks: !options?.isTakenBack && isTurnOnItsWay,
+    });
+  }
+
+  /**
    * Closes an agent's open questions by label from outside the chat (`paseo agent question
    * close`), on every device, like a ✅ or ✖️ line would. Returns the labels it closed.
    */
@@ -6702,6 +6758,13 @@ export class AgentManager {
       // In one turn with the look at the other chats, so none opens them in between.
       await this.inQuestionTurn(async () => {
         nextRecord = await this.withoutQuestionsOpenElsewhere(nextRecord);
+        // Archiving emptied the queue after it saved the marks.
+        const openQuestions =
+          nextRecord.openQuestions &&
+          markQueuedQuestions(nextRecord.openQuestions, this.queuedOwnerWords(agentId), {
+            keepsMarks: false,
+          });
+        if (openQuestions) nextRecord = { ...nextRecord, openQuestions };
         await registry.upsert(nextRecord);
       });
     } catch (error) {
@@ -11375,6 +11438,11 @@ export class AgentManager {
         if (todos) target.ownerTodos = todos.length > 0 ? todos : undefined;
       }
       changed = true;
+    } else if (target.openQuestions) {
+      // A message can have left the queue without ever reaching the agent.
+      const marked = this.withQueuedMarks(target, target.openQuestions);
+      if (marked) target.openQuestions = marked;
+      changed = marked !== null;
     }
     const attention = target.attention;
     if (attention.requiresAttention && attention.attentionReason === "finished") {
@@ -11476,7 +11544,9 @@ export class AgentManager {
         steps,
         keepers,
       });
-      assignQuestions(agent, settled);
+      // A question asked again is a new one, and a message in the queue may still answer it.
+      const marked = this.withQueuedMarks(agent, settled.open);
+      assignQuestions(agent, marked ? { ...settled, open: marked } : settled);
       const moved = movedQuestionLines(steps);
       const gone = before
         .flatMap((question) => question.label ?? [])

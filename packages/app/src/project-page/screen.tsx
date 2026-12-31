@@ -15,9 +15,16 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import type { SidebarProjectEntry } from "@/hooks/sidebar-workspaces-view-model";
 import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "@/needs-you/model";
 import { OwnerTodosSection } from "@/needs-you/owner-todos";
-import { countAnswers, useAnswerFor, useSendEveryChat } from "@/needs-you/send-every-chat";
+import {
+  countAnswers,
+  listAnsweredAgents,
+  useAnswerFor,
+  useSendEveryChat,
+} from "@/needs-you/send-every-chat";
 import { useProjectIcons } from "@/projects/icons";
 import { QuestionCard } from "@/questions/question-card";
+import { useAnswersSend } from "@/questions/use-answers-send";
+import type { SendPress } from "@/composer/send-to-chat";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { usePageGutter } from "@/styles/page-gutter";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
@@ -468,7 +475,12 @@ function SendAnswersButton({
   const { t } = useTranslation();
   const { sending, send } = useSendEveryChat(answerFor);
   const { answered } = countAnswers([chat], answerFor);
-  const handleSend = useCallback(() => void send([chat]), [chat, send]);
+  const label = t("needsYou.send", { count: answered });
+  const sendButton = useAnswersSend({
+    chats: useMemo(() => listAnsweredAgents([chat], answerFor), [answerFor, chat]),
+    label,
+    onSend: useCallback((press: SendPress) => void send([chat], press), [chat, send]),
+  });
   if (answered === 0) return null;
   return (
     <View style={styles.sendRow}>
@@ -476,10 +488,10 @@ function SendAnswersButton({
         variant="secondary"
         size="sm"
         loading={sending}
-        onPress={handleSend}
+        {...sendButton}
         testID={`project-page-send-${chat.workspaceId}`}
       >
-        {t("needsYou.send", { count: answered })}
+        {label}
       </Button>
     </View>
   );

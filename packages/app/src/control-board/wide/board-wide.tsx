@@ -8,6 +8,7 @@ import { KeyboardRoom, useKeyboardIsOver } from "@/keyboard/shift";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { useChatListState } from "@/needs-you/use-needs-you";
 import { listPicksToTake } from "@/questions/take-picks";
+import type { AnswersSendButton } from "@/questions/use-answers-send";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { afterTyping, AnswerTypingArea } from "../answer-typing";
 import { useIdleWords } from "../away-line";
@@ -75,7 +76,7 @@ export interface WideBoardProps {
   toSend: { answers: number; chats: number };
   leftReplies: readonly BoardReply[];
   sending: boolean;
-  onSend: () => void;
+  sendButton: AnswersSendButton;
   onBack: () => void;
   onSettings: () => void;
   onNewChat: () => void;
@@ -218,7 +219,7 @@ export function WideBoard(props: WideBoardProps): ReactElement {
             onNewChat={props.onNewChat}
             onReview={openReview}
             onScript={openScriptLog}
-            onSend={props.onSend}
+            sendButton={props.sendButton}
           />
         </View>
         <ShownPanel {...props} street={street} big={big} idle={idle} narrow={narrow} />
@@ -415,7 +416,7 @@ function PanelBody({
           onNext={onNext}
           toSend={props.toSend.answers}
           sending={props.sending}
-          onSend={props.onSend}
+          sendButton={props.sendButton}
           onRun={props.onRun}
           onRunClose={showRound}
           onSay={onSay}

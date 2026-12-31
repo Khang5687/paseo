@@ -94,7 +94,10 @@ rest of the row opens the workspace as before.
 The footer's Send goes to every chat at once. Each agent with at least one answered card gets one
 message with only its own answer lines, the same message the composer's questions bar sends
 (`sendQuestionAnswers` in `packages/app/src/questions/send-answers.ts`). Skipped cards stay open
-on the page and in the chat. A chat that fails keeps its answers and the others still go. The send
+on the page and in the chat. A chat that fails keeps its answers and the others still go. A tap and a
+hold do in each chat what they do on its message box's Send
+([docs/questions.md](questions.md#a-tap-and-a-hold-on-send)); the toast says how many wait in a queue.
+The send
 lives in `packages/app/src/needs-you/send-every-chat.ts`, shared with the
 [control board](control-board.md).
 

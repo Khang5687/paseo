@@ -10,6 +10,7 @@ import { firstAndMore } from "@/needs-you/command-steps";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { takePickBack } from "@/questions/answer-store";
 import { listPicksToTake } from "@/questions/take-picks";
+import type { AnswersSendButton } from "@/questions/use-answers-send";
 import { afterTyping } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import type { HeldChat } from "../held-view";
@@ -84,7 +85,7 @@ export interface AnswerDockProps {
   /** The answers the next SEND takes, from every chat. */
   toSend: number;
   sending: boolean;
-  onSend: () => void;
+  sendButton: AnswersSendButton;
   onRun: (focus: TodoRunFocus) => void;
   onRunClose: () => void;
   onSay: (text: string) => void;
@@ -354,7 +355,7 @@ function AnswersDock({
   onNext,
   toSend,
   sending,
-  onSend,
+  sendButton,
 }: AnswerDockProps & { note: ReactNode }): ReactElement {
   const { t } = useTranslation();
   const questions = asks.filter((ask) => ask.kind === "question");
@@ -371,7 +372,8 @@ function AnswersDock({
         }
         tone="lit"
         disabled={sending || toSend === 0}
-        onPress={onSend}
+        {...sendButton}
+        accessibilityLabel={sending ? undefined : sendButton.accessibilityLabel}
         testID="board-dock-send"
       />
       <Text style={styles.keysNote}>{t("board.wide.lastOne")}</Text>

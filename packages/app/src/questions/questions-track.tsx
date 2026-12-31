@@ -16,12 +16,11 @@ import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
-import { resolveSendNowBehavior } from "@/composer/input/state";
+import type { SendPress } from "@/composer/send-to-chat";
 import { Button } from "@/components/ui/button";
 import { MovedPressGuard } from "@/components/ui/moved-press-guard";
 import { useToast } from "@/contexts/toast-context";
 import { hasFinePointer } from "@/hooks/pointer-capabilities";
-import { useAppSettings } from "@/hooks/use-settings";
 import { useEnclosingPaneFocus } from "@/panels/pane-context";
 import { recordTap } from "@/usage-store/taps";
 import { useWaitingBox } from "@/waiting-focus";
@@ -238,7 +237,6 @@ function OpenQuestionsPanel({
 }): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
-  const { settings } = useAppSettings();
   const [sending, setSending] = useState(false);
   const footerRef = useRef<View>(null);
   useEffect(() => {
@@ -254,21 +252,25 @@ function OpenQuestionsPanel({
     [agentId, answers, questions, serverId],
   );
 
-  const handleSend = useCallback(() => {
-    recordTap("questions_send");
-    setSending(true);
-    sendQuestionAnswers({
-      serverId,
-      agentId,
-      questions,
-      answerFor: (question) => answers.get(question.id),
-      activeTurnBehavior: resolveSendNowBehavior(settings),
-    })
-      .catch((error: unknown) =>
-        toast.error(error instanceof Error ? error.message : t("questions.sendFailed")),
-      )
-      .finally(() => setSending(false));
-  }, [agentId, answers, questions, serverId, settings, t, toast]);
+  const sendsTo = useMemo(() => [{ serverId, agentId }], [agentId, serverId]);
+  const handleSend = useCallback(
+    (press: SendPress) => {
+      recordTap("questions_send");
+      setSending(true);
+      sendQuestionAnswers({
+        serverId,
+        agentId,
+        questions,
+        answerFor: (question) => answers.get(question.id),
+        press,
+      })
+        .catch((error: unknown) =>
+          toast.error(error instanceof Error ? error.message : t("questions.sendFailed")),
+        )
+        .finally(() => setSending(false));
+    },
+    [agentId, answers, questions, serverId, t, toast],
+  );
 
   const handleMove = useCallback(() => {
     void moveAnswersToMessageBox({
@@ -315,6 +317,7 @@ function OpenQuestionsPanel({
             open: total - answeredCount,
           })}
           sendLabel={t("questions.send", { count: answeredCount })}
+          sendsTo={sendsTo}
           getCopyText={getCopyText}
           answered={answeredCount}
           sending={sending}

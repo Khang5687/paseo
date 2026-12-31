@@ -3915,6 +3915,8 @@ export const es: TranslationResources = {
     summary: "{{answered}} de {{total}} respondidas · las omitidas siguen abiertas",
     send_one: "Enviar {{count}} respuesta",
     send_other: "Enviar {{count}} respuestas",
+    queued_one: "Espera en la cola de {{count}} chat",
+    queued_other: "Espera en la cola de {{count}} chats",
     sent_one: "Enviado a {{count}} chat",
     sent_other: "Enviado a {{count}} chats",
     sendFailed: "No se pudo enviar a {{title}}",
@@ -3959,6 +3961,7 @@ export const es: TranslationResources = {
       show: "Mostrar junto a los chats",
     },
     peek: {
+      queued: "✓ “{{answer}}” espera en la cola. El agente lo recibe cuando termine este turno.",
       sent: "✓ Enviado “{{answer}}”. Vuelve a trabajar.",
       more_one: "{{count}} más para ti",
       more_other: "{{count}} más para ti",

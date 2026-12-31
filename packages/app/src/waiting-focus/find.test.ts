@@ -44,6 +44,7 @@ function showChats(chats: Record<string, Partial<Agent>>): void {
   );
   const omen = {
     agents,
+    agentDetails: new Map(),
     threadAgents: buildThreadAgentIndex(agents),
     workspaceAgentActivity: new Map(),
     pendingPermissions: new Map(
