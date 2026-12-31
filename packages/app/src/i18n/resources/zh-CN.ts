@@ -359,6 +359,7 @@ export const zhCN: TranslationResources = {
     },
     model: {
       unknown: "未知模型",
+      standingInFor: "正在代替 {{model}}",
     },
     features: {
       title: "功能",
@@ -2110,6 +2111,7 @@ export const zhCN: TranslationResources = {
     allModels: "所有模型 ({{count}})",
     olderTag: "旧版",
     allModelsTag: "所有模型",
+    cannotBeUsedNow: "目前无法使用",
   },
   providerCatalog: {
     title: "添加提供商",

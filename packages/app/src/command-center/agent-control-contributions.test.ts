@@ -144,6 +144,43 @@ const CLAUDE_MODES: AgentMode[] = [
 ];
 
 describe("Command Center agent-control contributions", () => {
+  it("names the running model on Switch model when the provider does not list it", () => {
+    const contributions = buildAgentControlContributions(
+      makeSource({
+        models: {
+          providers: [provider({ id: "claude", label: "Claude" })],
+          selectedProvider: "claude",
+          selectedModelId: "mistral/devstral-medium-latest",
+          runningLabel: "Devstral Medium",
+        },
+      }),
+    );
+
+    expect(contributions.find((item) => item.id === "switch-model")?.presentation).toMatchObject({
+      value: "Devstral Medium",
+    });
+  });
+
+  it("leaves out a chosen model that cannot be used", () => {
+    const claude = provider({ id: "claude", label: "Claude" });
+    if (claude.modelSelection.kind !== "models") throw new Error("expected models");
+    claude.modelSelection.rows.unshift({
+      favoriteKey: "claude:gone",
+      provider: "claude",
+      providerLabel: "Claude",
+      modelId: "gone",
+      modelLabel: "Gone",
+      unavailable: true,
+    });
+    const contributions = buildAgentControlContributions(
+      makeSource({ models: { providers: [claude], selectedProvider: "claude" } }),
+    );
+
+    const sublist = contributions.find((item) => item.id === "switch-model")?.sublist;
+    if (sublist?.kind !== "items") throw new Error("expected the model list");
+    expect(sublist.items.map((item) => item.id)).toEqual(["models:claude:shared"]);
+  });
+
   it("groups profiles into an Apply profile sub-list so profile names do not pollute top-level search", () => {
     const applied: string[] = [];
     const contributions = buildAgentControlContributions({

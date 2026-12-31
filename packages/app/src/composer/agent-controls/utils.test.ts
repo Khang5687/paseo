@@ -233,7 +233,101 @@ describe("resolveAgentModelSelection", () => {
     expect(selection.displayThinking).toBe("Low");
   });
 
-  it("prefers the configured model when runtime model is not in the model list", () => {
+  const ompModels = [
+    {
+      id: "anthropic/claude-opus-5-6",
+      provider: "omp",
+      label: "Opus 5.6",
+      isDefault: true,
+      thinkingOptions: [{ id: "high", label: "High" }],
+    },
+    { id: "openai/gpt-6.1", provider: "omp", label: "GPT-6.1" },
+  ];
+
+  function ompSelection(input: {
+    running: string | null;
+    chosen: string | null;
+    models?: typeof ompModels | null;
+  }) {
+    const { activeModelId, displayModel, standingInFor } = resolveAgentModelSelection({
+      models: input.models === undefined ? ompModels : input.models,
+      runtimeModelId: input.running,
+      configuredModelId: input.chosen,
+      runtimeThinkingOptionId: null,
+      explicitThinkingOptionId: null,
+    });
+    return { activeModelId, displayModel, standingInFor };
+  }
+
+  it("shows the running model when the provider does not list it", () => {
+    expect(
+      ompSelection({
+        running: "mistral/devstral-medium-latest",
+        chosen: "anthropic/claude-opus-5-6",
+      }),
+    ).toEqual({
+      activeModelId: "mistral/devstral-medium-latest",
+      displayModel: "Devstral Medium",
+      standingInFor: "Opus 5.6",
+    });
+  });
+
+  it("says which chosen model a listed one stands in for", () => {
+    expect(
+      ompSelection({ running: "openai/gpt-6.1", chosen: "anthropic/claude-opus-5-6" }),
+    ).toEqual({
+      activeModelId: "openai/gpt-6.1",
+      displayModel: "GPT-6.1",
+      standingInFor: "Opus 5.6",
+    });
+  });
+
+  it("names both models from their ids while the list is loading or failed", () => {
+    expect(
+      ompSelection({
+        running: "mistral/devstral-medium-latest",
+        chosen: "anthropic/claude-opus-5-6",
+        models: null,
+      }),
+    ).toEqual({
+      activeModelId: "mistral/devstral-medium-latest",
+      displayModel: "Devstral Medium",
+      standingInFor: "Opus 5.6",
+    });
+  });
+
+  it("tells two providers of one model apart by id", () => {
+    expect(
+      ompSelection({
+        running: "openrouter/claude-opus-5-6",
+        chosen: "anthropic/claude-opus-5-6",
+        models: null,
+      }),
+    ).toMatchObject({ displayModel: "Opus 5.6", standingInFor: "anthropic/claude-opus-5-6" });
+  });
+
+  it.each([
+    ["the chosen model runs", "anthropic/claude-opus-5-6", "anthropic/claude-opus-5-6"],
+    ["it runs under a dated id", "anthropic/claude-opus-5-6-20261101", "anthropic/claude-opus-5-6"],
+    ["nothing was chosen", "anthropic/claude-opus-5-6", null],
+    ["no model has answered yet", null, "anthropic/claude-opus-5-6"],
+  ])("has no stand-in when %s", (_name, running, chosen) => {
+    expect(ompSelection({ running, chosen })).toEqual({
+      activeModelId: "anthropic/claude-opus-5-6",
+      displayModel: "Opus 5.6",
+      standingInFor: null,
+    });
+  });
+
+  it("keeps the chosen id active while that unlisted model answers under a dated id", () => {
+    expect(ompSelection({ running: "acme/house-1-20261101", chosen: "acme/house-1" })).toEqual({
+      activeModelId: "acme/house-1",
+      displayModel: "House 1",
+      standingInFor: null,
+    });
+  });
+
+  it("names the real model behind the provider's default and keeps that row selected", () => {
     const selection = resolveAgentModelSelection({
       models: [
         {
@@ -254,7 +348,8 @@ describe("resolveAgentModelSelection", () => {
     });
 
     expect(selection.activeModelId).toBe("default");
-    expect(selection.displayModel).toBe("Default (Sonnet 4.6)");
+    expect(selection.displayModel).toBe("Sonnet 4.6");
+    expect(selection.standingInFor).toBeNull();
     expect(selection.selectedThinkingId).toBe("low");
     expect(selection.displayThinking).toBe("Low");
   });
@@ -282,7 +377,7 @@ describe("resolveAgentModelSelection", () => {
 
     expect(selection.selectedModel).toBeNull();
     expect(selection.activeModelId).toBe("gpt-6.1-sol");
-    expect(selection.displayModel).toBe("gpt-6.1-sol");
+    expect(selection.displayModel).toBe("GPT-6.1 Sol");
     expect(selection.displayThinking).toBe("Max");
   });
 });

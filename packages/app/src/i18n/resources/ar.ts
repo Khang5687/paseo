@@ -367,6 +367,7 @@ export const ar: TranslationResources = {
     },
     model: {
       unknown: "نموذج غير معروف",
+      standingInFor: "يحل محل {{model}}",
     },
     features: {
       title: "سمات",
@@ -2165,6 +2166,7 @@ export const ar: TranslationResources = {
     allModels: "كل النماذج ({{count}})",
     olderTag: "أقدم",
     allModelsTag: "كل النماذج",
+    cannotBeUsedNow: "لا يمكن استخدامه الآن",
   },
   providerCatalog: {
     title: "إضافة مزود",

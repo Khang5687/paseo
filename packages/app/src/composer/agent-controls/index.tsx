@@ -20,6 +20,8 @@ import {
   buildSelectableProviderSelectorProviders,
   buildSelectorProvider,
   resolveSingleProviderSelectedModelLabel,
+  withChosenModel,
+  type CurrentModelName,
   type ProviderSelectorProvider,
 } from "@/provider-selection/provider-selection";
 import {
@@ -150,6 +152,8 @@ interface ControlledAgentControlsProps {
   provider: string;
   modelOptions?: AgentControlOption[];
   selectedModelId?: string;
+  /** How a live agent names the model that answers; a draft is named by its selected row. */
+  currentModel?: CurrentModelName | null;
   onSelectModel?: (modelId: string) => void;
   onSelectProviderAndModel?: (provider: string, modelId: string) => void;
   thinkingOptions?: AgentControlOption[];
@@ -526,6 +530,7 @@ interface AgentSettingsSheetDrawerProps {
   selectedProvider: string;
   selectedModel: string;
   selectedModelLabel: string;
+  standingInFor: string | null;
   canSwitchProvider: boolean;
   serverId: string | null;
   disabled: boolean;
@@ -556,6 +561,7 @@ function AgentSettingsSheetDrawer({
   selectedProvider,
   selectedModel,
   selectedModelLabel,
+  standingInFor,
   canSwitchProvider,
   serverId,
   disabled,
@@ -620,6 +626,7 @@ function AgentSettingsSheetDrawer({
       selectedProvider={selectedProvider}
       selectedModel={selectedModel}
       selectedModelLabel={selectedModelLabel}
+      standingInFor={standingInFor}
       canSwitchProvider={canSwitchProvider}
       serverId={serverId}
       disabled={disabled}
@@ -642,6 +649,7 @@ function ControlledAgentControls({
   provider,
   modelOptions,
   selectedModelId,
+  currentModel = null,
   onSelectModel,
   onSelectProviderAndModel,
   thinkingOptions,
@@ -850,6 +858,7 @@ function ControlledAgentControls({
             targetKey={targetKey}
             provider={provider}
             selectedModelId={selectedModelId}
+            currentModel={currentModel}
             thinkingItems={items.thinking}
             effortKeys={effortKeys}
             featureItems={items.features}
@@ -884,6 +893,7 @@ function ControlledAgentControls({
             targetKey={targetKey}
             provider={provider}
             selectedModelId={selectedModelId}
+            currentModel={currentModel}
             thinking={thinking}
             optionControls={optionControls}
             presentation={presentation}
@@ -927,6 +937,7 @@ interface AgentControlsContentProps {
   targetKey: string;
   provider: string;
   selectedModelId?: string;
+  currentModel: CurrentModelName | null;
   thinkingItems: ComposerControlItem[];
   effortKeys: ReturnType<typeof useShortcutKeys>;
   featureItems: ComposerControlItem[];
@@ -968,6 +979,7 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
     targetKey,
     provider,
     selectedModelId,
+    currentModel,
     thinkingItems,
     effortKeys,
     featureItems,
@@ -1022,6 +1034,7 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
             providers={modelSelectorProviders}
             selectedProvider={provider}
             selectedModel={selectedModelId ?? ""}
+            currentModel={currentModel}
             onSelect={handleDesktopModelSelect}
             profiles={agentProfiles}
             onApplyProfile={onApplyAgentProfile}
@@ -1108,6 +1121,7 @@ interface SheetAgentControlsContentProps {
   targetKey: string;
   provider: string;
   selectedModelId?: string;
+  currentModel: CurrentModelName | null;
   thinking: AgentThinkingControl | null;
   optionControls?: ComposerOptionControls;
   presentation: ComposerControlPresentation;
@@ -1139,6 +1153,7 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     targetKey,
     provider,
     selectedModelId,
+    currentModel,
     thinking,
     optionControls,
     presentation,
@@ -1175,6 +1190,8 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     selectedModel: selectedModelId ?? "",
     isLoading: isModelLoading,
   });
+  const selectedModelLabel = currentModel?.label ?? labels.selectedModelLabel;
+  const standingInFor = currentModel?.standingInFor ?? null;
 
   const renderSheet = useCallback(
     (sheet: CompactModelSheetRenderState) =>
@@ -1185,7 +1202,8 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
           providers={modelSelectorProviders}
           selectedProvider={provider}
           selectedModel={selectedModelId ?? ""}
-          selectedModelLabel={labels.selectedModelLabel}
+          selectedModelLabel={selectedModelLabel}
+          standingInFor={standingInFor}
           canSwitchProvider={canSwitchProvider}
           serverId={modelSelectorServerId}
           disabled={disabled}
@@ -1209,7 +1227,6 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
       canSwitchProvider,
       disabled,
       isRetryingModelProvider,
-      labels.selectedModelLabel,
       modeControl,
       modelSelectorProviders,
       modelSelectorServerId,
@@ -1224,6 +1241,8 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
       presentation,
       provider,
       selectedModelId,
+      selectedModelLabel,
+      standingInFor,
       targetKey,
       thinking,
     ],
@@ -1233,8 +1252,9 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     <CompactModelSheetShell
       targetKey={targetKey}
       selectedProvider={provider}
-      triggerLabel={labels.triggerLabel}
-      selectedModelLabel={labels.selectedModelLabel}
+      triggerLabel={currentModel?.label ?? labels.triggerLabel}
+      selectedModelLabel={selectedModelLabel}
+      standingInFor={standingInFor}
       thinkingLabel={thinking ? thinking.displayLabel : null}
       effortKeys={effortKeys}
       onOpen={onModelSelectorOpen}
@@ -1405,6 +1425,8 @@ interface AgentControlTriggerData {
   snapshotSelectedEntry: ProviderSnapshotEntry | null;
   models: AgentModelDefinition[] | null;
   modelSelection: ReturnType<typeof resolveAgentModelSelection>;
+  /** Null until the agent has a model at all. */
+  currentModel: CurrentModelName | null;
   thinkingOptions: AgentControlOption[];
   isModelLoading: boolean;
 }
@@ -1441,7 +1463,7 @@ function useAgentControlFullModel({
     () => buildAgentProviderModels(effectiveProvider, models),
     [effectiveProvider, models],
   );
-  const agentModelSelectorProviders = useMemo(() => {
+  const offeredModelProviders = useMemo(() => {
     if (supportsProviderSwitching && snapshotEntries && snapshotEntries.length > 0) {
       const selectable = buildSelectableProviderSelectorProviders(snapshotEntries, {
         selectedProvider: effectiveProvider,
@@ -1463,6 +1485,17 @@ function useAgentControlFullModel({
     snapshotSelectedEntry,
     supportsProviderSwitching,
   ]);
+  const chosenModelId = activeStagedSwitch ? null : agent.model;
+  const agentModelSelectorProviders = useMemo(
+    () =>
+      withChosenModel(
+        offeredModelProviders,
+        snapshotSelectedEntry,
+        chosenModelId,
+        agent.runtimeModelId,
+      ),
+    [agent.runtimeModelId, chosenModelId, offeredModelProviders, snapshotSelectedEntry],
+  );
 
   const modelOptions = useMemo<AgentControlOption[]>(
     () => (models ?? []).map((model) => ({ id: model.id, label: model.label })),
@@ -1471,6 +1504,8 @@ function useAgentControlFullModel({
 
   const agentProvider = agent.provider;
   const activeModelId = modelSelection.activeModelId;
+  const isStandingIn = modelSelection.standingInFor !== null;
+  const runningLabel = activeModelId ? modelSelection.displayModel : undefined;
 
   const stagedModeOptions = useMemo<AgentMode[]>(() => {
     if (!activeStagedSwitch || !snapshotSelectedEntry?.modes) return [];
@@ -1590,7 +1625,8 @@ function useAgentControlFullModel({
       if (nextProvider === agentProvider && !isStagedProviderSwitchInFlight(serverId, agentId)) {
         clearStagedProviderSwitch(serverId, agentId);
         const liveModelId = agent.runtimeModelId ?? agent.model ?? null;
-        if (modelId && modelId !== liveModelId) {
+        // Picking the model that only stands in makes it the agent's own choice.
+        if (modelId && (modelId !== liveModelId || isStandingIn)) {
           applyLiveModel(modelId);
         }
         return;
@@ -1613,6 +1649,7 @@ function useAgentControlFullModel({
       agentId,
       agentProvider,
       applyLiveModel,
+      isStandingIn,
       preferences.providerPreferences,
       serverId,
       snapshotEntries,
@@ -1713,7 +1750,8 @@ function useAgentControlFullModel({
             preferences: current,
             provider: agentProvider,
             updates: {
-              model: activeModelId,
+              // New agents start with the chosen model, never with the one standing in.
+              ...(isStandingIn ? {} : { model: activeModelId }),
               thinkingByModel: {
                 [activeModelId]: thinkingOptionId,
               },
@@ -1741,6 +1779,7 @@ function useAgentControlFullModel({
       agentId,
       agentProvider,
       client,
+      isStandingIn,
       serverId,
       toast,
       updatePreferences,
@@ -1794,6 +1833,7 @@ function useAgentControlFullModel({
         providers: agentModelSelectorProviders,
         selectedProvider: effectiveProvider,
         selectedModelId: activeModelId,
+        runningLabel,
         select: handleSelectCommandCenterModel,
       },
       thinking: {
@@ -1818,6 +1858,7 @@ function useAgentControlFullModel({
       modeProviderDefinitions,
       modelSelection.selectedThinkingId,
       modelSelection.thinkingOptions,
+      runningLabel,
       serverId,
     ],
   );
@@ -1892,6 +1933,7 @@ function CompactAgentControlsDeferredHost({
           selectedProvider={triggerData.effectiveProvider}
           selectedModel={triggerData.modelSelection.activeModelId ?? ""}
           selectedModelLabel={toolbar.selectedModelLabel}
+          standingInFor={triggerData.modelSelection.standingInFor}
           canSwitchProvider={triggerData.supportsProviderSwitching}
           serverId={serverId}
           disabled={disabled}
@@ -2028,6 +2070,7 @@ function CompactAgentControlsToolbar({
 
   const selectedModelLabel = useMemo(
     () =>
+      triggerData.currentModel?.label ??
       resolveSingleProviderSelectedModelLabel({
         entry: triggerData.snapshotSelectedEntry,
         selectedProvider: triggerData.effectiveProvider,
@@ -2035,6 +2078,7 @@ function CompactAgentControlsToolbar({
         isLoading: triggerData.isModelLoading,
       }),
     [
+      triggerData.currentModel?.label,
       triggerData.effectiveProvider,
       triggerData.isModelLoading,
       triggerData.modelSelection.activeModelId,
@@ -2087,6 +2131,7 @@ function CompactAgentControlsToolbar({
           selectedProvider={triggerData.effectiveProvider}
           triggerLabel={selectedModelLabel}
           selectedModelLabel={selectedModelLabel}
+          standingInFor={triggerData.modelSelection.standingInFor}
           thinkingLabel={thinkingLabel}
           effortKeys={effortKeys}
           onOpen={onModelSelectorOpen}
@@ -2152,6 +2197,7 @@ function DesktopAgentControls({
       <ControlledAgentControls
         targetKey={targetKey}
         {...resolvedControlProps}
+        currentModel={triggerData.currentModel}
         modelSelectorProviders={full.agentModelSelectorProviders}
         modelOptions={full.modelOptions}
         onSelectModel={full.handleSelectModel}
@@ -2281,6 +2327,9 @@ export const AgentControls = memo(function AgentControls({
       snapshotSelectedEntry,
       models,
       modelSelection,
+      currentModel: modelSelection.activeModelId
+        ? { label: modelSelection.displayModel, standingInFor: modelSelection.standingInFor }
+        : null,
       thinkingOptions,
       isModelLoading: snapshotIsLoading || selectedProviderIsLoading,
     };

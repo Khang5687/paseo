@@ -366,6 +366,7 @@ export const ru: TranslationResources = {
     },
     model: {
       unknown: "Неизвестная модель",
+      standingInFor: "Вместо {{model}}",
     },
     features: {
       title: "Функции",
@@ -2156,6 +2157,7 @@ export const ru: TranslationResources = {
     allModels: "Все модели ({{count}})",
     olderTag: "Старая",
     allModelsTag: "Все модели",
+    cannotBeUsedNow: "Сейчас недоступна",
   },
   providerCatalog: {
     title: "Добавить провайдера",

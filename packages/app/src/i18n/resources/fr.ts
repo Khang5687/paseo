@@ -363,6 +363,7 @@ export const fr: TranslationResources = {
     },
     model: {
       unknown: "Modèle inconnu",
+      standingInFor: "Remplace {{model}}",
     },
     features: {
       title: "Fonctionnalités",
@@ -2160,6 +2161,7 @@ export const fr: TranslationResources = {
     allModels: "Tous les modèles ({{count}})",
     olderTag: "Ancien",
     allModelsTag: "Tous les modèles",
+    cannotBeUsedNow: "Inutilisable pour le moment",
   },
   providerCatalog: {
     title: "Ajouter un fournisseur",

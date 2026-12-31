@@ -597,6 +597,8 @@ interface ModelBrowserPressableProps {
   accessibilityLabel?: string;
   /** Only rows that can express selection pass this; the rest stay unannotated. */
   accessibilitySelected?: boolean;
+  /** The row cannot be picked; it stays readable. */
+  disabled?: boolean;
   navRow?: boolean;
   active?: boolean;
   rowRef?: RefObject<View | null>;
@@ -612,6 +614,7 @@ function ModelBrowserPressable({
   hitSlop,
   accessibilityLabel,
   accessibilitySelected,
+  disabled = false,
   navRow = false,
   active = false,
   rowRef,
@@ -625,6 +628,7 @@ function ModelBrowserPressable({
   // interactive, while maxDistance makes a real scroll fail instead of select.
   const tapGesture = useMemo(() => {
     const gesture = Gesture.Tap()
+      .enabled(!disabled)
       .maxDistance(8)
       .shouldCancelWhenOutside(true)
       .runOnJS(true)
@@ -638,7 +642,7 @@ function ModelBrowserPressable({
       gesture.simultaneousWithExternalGesture(independentScrollGesture);
     }
     return gesture;
-  }, [hitSlop, independentScrollGesture, onPress]);
+  }, [disabled, hitSlop, independentScrollGesture, onPress]);
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
       event.stopPropagation();
@@ -654,13 +658,16 @@ function ModelBrowserPressable({
   );
   const handleAccessibilityAction = useCallback(
     (event: AccessibilityActionEvent) => {
-      if (event.nativeEvent.actionName === "activate") onPress();
+      if (event.nativeEvent.actionName === "activate" && !disabled) onPress();
     },
-    [onPress],
+    [disabled, onPress],
   );
   const accessibilityState = useMemo(
-    () => (accessibilitySelected === undefined ? undefined : { selected: accessibilitySelected }),
-    [accessibilitySelected],
+    () =>
+      accessibilitySelected === undefined && !disabled
+        ? undefined
+        : { selected: accessibilitySelected, disabled },
+    [accessibilitySelected, disabled],
   );
   let dataSet: typeof ROW_DATASET | typeof ACTIVE_ROW_DATASET | undefined;
   if (navRow) {
@@ -673,6 +680,7 @@ function ModelBrowserPressable({
         ref={rowRef}
         onLayout={onLayout}
         onPress={handlePress}
+        disabled={disabled}
         onFocus={handleFocus}
         hitSlop={hitSlop}
         style={style}
@@ -701,6 +709,7 @@ function ModelBrowserPressable({
         accessibilityLabel={accessibilityLabel}
         accessibilityState={accessibilityState}
         aria-selected={accessibilitySelected}
+        aria-disabled={disabled || undefined}
         accessibilityActions={[{ name: "activate" }]}
         onAccessibilityAction={handleAccessibilityAction}
         style={resolvedStyle}
@@ -892,7 +901,9 @@ export function ModelRow({
     [row.provider, serverId],
   );
 
-  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : row.description;
+  const unavailable = row.unavailable === true;
+  const description =
+    showProviderLabel && !unavailable ? buildProviderQualifiedDescription(row) : row.description;
   const primary = profiledRows[profiledRows.length - 1];
 
   const handleCreateProfile = useCallback(() => {
@@ -915,7 +926,7 @@ export function ModelRow({
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
 
   const profileAction = useMemo(() => {
-    if (row.modelId.length === 0) {
+    if (row.modelId.length === 0 || unavailable) {
       return null;
     }
     if (profiledRows.length === 0) {
@@ -987,15 +998,16 @@ export function ModelRow({
     row.provider,
     serverId,
     t,
+    unavailable,
   ]);
 
   const pressableStyle = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.browserRow,
-      (Boolean(hovered) || isActive) && styles.browserRowHovered,
-      pressed && styles.browserRowPressed,
+      ((Boolean(hovered) && !unavailable) || isActive) && styles.browserRowHovered,
+      pressed && !unavailable && styles.browserRowPressed,
     ],
-    [isActive],
+    [isActive, unavailable],
   );
 
   const isCompact = useIsCompactFormFactor();
@@ -1010,6 +1022,7 @@ export function ModelRow({
         onFocus={onFocus}
         style={pressableStyle}
         accessibilitySelected={isSelected}
+        disabled={unavailable}
         navRow
         active={isActive}
         rowRef={isActive ? activeItemRef : undefined}
@@ -1022,9 +1035,14 @@ export function ModelRow({
             isCompact ? styles.browserRowContentCompact : styles.browserRowContentWide,
           ]}
         >
-          <View style={styles.browserRowLeading}>{leadingSlot}</View>
+          <View style={[styles.browserRowLeading, unavailable && styles.browserRowUnavailable]}>
+            {leadingSlot}
+          </View>
           <View style={[styles.browserRowText, description && styles.browserRowTextInline]}>
-            <Text numberOfLines={1} style={styles.browserRowLabel}>
+            <Text
+              numberOfLines={1}
+              style={[styles.browserRowLabel, unavailable && styles.browserRowUnavailable]}
+            >
               {row.modelLabel}
             </Text>
             {tag ? (
@@ -1035,19 +1053,24 @@ export function ModelRow({
               </View>
             ) : null}
             {description ? (
-              <Text numberOfLines={1} style={styles.browserRowDescription}>
+              <Text
+                numberOfLines={1}
+                style={unavailable ? styles.browserRowReason : styles.browserRowDescription}
+              >
                 {description}
               </Text>
             ) : null}
           </View>
-          <View style={styles.browserRowTrailing}>
-            <View style={styles.browserRowSelection}>
-              {isSelected ? (
-                <ThemedCheck size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
-              ) : null}
+          {unavailable && !isSelected ? null : (
+            <View style={styles.browserRowTrailing}>
+              <View style={styles.browserRowSelection}>
+                {isSelected ? (
+                  <ThemedCheck size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
+                ) : null}
+              </View>
+              {profileAction ? <View style={styles.rowIconButton} /> : null}
             </View>
-            {profileAction ? <View style={styles.rowIconButton} /> : null}
-          </View>
+          )}
         </View>
       </ModelBrowserPressable>
       {/* The row renders a <button> on web, so its profile action sits beside it,
@@ -2175,6 +2198,16 @@ const styles = StyleSheet.create((theme) => ({
     // description fills (and ellipsizes in) the remaining space; only an overlong label shrinks.
     flex: 1,
     minWidth: 0,
+  },
+  browserRowUnavailable: {
+    opacity: 0.5,
+  },
+  // Why a model cannot be picked is the point of its row, so a long name gives way first.
+  browserRowReason: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+    flexShrink: 0,
+    maxWidth: "80%",
   },
   browserRowTrailing: {
     flexDirection: "row",

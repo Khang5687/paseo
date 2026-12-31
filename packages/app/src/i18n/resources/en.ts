@@ -357,6 +357,7 @@ export const en = {
     },
     model: {
       unknown: "Unknown model",
+      standingInFor: "Standing in for {{model}}",
     },
     features: {
       title: "Features",
@@ -2125,6 +2126,7 @@ export const en = {
     allModels: "All models ({{count}})",
     olderTag: "Older",
     allModelsTag: "All models",
+    cannotBeUsedNow: "Can't be used right now",
   },
   providerCatalog: {
     title: "Add provider",

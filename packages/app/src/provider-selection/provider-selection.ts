@@ -8,7 +8,13 @@ import type { AgentProviderDefinition } from "@getpaseo/protocol/provider-manife
 import type { DraftCommandTarget } from "@/agent-commands";
 import { i18n } from "@/i18n/i18next";
 import { compareMatchScores, scoreTextFields } from "@getpaseo/protocol/search/text-match";
-import { filterSelectableModels } from "./model-catalog";
+import {
+  DEFAULT_MODEL_ID,
+  filterSelectableModels,
+  findModelByReference,
+  formatModelIdAsName,
+  isSameModel,
+} from "./model-catalog";
 
 export interface ProviderSelectionModelRow {
   /**
@@ -25,6 +31,15 @@ export interface ProviderSelectionModelRow {
   isDefault?: boolean;
   /** A previous release, folded behind the current models. */
   legacy?: boolean;
+  /** The agent's own choice, which the provider no longer offers. `description` says so. */
+  unavailable?: boolean;
+}
+
+/** How the button and the sheet of a live agent name the model that answers. */
+export interface CurrentModelName {
+  label: string;
+  /** The model the user chose, while another one answers in its place. */
+  standingInFor: string | null;
 }
 
 function buildModelRowKey(provider: string, modelId: string): string {
@@ -178,6 +193,47 @@ export function buildSelectableProviderSelectorProviders(
         entry.provider === selectedProvider || (entry.enabled && entry.status !== "unavailable"),
     )
     .map((entry) => buildSelectorProvider(entry, isConnected));
+}
+
+/**
+ * Adds the model an agent is set to when its provider does not list it. While that model answers
+ * it is a normal row; otherwise the row says it cannot be used and cannot be picked. Only a loaded
+ * list can say that: a list that is loading, failed or empty says nothing about a model.
+ */
+export function withChosenModel(
+  providers: ProviderSelectorProvider[],
+  entry: ProviderSnapshotEntry | null,
+  chosenModelId: string | null | undefined,
+  runningModelId: string | null | undefined,
+): ProviderSelectorProvider[] {
+  const modelId = chosenModelId?.trim();
+  if (!modelId || modelId === DEFAULT_MODEL_ID) return providers;
+  if (entry?.status !== "ready" || !entry.models?.length) return providers;
+  const models = entry.models;
+  // A model the list hides from new picks still works for the agents that use it.
+  if (findModelByReference(models, modelId)) return providers;
+  if (models.some((model) => isSameModel(models, modelId, model.id))) return providers;
+  const answeringId =
+    runningModelId && isSameModel(models, modelId, runningModelId) ? runningModelId : null;
+  return providers.map((provider) => {
+    if (provider.id !== entry.provider || provider.modelSelection.kind !== "models") {
+      return provider;
+    }
+    const row: ProviderSelectionModelRow = {
+      favoriteKey: buildModelRowKey(provider.id, modelId),
+      provider: provider.id,
+      providerLabel: provider.label,
+      modelId,
+      modelLabel: formatModelIdAsName(answeringId ?? modelId),
+      ...(answeringId
+        ? {}
+        : { description: i18n.t("modelSelector.cannotBeUsedNow"), unavailable: true }),
+    };
+    return {
+      ...provider,
+      modelSelection: { kind: "models", rows: [row, ...provider.modelSelection.rows] },
+    };
+  });
 }
 
 export function getProviderModelRows(

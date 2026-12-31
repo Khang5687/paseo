@@ -123,7 +123,7 @@ export function handleMobileModelPageKeyDown(
   if (!item) return false;
   switch (item.kind) {
     case "model":
-      actions.onSelect(item.row.provider, item.row.modelId);
+      if (!item.row.unavailable) actions.onSelect(item.row.provider, item.row.modelId);
       return true;
     case "profile":
       actions.onApplyProfile?.(item.profile.id);

@@ -245,7 +245,7 @@ describe("AgentPanel ChatHistoryLoadingOverlay scoping", () => {
       .element(page.getByTestId(`agent-chat-${AGENT_ID}`))
       .toHaveAttribute("aria-busy", "true");
     await expect.element(composerRoot).toBeVisible();
-    await expect.element(modelTrigger).toHaveTextContent("claude-opus-4-6");
+    await expect.element(modelTrigger).toHaveTextContent("Opus 4.6");
     expect(modelTrigger.element().textContent).not.toContain("Loading");
 
     // The overlay must sit strictly above the composer rather than covering it.
