@@ -59,12 +59,12 @@ export class SearchThread {
   private start(): Worker {
     const worker = new Worker(ENTRY, {
       workerData: this.path,
-      execArgv: FROM_SOURCE ? sourceWorkerExecArgv() : [],
-      // Node 22 prints an experimental warning when the worker loads node:sqlite; the daemon
-      // already printed it once.
-      stderr: true,
+      execArgv: [
+        // Node 22 warns that node:sqlite is experimental; the daemon already printed that once.
+        "--disable-warning=ExperimentalWarning",
+        ...(FROM_SOURCE ? sourceWorkerExecArgv() : []),
+      ],
     });
-    worker.stderr.resume();
     const ended = (error: unknown) => {
       if (this.worker !== worker) return;
       this.worker = null;
