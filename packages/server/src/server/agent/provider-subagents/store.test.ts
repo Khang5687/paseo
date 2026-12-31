@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { AgentTimelineItem } from "../agent-sdk-types.js";
 import { nextTestDatabasePath } from "../../test-utils/test-database-path.js";
+import { turnsUntil } from "../../test-utils/turns-until.js";
 import { AgentTimeline } from "../timeline/index.js";
 import { SqliteTimelineBackend } from "../timeline/internal/sqlite-backend.js";
 import { openTestTimelineDatabase } from "../timeline/testing.js";
@@ -230,6 +231,30 @@ describe("ProviderSubagentStore", () => {
     expect(updates[0]?.type).toBe("upsert");
     expect(updates.at(-1)?.type).toBe("upsert");
     expect((await subagents.fetchTimeline("parent-a", "child-1")).rows).toHaveLength(50);
+  });
+
+  test("lets other work run while it stores the children of a long history", async () => {
+    const subagents = new ProviderSubagentStore(new AgentTimeline());
+    const upsert = { type: "upsert", id: "child", timestamp: "2026-07-12T10:00:00.000Z" } as const;
+    const rows = Array.from({ length: 1000 }, (_, index) => ({
+      type: "timeline" as const,
+      id: "child",
+      item: { type: "assistant_message" as const, text: `${index}`, messageId: `m-${index}` },
+    }));
+
+    const events = [upsert, ...rows, { ...upsert, status: "completed" as const }];
+    const stored = subagents.applyHistory(
+      "parent",
+      events.map((event) => ({ provider: "omp", event })),
+    );
+    const turns = await turnsUntil(stored);
+
+    expect(turns).toBeGreaterThan(20);
+    expect(await stored).toHaveLength(1002);
+    const page = await subagents.fetchTimeline("parent", "child", { direction: "tail", limit: 50 });
+    expect(page).toMatchObject({ endSeq: 1000, hasOlder: true });
+    expect(page.rows.map((row) => row.item)).toEqual(rows.slice(-50).map((row) => row.item));
+    expect(await subagents.get("parent", "child")).toMatchObject({ status: "completed" });
   });
 
   test("archives finished children in one SQLite batch, persists across reopen, skips running, and clears archivedAt on running resume", async () => {

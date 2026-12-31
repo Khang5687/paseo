@@ -1,9 +1,8 @@
 import { Worker } from "node:worker_threads";
-import { sourceWorkerExecArgv } from "../../../../utils/source-worker.js";
+import { threadEntry } from "../../../thread-entry.js";
 import type { MessageSearchQueries } from "./store.js";
 
-const FROM_SOURCE = import.meta.url.endsWith(".ts");
-const ENTRY = new URL(FROM_SOURCE ? "./search-worker.ts" : "./search-worker.js", import.meta.url);
+const WORKER = threadEntry(import.meta.url, "search-worker");
 
 /** The thread ends after this long without a search, which gives its memory back. */
 const IDLE_MS = 60_000;
@@ -57,13 +56,10 @@ export class SearchThread {
   }
 
   private start(): Worker {
-    const worker = new Worker(ENTRY, {
+    const worker = new Worker(WORKER.url, {
       workerData: this.path,
-      execArgv: [
-        // Node 22 warns that node:sqlite is experimental; the daemon already printed that once.
-        "--disable-warning=ExperimentalWarning",
-        ...(FROM_SOURCE ? sourceWorkerExecArgv() : []),
-      ],
+      // Node 22 warns that node:sqlite is experimental; the daemon already printed that once.
+      execArgv: ["--disable-warning=ExperimentalWarning", ...WORKER.execArgv],
     });
     const ended = (error: unknown) => {
       if (this.worker !== worker) return;

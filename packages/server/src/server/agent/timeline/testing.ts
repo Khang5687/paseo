@@ -9,7 +9,7 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../agent-timeline-store-types.js";
-import type { ProjectedTimelineRow } from "../timeline-projection.js";
+import type { ProjectedTimelineRow, TimelineProjection } from "../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../provider-subagents/store.js";
 import type { ChatMessage } from "../assistant-message.js";
 import type { AgentTimeline } from "./internal/agent-timeline.js";
@@ -129,6 +129,13 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
 
   create(scope: TimelineScope, seed: TimelineSeed): Promise<TimelineHead> {
     return this.defer(() => this.inner.create(scope, seed));
+  }
+  adopt(
+    scope: TimelineScope,
+    projection: TimelineProjection,
+    nextSeq: number,
+  ): Promise<TimelineHead> {
+    return this.defer(() => this.inner.adopt(scope, projection, nextSeq));
   }
   delete(scope: TimelineScope): Promise<void> {
     return this.defer(() => this.inner.delete(scope));

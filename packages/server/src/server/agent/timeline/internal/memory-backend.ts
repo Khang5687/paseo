@@ -77,11 +77,19 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
           buildSourceRow(entry, startSeq + index, timestamp),
         );
     const nextSeq = rows.reduce((next, row) => Math.max(next, row.seq + 1), startSeq);
-    const projection = new TimelineProjection(rows);
+    return this.adopt(scope, new TimelineProjection(rows), nextSeq, seed.epoch);
+  }
+
+  adopt(
+    scope: TimelineScope,
+    projection: TimelineProjection,
+    nextSeq: number,
+    epoch: string = randomUUID(),
+  ): TimelineHead {
     const state: MemoryTimelineState = {
-      epoch: seed.epoch ?? randomUUID(),
+      epoch,
       projection,
-      minSeq: projection.getRows()[0]?.seqStart ?? 0,
+      minSeq: projection.rowsAfter({ limit: 1 })[0]?.seqStart ?? 0,
       nextSeq,
       retired: [],
       retirementCount: 0,

@@ -2,7 +2,7 @@ import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import pLimit from "p-limit";
 import type { Logger } from "pino";
-import { sourceWorkerExecArgv } from "../../utils/source-worker.js";
+import { threadEntry } from "../thread-entry.js";
 import type { ClampedImage, ClampImageJob } from "./clamp-image-worker.js";
 import {
   isAnimatedContainer,
@@ -115,11 +115,7 @@ function withCorrectedMimeType(
   return { data: image.data, mimeType: sniffedMimeType };
 }
 
-const FROM_SOURCE = import.meta.url.endsWith(".ts");
-const CLAMP_ENTRY = new URL(
-  FROM_SOURCE ? "./clamp-image-worker.ts" : "./clamp-image-worker.js",
-  import.meta.url,
-);
+const CLAMP_WORKER = threadEntry(import.meta.url, "clamp-image-worker");
 
 /**
  * Decoding and encoding a big picture takes about a second of computing, so it runs on a thread of
@@ -127,9 +123,9 @@ const CLAMP_ENTRY = new URL(
  */
 function clampOnThread(job: ClampImageJob, timeoutMs = CLAMP_TIMEOUT_MS): Promise<ClampedImage> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(CLAMP_ENTRY, {
+    const worker = new Worker(CLAMP_WORKER.url, {
       workerData: job,
-      execArgv: FROM_SOURCE ? sourceWorkerExecArgv() : [],
+      execArgv: CLAMP_WORKER.execArgv,
     });
     worker.once("message", resolve);
     worker.once("error", reject);

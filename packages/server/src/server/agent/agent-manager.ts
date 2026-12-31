@@ -9275,20 +9275,8 @@ export class AgentManager {
   private async applyInitialRegisterTimeline(
     managed: ActiveManagedAgent,
     session: AgentSession,
-    timelineInit:
-      | { kind: "created" }
-      | { kind: "kept" }
-      | {
-          kind: "imported";
-          subagents: ProviderSubagentStreamEvent[];
-          sessionMetrics?: AgentMetric[];
-        },
+    timelineInit: { kind: "created" | "kept" | "imported" },
   ): Promise<void> {
-    if (timelineInit.kind === "imported" && timelineInit.subagents.length > 0) {
-      await this.applyProviderSubagentHistory(managed.id, timelineInit.subagents, {
-        dispatch: false,
-      });
-    }
     if (session.initialTimeline?.length) {
       // Opening notices belong once on a newly created timeline; imported and kept histories
       // already carry them.
@@ -9380,9 +9368,7 @@ export class AgentManager {
         }
       | undefined;
   }): Promise<
-    | { kind: "created" }
-    | { kind: "kept" }
-    | { kind: "imported"; subagents: ProviderSubagentStreamEvent[]; sessionMetrics?: AgentMetric[] }
+    { kind: "created" } | { kind: "kept" } | { kind: "imported"; sessionMetrics?: AgentMetric[] }
   > {
     const { agentId, session, now, inMemory, options } = params;
     const scope: TimelineScope = { agentId };
@@ -9391,7 +9377,7 @@ export class AgentManager {
         timestamp: (options.updatedAt ?? options.createdAt ?? now).toISOString(),
         inMemory,
       });
-      return result.kind === "imported" ? { kind: "imported", subagents: [] } : { kind: "kept" };
+      return result.kind === "imported" ? { kind: "imported" } : { kind: "kept" };
     }
     if (await this.timeline.describe(scope)) return { kind: "kept" };
     if (!options?.importMissingHistory) {
@@ -9399,6 +9385,10 @@ export class AgentManager {
       return { kind: "created" };
     }
     const history = await this.readProviderHistory(session.streamHistory());
+    this.timeline.retain(scope, { inMemory });
+    // The children go first. Once the agent's own history is there, nothing imports again, so a
+    // daemon that stops in between must not have stored it yet.
+    await this.applyProviderSubagentHistory(agentId, history.subagents, { dispatch: false });
     const result = await this.timeline.importHistory(scope, history.entries, {
       timestamp: now.toISOString(),
       inMemory,
@@ -9406,7 +9396,6 @@ export class AgentManager {
     return result.kind === "imported"
       ? {
           kind: "imported",
-          subagents: history.subagents,
           ...(history.sessionMetrics !== undefined
             ? { sessionMetrics: history.sessionMetrics }
             : {}),

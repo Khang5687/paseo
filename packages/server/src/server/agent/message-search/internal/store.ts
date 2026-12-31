@@ -131,12 +131,7 @@ export interface CompiledQuery {
 }
 
 export class MessageSearchStore {
-  // Not a parameter property: the search thread of a source run only strips types.
-  private readonly database: DaemonDatabase;
-
-  constructor(database: DaemonDatabase) {
-    this.database = database;
-  }
+  constructor(private readonly database: DaemonDatabase) {}
 
   scopes(host: string = LOCAL_HOST): Map<string, IndexedScope> {
     return this.database.read(
@@ -315,11 +310,7 @@ export class MessageSearchStore {
  * `search-thread.ts`), and each is one statement, so it sees one state of the index.
  */
 export class MessageSearchQueries {
-  private readonly sql: Pick<ReadSql, "get" | "all">;
-
-  constructor(sql: Pick<ReadSql, "get" | "all">) {
-    this.sql = sql;
-  }
+  constructor(private readonly sql: Pick<ReadSql, "get" | "all">) {}
 
   /** Agents of `host` with a match, newest match first. */
   matchAgents(query: CompiledQuery, filter: DocFilter, host: string): AgentMatches[] {

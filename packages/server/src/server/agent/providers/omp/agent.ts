@@ -160,7 +160,7 @@ import {
   mapOmpSlashCommands,
   resolveOmpCompactRequest,
 } from "./commands.js";
-import { readOmpHistoryTodoState, streamOmpHistoryWithTodos } from "./history.js";
+import { streamOmpHistoryWithTodos } from "./history-reader.js";
 import { mapOmpTodoReminderEvent, mapOmpTodoState, mapOmpTodoToolResult } from "./todo-mapper.js";
 import {
   mapOmpRuntimeEventToTimelineItem,
@@ -812,10 +812,7 @@ class OmpHistorySession implements AgentSession {
       provider: this.provider,
       bridgedTools: this.bridgedTools,
       blobDirectory: this.blobDirectory,
-      readTodos: async () => {
-        const todo = await readOmpHistoryTodoState(this.sessionFile);
-        return todo ? [todo] : [];
-      },
+      readTodos: ({ todo }) => (todo ? [todo] : []),
     });
   }
 
@@ -1422,7 +1419,6 @@ export class OmpAgentSession implements AgentSession {
   async *streamHistory(): AsyncGenerator<AgentStreamEvent> {
     const replay = yield* streamOmpHistoryWithTodos({
       sessionFile: this.state.sessionFile,
-      runtimeSession: this.runtimeSession,
       provider: this.provider,
       bridgedTools: this.hostTools?.bridge?.toolIdentities(),
       blobDirectory: await resolveOmpBlobDirectory({
@@ -1430,6 +1426,7 @@ export class OmpAgentSession implements AgentSession {
         cwd: this.config.cwd,
         commandProfile: this.commandProfile,
       }),
+      activeBranchEntryId: this.runtimeSession.activeBranchEntryId,
       readTodos: () => mapOmpTodoState(this.state),
     });
     this.lastReply ??= replay.lastReply;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   sliceProjectedRowsAfter,
   sliceProjectedRowsBefore,
@@ -20,10 +20,12 @@ import {
   ROWS_BEFORE_SQL,
   ROWS_BEFORE_UNBOUNDED_SQL,
   readTimelineMessageHead,
+  readTimelineMessageHeads,
   readTimelineMessages,
   SqliteTimelineBackend,
 } from "./internal/sqlite-backend.js";
 import { nextTestDatabasePath } from "../../test-utils/test-database-path.js";
+import { turnsUntil } from "../../test-utils/turns-until.js";
 import {
   DeferredTimelineBackend,
   openTestTimelineDatabase,
@@ -154,6 +156,105 @@ class CountingDatabase implements DaemonDatabase {
     };
   }
 }
+
+describe("importing a long history", () => {
+  /** Tools that run and end, streamed replies, and a provider switch between two reused call ids. */
+  const history = Array.from({ length: 200 }, (_, index): TimelineEntry[] => [
+    entry({ type: "user_message", text: `ask ${index}`, messageId: `p${index}` }),
+    entry(tool(`call-${index % 150}`, "running")),
+    entry({ type: "assistant_message", text: "a", messageId: `m${index}` }),
+    entry(tool(`call-${index % 150}`, "completed", `done ${index}`)),
+    entry({ type: "assistant_message", text: "b", messageId: `n${index}` }),
+    entry({ type: "assistant_message", text: "c", messageId: `n${index}` }),
+  ]).flat();
+  history.splice(
+    600,
+    0,
+    entry({
+      type: "provider_switch",
+      fromProvider: "claude",
+      toProvider: "omp",
+      fromSessionId: null,
+      toSessionId: null,
+      context: { includedItems: 1, truncated: false, charCount: 1, budgetChars: 100 },
+    }),
+  );
+
+  /** Each look at the clock finds a millisecond gone, so a slice ends after a few entries. */
+  function countTime(): void {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now++);
+  }
+
+  function withoutIdentity(tables: Record<string, unknown[]>): Record<string, unknown[]> {
+    const scopes = tables.timeline_scopes as { epoch: string }[];
+    for (const record of scopes) record.epoch = "e";
+    return tables;
+  }
+
+  it("lets other work run and stores what one commit would", async () => {
+    const whole = openTestTimelineDatabase();
+    new SqliteTimelineBackend(whole).create(scope, { epoch: "e", entries: history });
+
+    const database = openTestTimelineDatabase();
+    const timeline = createStoredAgentTimeline(database);
+    countTime();
+    const headsMeanwhile: number[] = [];
+    const imported = timeline.importHistory(scope, history);
+    const turns = await turnsUntil(imported, () => {
+      headsMeanwhile.push(database.read(readTimelineMessageHeads).length);
+    });
+    vi.restoreAllMocks();
+
+    expect(turns).toBeGreaterThan(100);
+    // A reader that follows every chat must not take the unfinished history for one.
+    expect(Math.max(...headsMeanwhile)).toBe(0);
+    expect(await imported).toMatchObject({ kind: "imported", head: { seq: history.length } });
+    expect(withoutIdentity(dumpTables(database))).toEqual(withoutIdentity(dumpTables(whole)));
+  });
+
+  it("lets other work run when the history stays in memory", async () => {
+    const timeline = createStoredAgentTimeline(openTestTimelineDatabase());
+    countTime();
+    const imported = timeline.importHistory(scope, history, { inMemory: true });
+    const turns = await turnsUntil(imported);
+    vi.restoreAllMocks();
+
+    expect(turns).toBeGreaterThan(50);
+    await imported;
+    const whole = new MemoryTimelineBackend();
+    whole.create(scope, { epoch: "e", entries: history });
+    const rows = await readAllTimelineRows(timeline, scope);
+    expect(rows).toEqual(readAllBackendRows(whole, scope));
+  });
+
+  it("leaves nothing of an import that fails or that a stopped daemon left behind", async () => {
+    const database = openTestTimelineDatabase();
+    const empty = dumpTables(database);
+    const failing = new CountingDatabase(database);
+    let writes = 0;
+    failing.write = (fn) => {
+      if (++writes === 5) throw new Error("disk full");
+      return database.write(fn);
+    };
+    const timeline = new AgentTimeline(new SqliteTimelineBackend(failing));
+    countTime();
+    await expect(timeline.importHistory(scope, history)).rejects.toThrow("disk full");
+    expect(dumpTables(database)).toEqual(empty);
+
+    // From the fifth write on nothing works, the clean-up neither: the daemon was killed.
+    writes = 0;
+    failing.write = (fn) => {
+      if (++writes >= 5) throw new Error("killed");
+      return database.write(fn);
+    };
+    await expect(timeline.importHistory(scope, history)).rejects.toThrow("killed");
+    vi.restoreAllMocks();
+    expect(dumpTables(database).timeline_rows).not.toEqual([]);
+    createStoredAgentTimeline(database);
+    expect(dumpTables(database)).toEqual(empty);
+  });
+});
 
 describe("SQLite timeline backend against the memory backend", () => {
   it("stores the same history and serves the same pages on seeded randomized timelines", () => {
