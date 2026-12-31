@@ -275,6 +275,8 @@ export interface WorkspaceRegistry {
    */
   listProjectIds(workspaceIds: readonly string[]): Promise<Map<string, string | null>>;
   get(workspaceId: string): Promise<PersistedWorkspaceRecord | null>;
+  /** `get` for several workspaces, by id: one query for those not in memory. */
+  getMany(workspaceIds: readonly string[]): Promise<Map<string, PersistedWorkspaceRecord>>;
   peekSync?(workspaceId: string): PersistedWorkspaceRecord | null | undefined;
   /**
    * `listNearDirectories` with `oldestPerPlace`, for synchronous scope checks. Undefined before the

@@ -296,6 +296,13 @@ export class AgentStorageTable {
     return record ?? null;
   }
 
+  getMany(agentIds: readonly string[]): StoredAgentRecord[] {
+    return this.readRecords(
+      "SELECT id, record_json FROM agents WHERE id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(agentIds),
+    );
+  }
+
   readAll(): StoredAgentRecord[] {
     return this.readRecords("SELECT id, record_json FROM agents");
   }

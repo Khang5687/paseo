@@ -55,6 +55,7 @@ export function visibleLabels(
   labels: Record<string, string>,
   view: AgentView,
 ): Record<string, string> {
+  if (!mayNeedScrub(labels, view)) return labels;
   const entries = Object.entries(labels);
   const kept = entries.filter(([key, value]) => !isHiddenId(key, view) && !isHiddenId(value, view));
   if (kept.length === entries.length) return labels;
@@ -194,6 +195,24 @@ export function findHiddenId(value: unknown, view: AgentView): string | null {
     if (found) return found;
   }
   return null;
+}
+
+/**
+ * Whether `scrubHiddenAgents` could change `value`: it holds a hidden id or an owner relay. Most
+ * messages hold neither, and this one walk copies nothing.
+ */
+export function mayNeedScrub(value: unknown, view: AgentView): boolean {
+  if (typeof value === "string") return isHiddenId(value, view);
+  if (Array.isArray(value)) {
+    for (const item of value) if (mayNeedScrub(item, view)) return true;
+    return false;
+  }
+  if (!isPlainObject(value)) return false;
+  for (const key in value) {
+    if (key === "ownerRelay" || isHiddenId(key, view) || mayNeedScrub(value[key], view))
+      return true;
+  }
+  return false;
 }
 
 /** No id is longer, so a message's text is never trimmed or looked up. */
