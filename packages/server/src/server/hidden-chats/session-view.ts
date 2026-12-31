@@ -2,6 +2,7 @@ import type { WSClientType } from "@getpaseo/protocol/daemon-clients";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
 import {
   findHiddenId,
+  mayNeedScrub,
   scrubHiddenAgents,
   type AgentView,
   type HiddenIdRule,
@@ -185,6 +186,7 @@ export function scrubHiddenChats(
   msg: SessionOutboundMessage,
   view: AgentView,
 ): SessionOutboundMessage {
+  if (!mayNeedScrub(msg, view)) return msg;
   // The rules keep a message readable by its own schema.
   const scrubbed = scrubHiddenAgents(msg, view, socketRule) as SessionOutboundMessage;
   const requestId = replyTo(scrubbed);

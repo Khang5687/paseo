@@ -55,7 +55,8 @@ import { createTerminalManager } from "../terminal/terminal-manager.js";
 import { AgentManager, type AgentManagerEvent, type ManagedAgent } from "./agent/agent-manager.js";
 import type { ProviderSubagentDescriptor } from "./agent/provider-subagents/store.js";
 import { WorkspaceProvisioningError } from "./session/workspace-provisioning/workspace-provisioning-service.js";
-import { type StoredAgentRecord } from "./agent/agent-storage.js";
+import { agentStorageSchema, type StoredAgentRecord } from "./agent/agent-storage.js";
+import { openDaemonDatabase } from "./database/index.js";
 import { TestAgentStorage as AgentStorage } from "./test-utils/agent-storage.js";
 import type {
   AgentClient,
@@ -3885,6 +3886,84 @@ test("a sorted page of archived agents lets other work in between, a page of act
   expect(archivedPage.ids).toEqual(archived);
   expect(Math.max(...archivedPage.reads)).toBeLessThanOrEqual(25);
   expect(await readsPerTurn({})).toEqual({ reads: [60], ids: active });
+});
+
+test("a sorted page of archived agents reads its records and workspaces together", async () => {
+  const queries: RecordedQuery[] = [];
+  const onQuery = (query: RecordedQuery) => void queries.push(query);
+  const agentDatabase = openDaemonDatabase({
+    path: ":memory:",
+    modules: [agentStorageSchema],
+    logger: createTestLogger(),
+  });
+  onTestFinished(() => agentDatabase.close());
+  const home = path.join(tmpdir(), `agent-page-${randomUUID()}`);
+  const agentStorage = new AgentStorage(home, createTestLogger(), {
+    database: interceptDatabase(agentDatabase, { onQuery }),
+  });
+  const workspaceRegistry = createTestWorkspaceRegistry({
+    paseoHome: home,
+    database: interceptDatabase(openTestWorkspaceDatabase(), { onQuery }),
+  });
+  const times = { createdAt: "2026-03-01T12:00:00.000Z", updatedAt: "2026-03-01T12:00:00.000Z" };
+  const archivedAt = "2026-03-02T12:00:00.000Z";
+  const project = createPersistedProjectRecord({
+    projectId: "proj-page",
+    rootPath: "/tmp/page",
+    kind: "non_git",
+    displayName: "page",
+    ...times,
+  });
+  const ids = Array.from({ length: 110 }, (_, index) => String(index).padStart(3, "0"));
+  for (const id of ids) {
+    const cwd = `/tmp/page/${id}`;
+    const workspaceId = `ws-${id}`;
+    await workspaceRegistry.upsert(
+      createPersistedWorkspaceRecord({
+        workspaceId,
+        projectId: project.projectId,
+        cwd,
+        kind: "directory",
+        displayName: `workspace ${id}`,
+        ...times,
+        archivedAt,
+      }),
+    );
+    await agentStorage.upsert({
+      ...makeStoredAgent({ id, workspaceId, cwd, updatedAt: times.updatedAt, status: "idle" }),
+      archivedAt,
+    });
+  }
+  const session = createSessionForWorkspaceTests({
+    registeredProviders: ["codex"],
+    databaseAgentStorage: agentStorage,
+    workspaceRegistry,
+  });
+  session.projectRegistry.get = async () => project;
+  const list = () =>
+    session.listFetchAgentsEntries(
+      {
+        type: "fetch_agents_request",
+        requestId: "together",
+        filter: { includeArchived: true, includeBackground: true },
+        sort: [{ key: "created_at", direction: "desc" }],
+        page: { limit: 100 },
+      },
+      true,
+    );
+  // The first list reads every row once.
+  await list();
+  queries.length = 0;
+
+  const page = await list();
+
+  expect(page.pageInfo).toMatchObject({ hasMore: true, totalCount: 110 });
+  expect(
+    page.entries.map(({ agent, project: placed }) => [agent.id, placed?.workspaceName]),
+  ).toEqual(ids.slice(0, 100).map((id) => [id, `workspace ${id}`]));
+  // The projects of all workspaces, then agents and workspaces for four batches of 25 and the one
+  // agent that says there is a next page.
+  expect(queries.length).toBeLessThanOrEqual(11);
 });
 
 test("the next page follows on when the last agent of a page is unarchived before it is read", async () => {
