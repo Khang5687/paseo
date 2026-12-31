@@ -6,11 +6,15 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lutimesSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -77,7 +81,14 @@ case "$*" in
       printf 'activating\\nauto-restart\\n'
     elif [[ $pid == 0 ]]; then echo inactive; else echo active; fi ;;
   "--user stop"*) echo 0 >"$HOME/pid" ;;
-  "--user start"*) if [[ $pid == 0 ]]; then echo >>"$HOME/starts"; echo "$(($(wc -l <"$HOME/starts") + 1))00" >"$HOME/pid"; fi ;;
+  "--user start"*)
+    if [[ $pid == 0 ]]; then
+      echo >>"$HOME/starts"
+      n="$(wc -l <"$HOME/starts")"
+      # Real processes, where a test needs the new daemon to be one: each start takes the next.
+      read -r -a real <<<"\${NEW_PIDS:-}"
+      if ((\${#real[@]})); then echo "\${real[(n - 1) % \${#real[@]}]}"; else echo "$((n + 1))00"; fi >"$HOME/pid"
+    fi ;;
 esac`,
   );
   const program = path.join(home, "host.sh");
@@ -90,6 +101,8 @@ esac`,
       PATH: `${path.join(home, "bin")}:${process.env.PATH}`,
       FORK_DAEMON_POLL_SECONDS: "0.2",
       FORK_DAEMON_SERVING_SECONDS: "5",
+      // Never the second account's folder of the machine this runs on.
+      FORK_GUEST_HOST: path.join(home, "guest"),
     },
   };
   return {
@@ -767,7 +780,8 @@ exec "$@"`,
   );
   writeFileSync(
     path.join(host.home, ".bash_profile"),
-    `export PATH="${bin}:${path.dirname(process.execPath)}:$PATH"\n`,
+    `export PATH="${bin}:${path.dirname(process.execPath)}:$PATH"
+export FORK_GUEST_HOST="${host.options.env.FORK_GUEST_HOST}"\n`,
   );
   for (const name of ["old", "new"]) {
     const cli = path.join(host.root, "releases", name, "packages/cli/bin/paseo");
@@ -812,5 +826,259 @@ test("rule: a switch of this machine's own daemon keeps no limit and no setting 
       },
     ),
     { ...IN_SHELLS, numRuns: 12 },
+  );
+});
+
+/**
+ * The second account's folder as omen.sh makes it, with a `node` of version `node` and the builds
+ * `has`, the last of them current. The daemon here is this test's process or the runner that started
+ * it, so its Node is the one running the test.
+ */
+function secondAccount(host, { node = process.version, has = ["older", "old"] } = {}) {
+  const guest = host.options.env.FORK_GUEST_HOST;
+  const releases = path.join(guest, "paseo/releases");
+  const current = path.join(guest, "paseo/current");
+  mkdirSync(releases, { recursive: true });
+  for (const name of has) mkdirSync(path.join(releases, name), { recursive: true });
+  if (has.length > 0) symlinkSync(`releases/${has.at(-1)}`, current);
+  writeExecutable(path.join(guest, "bin/node"), `echo ${node}`);
+  writeExecutable(
+    path.join(host.home, "bin/ps"),
+    `[[ "$*" == "-U 1010 -o etimes=,args=" ]] && cat "$HOME/supervisors" 2>/dev/null`,
+  );
+  host.options.env.NEW_PIDS = `${process.pid} ${process.ppid}`;
+
+  // What a release has besides: its .git names the clone in the owner's home.
+  const release = path.join(host.root, "releases/new");
+  if (existsSync(release)) {
+    writeFileSync(path.join(release, ".git"), `gitdir: ${host.root}/repo/.git/worktrees/new\n`);
+    symlinkSync("packages/cli/bin/paseo", path.join(release, "paseo"));
+  }
+  return {
+    release,
+    releases,
+    current: () => (existsSync(current) ? readlinkSync(current) : ""),
+    builds: () => readdirSync(releases).sort(),
+    movedAgo: (seconds) => {
+      const then = Date.now() / 1000 - seconds;
+      lutimesSync(current, then, then);
+    },
+  };
+}
+
+test("after a switch the second account gets the running build, hard linked and without .git", (t) => {
+  const host = setup(t);
+  const guest = secondAccount(host);
+  const result = host.run("nightly-check");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(guest.current(), "releases/new", result.stdout);
+  // The build it pointed at before stays, the one before that goes.
+  assert.deepEqual(guest.builds(), ["new", "old"]);
+  const copy = path.join(guest.releases, "new");
+  assert.equal(existsSync(path.join(copy, ".git")), false);
+  assert.equal(existsSync(path.join(guest.release, ".git")), true);
+  const cli = "packages/cli/bin/paseo";
+  assert.equal(statSync(path.join(copy, cli)).ino, statSync(path.join(guest.release, cli)).ino);
+  assert.equal(readlinkSync(path.join(copy, "paseo")), cli);
+  // The daemon's own switch is as without the account.
+  assert.equal(host.current(), "new");
+  assert.equal(host.daemonPid(), String(process.pid), result.stdout);
+});
+
+test("a host with no folder for a second account hears nothing of it", (t) => {
+  const host = setup(t);
+  const result = host.run("nightly-check");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout + result.stderr, /second account|\.lock: /);
+  assert.equal(existsSync(host.options.env.FORK_GUEST_HOST), false);
+});
+
+test("a restart with nothing to switch hands the running build over, also after a start", (t) => {
+  for (const pid of [String(process.pid), "0"]) {
+    const host = setup(t, { waiting: "old" });
+    const guest = secondAccount(host, { has: ["older"] });
+    writeFileSync(path.join(host.home, "pid"), pid);
+    const result = host.run("now-restart");
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(guest.current(), "releases/old", result.stdout);
+  }
+});
+
+test("a build whose daemon does not answer is not handed over", (t) => {
+  for (const waiting of ["old", "new"]) {
+    const host = setup(t, { waiting });
+    const guest = secondAccount(host, { has: ["older"] });
+    // With nothing to switch the daemon that runs is looked at; a switch starts a new one.
+    if (waiting === "old") writeFileSync(path.join(host.home, "pid"), String(process.pid));
+    host.options.env.FORK_DAEMON_SERVING_SECONDS = "1";
+    for (const name of ["old", "new"]) {
+      writeExecutable(
+        path.join(host.root, "releases", name, "packages/cli/bin/paseo"),
+        `case "$*" in "daemon stop"*) echo 0 >"$HOME/pid" ;; "daemon status"*) exit 1 ;; esac`,
+      );
+    }
+    host.run("now-restart");
+    assert.equal(guest.current(), "releases/older");
+    assert.deepEqual(guest.builds(), ["older"]);
+  }
+});
+
+test("with another Node the second account keeps its build and is told what to run", (t) => {
+  const host = setup(t);
+  const guest = secondAccount(host, { node: "v0.0.1" });
+  const result = host.run("nightly-check");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(host.current(), "new");
+  assert.equal(guest.current(), "releases/old");
+  assert.deepEqual(guest.builds(), ["old", "older"]);
+  assert.match(result.stdout, /Node .* is v0\.0\.1; run: .*omen\.sh update/);
+});
+
+test("the first build there is left to omen.sh, which also makes what goes with it", (t) => {
+  const host = setup(t);
+  const guest = secondAccount(host, { has: [] });
+  const result = host.run("nightly-check");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(guest.current(), "");
+  assert.deepEqual(guest.builds(), []);
+  assert.doesNotMatch(result.stdout, /second account/);
+});
+
+test("the second account cannot hold the lock of the hand-over, and omen.sh can", async (t) => {
+  for (const [mode, moved] of [
+    // Readable by the account, who holds it: replaced. The owner's alone: somebody of the owner's.
+    [0o644, "releases/new"],
+    [0o600, "releases/old"],
+  ]) {
+    const host = setup(t);
+    const guest = secondAccount(host);
+    const lock = path.join(host.options.env.FORK_GUEST_HOST, ".lock");
+    writeFileSync(lock, "");
+    chmodSync(lock, mode);
+    const holder = spawn("bash", ["-c", 'exec 8<"$0"; flock 8; echo held; exec sleep 60', lock]);
+    t.after(() => holder.kill("SIGKILL"));
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    const result = host.run("nightly-check");
+    holder.kill("SIGKILL");
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(guest.current(), moved, result.stdout);
+    assert.equal(statSync(lock).mode & 0o777, 0o600);
+  }
+});
+
+test("a build the second account could write or leave through is refused, and the switch stands", (t) => {
+  const spoil = {
+    "a link check that fails": (release, host) => {
+      symlinkSync("../old", path.join(release, "out"));
+      writeExecutable(path.join(host.home, "bin/realpath"), "exit 1");
+    },
+    "a build put there earlier": (release, host) => {
+      const there = path.join(host.options.env.FORK_GUEST_HOST, "paseo/releases/new");
+      mkdirSync(there);
+      writeFileSync(path.join(there, "open"), "");
+      chmodSync(path.join(there, "open"), 0o666);
+    },
+    "an absolute link": (release) => symlinkSync("/etc/hostname", path.join(release, "abs")),
+    "a link that leads out": (release) => symlinkSync("../old", path.join(release, "out")),
+    "a file others may write": (release) =>
+      chmodSync(path.join(release, "packages/cli/package.json"), 0o666),
+    "a folder others may write": (release) => chmodSync(path.join(release, "packages"), 0o777),
+    "a file that runs as its owner": (release) =>
+      chmodSync(path.join(release, "packages/cli/bin/paseo"), 0o4755),
+    "a file others cannot read": (release) =>
+      chmodSync(path.join(release, "packages/cli/package.json"), 0o600),
+  };
+  for (const [what, change] of Object.entries(spoil)) {
+    const host = setup(t);
+    const guest = secondAccount(host);
+    change(guest.release, host);
+    const result = host.run("nightly-check");
+    assert.equal(result.status, 0, what + result.stdout + result.stderr);
+    assert.equal(host.current(), "new", what);
+    assert.equal(guest.current(), "releases/old", what);
+    // Neither the build nor what was copied of it stays where the account could reach it.
+    assert.deepEqual(guest.builds(), ["old", "older"], what);
+    assert.equal(result.stdout.match(/second account did not get the build/g)?.length, 1, what);
+  }
+});
+
+test("a half copy from an earlier try does not end up in the build", (t) => {
+  const host = setup(t);
+  const guest = secondAccount(host);
+  mkdirSync(path.join(guest.releases, ".part/build/half"), { recursive: true });
+  assert.equal(host.run("nightly-check").status, 0);
+  assert.equal(guest.current(), "releases/new");
+  assert.deepEqual(guest.builds(), ["new", "old"]);
+  assert.equal(existsSync(path.join(guest.releases, "new/half")), false);
+});
+
+test("builds stay while the second account's daemon may still run an older one, up to four", (t) => {
+  const four = ["oldest", "older2", "older", "old"];
+  // Its daemon started before `current` last moved, or after it.
+  for (const [age, has, current, builds] of [
+    [500, ["older", "old"], "releases/new", ["new", "old", "older"]],
+    [5, ["older", "old"], "releases/new", ["new", "old"]],
+    [500, four, "releases/old", [...four].sort()],
+    [5, four, "releases/new", ["new", "old"]],
+  ]) {
+    const host = setup(t);
+    const guest = secondAccount(host, { has });
+    guest.movedAgo(100);
+    writeFileSync(path.join(host.home, "supervisors"), `   ${age} Paseo Supervisor\n`);
+    const result = host.run("nightly-check");
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(guest.current(), current, result.stdout);
+    assert.deepEqual(guest.builds(), builds);
+  }
+});
+
+test("a rollback moves nothing for the second account, and neither does a restart after it", (t) => {
+  const host = setup(t);
+  const repo = path.join(host.root, "repo");
+  const git = (...args) => {
+    const identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    const done = spawnSync("git", ["-C", repo, ...identity, ...args], { encoding: "utf8" });
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout.trim();
+  };
+  mkdirSync(repo);
+  git("init", "--quiet");
+  const [first, second] = ["first", "second"].map((message) => {
+    git("commit", "--quiet", "--allow-empty", "-m", message);
+    return git("rev-parse", "HEAD");
+  });
+  // Builds carry their commit's name.
+  const releases = path.join(host.root, "releases");
+  renameSync(path.join(releases, "old"), path.join(releases, first));
+  renameSync(path.join(releases, "new"), path.join(releases, second));
+  pointAt(host, "current", first);
+  pointAt(host, "next", second);
+  const guest = secondAccount(host, { has: ["older"] });
+  assert.equal(host.run("nightly-check").status, 0);
+  assert.equal(guest.current(), `releases/${second}`);
+  for (const action of ["now-rollback", "now-restart"]) {
+    const result = host.run(action);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(host.current(), first);
+    assert.equal(guest.current(), `releases/${second}`, action);
+  }
+});
+
+const otherDisk = "/dev/shm";
+const hasOtherDisk = existsSync(otherDisk) && statSync(otherDisk).dev !== statSync(os.tmpdir()).dev;
+
+test("a folder on another disk gets a real copy", { skip: !hasOtherDisk }, (t) => {
+  const host = setup(t);
+  const far = mkdtempSync(path.join(otherDisk, "fork-remote-daemon-"));
+  t.after(() => rmSync(far, { recursive: true, force: true }));
+  host.options.env.FORK_GUEST_HOST = far;
+  const guest = secondAccount(host);
+  const result = host.run("nightly-check");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(guest.current(), "releases/new", result.stdout);
+  const cli = "releases/new/packages/cli/bin/paseo";
+  assert.equal(
+    readFileSync(path.join(far, "paseo", cli), "utf8"),
+    readFileSync(path.join(host.root, cli), "utf8"),
   );
 });

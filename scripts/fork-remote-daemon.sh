@@ -32,6 +32,12 @@
 # the commit, and node_modules is linked as above or, for a lockfile no build here has, unpacked too
 # (or moved in, when <modules> is the folder fork-modules.mjs put together).
 #
+# A host can have a walled second account that runs the same builds (the Omen, plan 13 of
+# homelab-config): /opt/agent-host/paseo/releases, made there once, the owner's and only readable
+# for the account. After a restart action whose daemon answers, the running build goes there, hard
+# linked, and /opt/agent-host/paseo/current moves to it; the account's own timer then moves its
+# daemon (fork-guest-switch.sh). Without that folder nothing happens.
+#
 # nightly on installs a systemd user timer (paseo-fork-nightly.timer) that, at 04:00 host time,
 # switches at once to a waiting build (next differs from current), also while agents work; it
 # replaces a switch that waits for a quiet moment. Nothing happens when no build waits or the host
@@ -170,6 +176,107 @@ UNIT
 
 daemon_pid() { systemctl --user show -p MainPID --value paseo.service; }
 
+# The version of the daemon that answers, "unknown" for one that asks for a password first;
+# nothing when none answers.
+answering_version() {
+  "$(running_cli)" daemon status --json 2>/dev/null |
+    node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const j=JSON.parse(s);if(j.localDaemon==="running"&&(j.daemonVersion||/^auth_/.test(j.connectedDaemon)))console.log(j.daemonVersion??"unknown")}catch{}})'
+}
+
+# The folder the walled second account takes its builds from, and that account. It writes nothing
+# there.
+guest="${FORK_GUEST_HOST:-/opt/agent-host}"
+guest_uid=1010
+
+# Hands the running build to that account. It runs in a subshell and checks every step itself:
+# whatever fails here ends only this, never the switch, and the daemon is left alone.
+hand_over() (
+  releases="$guest/paseo/releases"
+  [[ -d $releases ]] || exit 0
+  give_up() {
+    say "the second account did not get the build: $1"
+    exit 1
+  }
+  release="$(readlink -e "$root/current")" || give_up "there is no build in $root/current"
+  build="${release##*/}"
+  current="$guest/paseo/current"
+  # omen.sh of homelab-config fills the same folder under this lock, and makes `current` the first
+  # time, with what only it sets up beside it.
+  [[ -L $current ]] || exit 0
+  # Whoever can read a lock file can hold it, also the account, so only the owner may. A chmod would
+  # leave a holder that has the file open already.
+  lock="$guest/.lock"
+  [[ ! -e $lock || $(stat -c %a "$lock") == 600 ]] || rm -f "$lock" || give_up "could not replace $lock"
+  (umask 077 && : >>"$lock") && exec 9>>"$lock" && flock -w 5 9 || give_up "could not lock $lock"
+  old="$(readlink "$current" || true)"
+  old="${old##*/}"
+  [[ $old != "$build" ]] || exit 0
+  # A rollback moves nothing there: its chats may already be in the newer form.
+  if [[ -n $old ]] && git -C "$root/repo" merge-base --is-ancestor "$build" "$old" 2>/dev/null; then
+    say "the second account keeps $old, which is newer than $build"
+    exit 0
+  fi
+  # Native packages are built for one Node.
+  ours="$("/proc/$(daemon_pid)/exe" --version)" || give_up "could not ask the daemon's Node for its version"
+  theirs="$("$guest/bin/node" --version 2>/dev/null || true)"
+  [[ $ours == "$theirs" ]] ||
+    give_up "the daemon here runs Node $ours and $guest/bin/node is ${theirs:-missing}; run: ~/git/homelab-config/tools/security/agent-account/omen.sh update"
+
+  # A daemon there that started before `current` last moved runs a build older than the two kept
+  # here, and that must not go from under it. So nothing is deleted then, up to a limit: the account
+  # names its processes itself, and one that is never idle would else fill the disk.
+  behind=""
+  age="$(ps -U "$guest_uid" -o etimes=,args= |
+    awk '/Paseo Supervisor/ && $1 + 0 > max { max = $1 + 0 } END { if (max) print max }')"
+  if [[ -n $age ]] && (($(date +%s) - age - $(stat -c %Y "$current") <= 1)); then behind=1; fi
+  there=("$releases"/*)
+  [[ -z $behind || -d $releases/$build ]] || ((${#there[@]} < 4)) ||
+    give_up "its daemon still runs an older build and ${#there[@]} builds are kept for it"
+
+  part="$releases/.part"
+  rm -rf "$part" || give_up "could not remove the half copy $part"
+  copy="$releases/$build"
+  if [[ ! -d $copy ]]; then
+    # Made in a folder only the owner can enter, so the account reaches nothing before the checks.
+    # A refused copy goes again.
+    trap 'rm -rf "$part"' EXIT
+    mkdir -m 700 "$part" || give_up "could not make $part"
+    # The same files under a second name, so no chmod or chown in there, ever: it would change the
+    # build this daemon runs. Another disk: a real copy.
+    how=-al
+    [[ $(stat -c %d "$release") == "$(stat -c %d "$releases")" ]] || how=-a
+    cp "$how" "$release" "$part/build" && rm -rf "$part/build/.git" || give_up "could not copy $build"
+    copy="$part/build"
+  fi
+  # The account must not be able to change a file, run one as its owner, or follow a link out. A
+  # refused build goes, also one that was in place already: it is not the one `current` names.
+  copy="$(readlink -e "$copy")" || give_up "there is no copy of $build"
+  refuse() {
+    rm -rf "$releases/$build"
+    give_up "$1"
+  }
+  odd="$(find "$copy" \( -type l -lname '/*' -o ! -type l \( -perm /002 -o -type f -perm /6000 -o ! -perm -004 -o -type d ! -perm -005 \) \) -print -quit)" ||
+    refuse "could not check $copy"
+  [[ -z $odd ]] || refuse "refused, an absolute link or wrong rights: ${odd#"$copy"/}"
+  targets="$(find "$copy" -type l -print0 | xargs -0 -r realpath -m --)" ||
+    refuse "could not follow the links in $copy"
+  while IFS= read -r target; do
+    [[ -z $target || $target == "$copy"/* ]] || refuse "refused, a link leads out of the build, to $target"
+  done <<<"$targets"
+  [[ -d $releases/$build ]] || mv -T "$copy" "$releases/$build" || give_up "could not put $build in place"
+
+  # A new link renamed over the old one, so nobody ever finds it missing.
+  ln -sfn "releases/$build" "$current.new" && mv -T "$current.new" "$current" || give_up "could not move $current"
+  say "the second account has $build now"
+  [[ -z $behind ]] || { say "its daemon still runs an older build, so none is deleted there"; exit 0; }
+  for dir in "$releases"/*; do
+    case ${dir##*/} in
+      "$build" | "$old") ;;
+      *) rm -rf "$dir" || say "could not delete $dir" ;;
+    esac
+  done
+)
+
 # Set while the daemon is stopped by a switch and not yet started again, with the main pid it
 # stopped; the exit guard reads both.
 stopping=0
@@ -199,8 +306,7 @@ wait_until_serving() {
     fi
     [[ $after != "0" && $after != "$before" ]] || continue
     started="$after"
-    version="$("$(running_cli)" daemon status --json 2>/dev/null |
-      node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const j=JSON.parse(s);if(j.localDaemon==="running"&&(j.daemonVersion||/^auth_/.test(j.connectedDaemon)))console.log(j.daemonVersion??"unknown")}catch{}})')"
+    version="$(answering_version)"
     if [[ -n $version ]]; then
       if [[ -f $dropin ]]; then
         say "daemon running: version $version, pid $after, from $(readlink "$root/current")"
@@ -376,10 +482,12 @@ switch() {
         if [[ "$(daemon_pid)" == "0" ]]; then
           say "$(basename "$(readlink "$root/current")") is current but the daemon is stopped; starting it"
           systemctl --user start paseo.service
-          wait_until_serving 0
-          return
+          wait_until_serving 0 || return 1
+          hand_over || true
+          return 0
         fi
         say "already running $(basename "$(readlink "$root/current")"); nothing to switch"
+        [[ -z $(answering_version) ]] || hand_over || true
         return 0
       fi
       local stop_cli next current
@@ -393,7 +501,10 @@ switch() {
       link "$next" "$root/current"
       if [[ -n $current && $current != "$next" ]]; then link "$current" "$root/previous"; fi
       write_dropin
-      restart_daemon "$stop_cli" && return 0
+      if restart_daemon "$stop_cli"; then
+        hand_over || true
+        return 0
+      fi
       [[ -n $current && $current != "$next" ]] || return 1
       say "$(basename "$next") did not come up; rolling back to $(basename "$current")"
       # A build that runs and is only silent may just be slow: better than an older one that ends.
