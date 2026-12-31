@@ -1353,6 +1353,7 @@ test("email pictures: a reply, a long one, files, its ends, text 18, the wide wi
     await expect(card.getByText("crates-at-the-dock.png")).toBeAttached({ timeout: 30_000 });
     await shootEverywhere(page, "mail-15-pictures", "send-card-main");
     await card.getByTestId("send-card-more").click();
+    await card.getByText("packing-notes.md").scrollIntoViewIfNeeded();
     await page.waitForTimeout(700);
     await shoot(page, "mail-15-pictures-down-phone");
     await gone(picturesIn.id);
@@ -1406,12 +1407,13 @@ test("email: change it, send it, and the agent hears it", async ({ page }) => {
     await expect(card).toBeVisible();
     await card.getByTestId("send-card-edit-subject").click();
     await input.fill("Price list {add the month}");
-    await done.click();
-    await expect(card).toContainText("Let agent edit");
+    await expect(done).toContainText("Let agent edit");
     await shootEverywhere(page, "mail-9-note");
-    await card.getByTestId("send-card-edit-subject").click();
-    await input.fill("Price list for {the} month".replace("{the}", "this"));
     await done.click();
+    await expect(card).toHaveCount(0);
+
+    await askMail(agent.agentId, "Price list for this month");
+    await expect(card).toBeVisible();
     await mode("timeout");
     await page.waitForTimeout(1200);
     await card.getByTestId("send-card-main").click();

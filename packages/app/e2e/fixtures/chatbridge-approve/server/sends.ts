@@ -12,7 +12,7 @@ import {
   type Refusal,
   type SendCard,
 } from "../shared/approval";
-import { subjectOf } from "../shared/mail";
+import { EMAIL, subjectOf } from "../shared/mail";
 import { applyChanges, checkJob, checkMail, checkShows, newRecord, type SendRequest, type Stage } from "./ask";
 import {
   bindingDigest,
@@ -167,14 +167,13 @@ export class Sends {
 
       await this.orAsBefore(record, () => {
         for (const { message, at, file } of staged) message.attachments[at] = { ...file, later: true };
+        // Only what the agent brings: his own words are his, and the agent cannot change them.
+        if (record.platform === EMAIL) Object.values(values).forEach(checkShows);
         putIn(record, values);
         for (const message of keptOf(record)) {
           const heavy = tooMuchMail(record.platform, filesOf(message).map(({ size }) => size));
           if (heavy !== null) throw new Error(`${heavy}. Make them smaller and run the fill again`);
-          if (message.mail) {
-            if (!subjectOf(message.text)) throw new Error("the subject of an email is one line, so a blank in it takes no line break. Run the fill again");
-            checkShows(message.text);
-          }
+          if (message.mail && !subjectOf(message.text)) throw new Error("the subject of an email is one line, so a blank in it takes no line break. Run the fill again");
           message.parts = partCount(record.platform, message);
         }
         if (record.job) record.job.done = true;

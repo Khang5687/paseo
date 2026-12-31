@@ -46,14 +46,14 @@ export function checkJob(req: SendRequest): void {
   }
 }
 
-export const isPlainName = (name: string): boolean =>
-  name.length > 0 && name.length <= 200 && !/[/\p{C}\p{Zl}\p{Zp}]/u.test(name) && name !== "." && name !== "..";
-
 /**
  * Signs that an email would carry and the card cannot show: control signs, those that turn the reading direction, and
  * letters with no shape. The joiners in emoji and in some scripts are none of them.
  */
-const HIDDEN = /[\0-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/u;
+const HIDDEN = /[\0-\x08\x0b-\x1f\x7f-\x9f\ufff9-\ufffb\p{Cs}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}/u;
+
+export const isPlainName = (name: string): boolean =>
+  name.length > 0 && name.length <= 200 && !/[/\p{C}\p{Zl}\p{Zp}]/u.test(name) && !HIDDEN.test(name) && name !== "." && name !== "..";
 
 /** Throws when an agent wrote what the owner would not see. */
 export function checkShows(text: string): void {
