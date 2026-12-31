@@ -316,7 +316,12 @@ it("moves words, photo and file under what the other box held, with the cursor b
   const joined = 'ship it [Image #1]\n\nlook [Image #2] at @"/repo/side/src/b.ts" ';
   await expect.poll(() => shown("manager")).toBe(joined);
   // The parent works in another folder, so the files keep their place.
-  expect(draftOf(PARENT)).toEqual({ text: joined, holds: ["cat", "dog", "/repo/side/src/a.ts"] });
+  await expect
+    .poll(() => draftOf(PARENT))
+    .toEqual({
+      text: joined,
+      holds: ["cat", "dog", "/repo/side/src/a.ts"],
+    });
   await expect.poll(() => draftOf(CHILD)).toEqual(EMPTY);
   await expect.poll(() => shown("battery")).toBe("");
   await expect.poll(() => box("manager")!.contains(document.activeElement)).toBe(true);
@@ -344,8 +349,8 @@ it("Undo puts both boxes back", async () => {
   await act(async () => undo()!.click());
   await expect.poll(() => shown("battery")).toBe("look [Image #1]");
   await expect.poll(() => shown("manager")).toBe("ship it");
-  expect(draftOf(CHILD)).toEqual({ text: "look [Image #1]", holds: ["dog"] });
-  expect(draftOf(PARENT)).toEqual({ text: "ship it", holds: [] });
+  await expect.poll(() => draftOf(CHILD)).toEqual({ text: "look [Image #1]", holds: ["dog"] });
+  await expect.poll(() => draftOf(PARENT)).toEqual({ text: "ship it", holds: [] });
 });
 
 it("Undo leaves no second copy after the host took a copy of the photo", async () => {
@@ -354,13 +359,14 @@ it("Undo leaves no second copy after the host took a copy of the photo", async (
   await pressMove();
   await undoOffered();
   const key = buildDraftStoreKey(PARENT);
-  const [moved] = useDraftStore.getState().getDraftInput(key)!.attachments;
   // The subagent's copy on the host goes with the subagent's draft.
-  expect(moved).toEqual(picture("dog"));
+  await expect
+    .poll(() => useDraftStore.getState().getDraftInput(key)?.attachments)
+    .toEqual([picture("dog")]);
   seed(PARENT, "look [Image #1]", [onHost("dog")]);
   await act(async () => undo()!.click());
   await expect.poll(() => draftOf(PARENT)).toEqual(EMPTY);
-  expect(draftOf(CHILD)).toEqual({ text: "look [Image #1]", holds: ["dog"] });
+  await expect.poll(() => draftOf(CHILD)).toEqual({ text: "look [Image #1]", holds: ["dog"] });
 });
 
 const QUOTE: WorkspaceComposerAttachment = {
@@ -393,11 +399,11 @@ it("takes a quote to the other workspace, and back with Undo", async () => {
   await open(["battery"]);
   await pressMove();
   await expect.poll(() => quotesIn("main")).toEqual([QUOTE]);
-  expect(quotesIn("side")).toEqual([]);
+  await expect.poll(() => quotesIn("side")).toEqual([]);
   await undoOffered();
   await act(async () => undo()!.click());
-  expect(quotesIn("main")).toEqual([]);
-  expect(quotesIn("side")).toEqual([QUOTE]);
+  await expect.poll(() => quotesIn("main")).toEqual([]);
+  await expect.poll(() => quotesIn("side")).toEqual([QUOTE]);
 });
 
 it("leaves a quote where both boxes show it", async () => {
@@ -448,7 +454,7 @@ it("reaches a chat that is not on screen, and opens it", async () => {
   await open(["battery"]);
   await pressMove();
   await expect.poll(() => opened).toEqual(["manager"]);
-  expect(draftOf(PARENT)).toEqual({ text: "look", holds: [] });
+  await expect.poll(() => draftOf(PARENT)).toEqual({ text: "look", holds: [] });
   await undoOffered();
   await expect.poll(() => draftOf(CHILD)).toEqual(EMPTY);
 });
@@ -567,7 +573,7 @@ it("moves the words once for a double tap, before his last letter is in", async 
   expect(draftOf(PARENT)).toEqual(EMPTY);
   await act(async () => heard());
   await undoOffered();
-  expect(draftOf(PARENT).text).toBe("look");
+  await expect.poll(() => draftOf(PARENT).text).toBe("look");
   await expect.poll(() => draftOf(CHILD)).toEqual(EMPTY);
 });
 
