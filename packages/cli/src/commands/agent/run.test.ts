@@ -1,5 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DaemonConnectionError, DaemonRpcError } from "@getpaseo/client/internal/daemon-client";
+import { connectToDaemon } from "../../utils/client.js";
 import { resolveCallerAgentId as resolveRunCallerAgentId } from "../../utils/caller-agent.js";
 import {
   resolveExistingRunWorkspace,
@@ -9,6 +13,10 @@ import {
 } from "./run";
 
 const daemonTarget = { kind: "endpoint" as const, host: "example.test:12345" };
+
+vi.mock("../../utils/client.js", () => ({
+  connectToDaemon: vi.fn(),
+}));
 
 // Answers fetchAgent the way a daemon does: an unknown id is an error.
 function daemonWithAgents(...agentIds: string[]) {
@@ -189,5 +197,122 @@ describe("runRunCommand option validation", () => {
       { newWorkspace: "worktree", worktreeMode: "container" },
       /Unsupported worktree mode/,
     );
+  });
+});
+
+describe("ignored --cwd notice", () => {
+  const originalAgentId = process.env.PASEO_AGENT_ID;
+  const originalWorkspaceId = process.env.PASEO_WORKSPACE_ID;
+  const workspaceDir = realpathSync(mkdtempSync(join(tmpdir(), "paseo-run-cwd-workspace-")));
+  const otherDir = realpathSync(mkdtempSync(join(tmpdir(), "paseo-run-cwd-other-")));
+  const linkDir = join(otherDir, "link");
+  symlinkSync(workspaceDir, linkDir);
+
+  // The daemon puts an agent in its workspace's folder, whatever folder the request names.
+  const createAgent = vi.fn(async (_request: { cwd: string }) => ({
+    id: "agent-1",
+    status: "idle",
+    provider: "mock",
+    cwd: workspaceDir,
+    title: null,
+  }));
+  const waitForFinish = vi.fn(async () => ({ status: "idle", final: null, lastMessage: "{}" }));
+  const close = vi.fn(async () => undefined);
+  const stderr = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+  beforeEach(() => {
+    createAgent.mockClear();
+    waitForFinish.mockClear();
+    close.mockClear();
+    stderr.mockClear();
+    delete process.env.PASEO_AGENT_ID;
+    delete process.env.PASEO_WORKSPACE_ID;
+    vi.mocked(connectToDaemon).mockResolvedValue({
+      fetchAgent: vi.fn(async () => ({ agent: { id: "parent-agent" } })),
+      fetchWorkspaces: vi.fn(async () => ({
+        entries: [{ id: "workspace-1", workspaceDirectory: workspaceDir }],
+        pageInfo: { nextCursor: null },
+      })),
+      createWorkspace: vi.fn(async () => {
+        throw new Error("a run inside a workspace must not create another one");
+      }),
+      createAgent,
+      waitForFinish,
+      close,
+    } as never);
+  });
+
+  afterAll(() => {
+    stderr.mockRestore();
+    for (const dir of [workspaceDir, otherDir]) rmSync(dir, { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    if (originalAgentId !== undefined) process.env.PASEO_AGENT_ID = originalAgentId;
+    else delete process.env.PASEO_AGENT_ID;
+    if (originalWorkspaceId === undefined) {
+      delete process.env.PASEO_WORKSPACE_ID;
+    } else {
+      process.env.PASEO_WORKSPACE_ID = originalWorkspaceId;
+    }
+  });
+
+  function cwdNotices(): string[] {
+    return stderr.mock.calls
+      .map(([line]) => line)
+      .filter((line): line is string => typeof line === "string" && line.startsWith("--cwd "));
+  }
+
+  async function runWithCwd(options: Omit<AgentRunOptions, "daemonTarget" | "provider">) {
+    const result = await runRunCommand(
+      "do something",
+      { provider: "mock", daemonTarget, ...options },
+      {} as never,
+    );
+    return result.data;
+  }
+
+  it("says once when --cwd is another folder than the workspace", async () => {
+    const data = await runWithCwd({ workspace: "workspace-1", cwd: otherDir });
+
+    expect(data.cwd).toBe(workspaceDir);
+    expect(cwdNotices()).toEqual([
+      `--cwd ${otherDir} was not used: the agent runs in ${workspaceDir}, the folder of its workspace.`,
+    ]);
+  });
+
+  it("stays quiet when --cwd is the same folder, a trailing slash, or a link to it", async () => {
+    for (const cwd of [workspaceDir, `${workspaceDir}/`, linkDir]) {
+      stderr.mockClear();
+      await runWithCwd({ workspace: "workspace-1", cwd });
+      expect(cwdNotices()).toEqual([]);
+    }
+  });
+
+  it("stays quiet when no --cwd was given", async () => {
+    await runWithCwd({ workspace: "workspace-1" });
+
+    expect(cwdNotices()).toEqual([]);
+  });
+
+  it("says the same when an agent starts the run", async () => {
+    process.env.PASEO_AGENT_ID = "parent-agent";
+
+    await runWithCwd({ cwd: otherDir });
+
+    expect(cwdNotices()).toEqual([
+      `--cwd ${otherDir} was not used: the agent runs in ${workspaceDir}, the folder of its workspace.`,
+    ]);
+  });
+
+  it.each([
+    ["--detach", { detach: true }],
+    ["--output-schema", { outputSchema: '{"type":"object"}' }],
+  ] as const)("says the same for %s", async (_name, extra) => {
+    await runWithCwd({ workspace: "workspace-1", cwd: otherDir, ...extra });
+
+    expect(cwdNotices()).toEqual([
+      `--cwd ${otherDir} was not used: the agent runs in ${workspaceDir}, the folder of its workspace.`,
+    ]);
   });
 });
