@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   array,
@@ -14,6 +15,7 @@ import {
   uniqueArray,
 } from "fast-check";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { measureMainThreadWork } from "../../../test-utils/main-thread-work.js";
 import { createTempDirSync, removeTempDirSync } from "../../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { DaemonDatabase } from "../../database/index.js";
@@ -260,19 +262,35 @@ describe("MessageSearch", () => {
     expect(await hits("go")).toEqual(new Map([["short", ["assistant", later]]]));
   });
 
-  it("lets other work in between the steps of a search", async () => {
+  it("keeps the daemon's thread free while it looks through a long word list", async () => {
     const f = fixture();
     await chat(f, "a1", [entry({ type: "user_message", text: "fix the parser", messageId: "m1" })]);
     const search = await f.open();
-    let turns = 0;
-    let next = setImmediate(function count() {
-      turns += 1;
-      next = setImmediate(count);
-    });
-    const page = await search.search({ requestId: "r", query: "parser" });
-    clearImmediate(next);
-    expect(page.results).toHaveLength(1);
-    expect(turns).toBeGreaterThanOrEqual(2);
+    // The first search brings the index up to date.
+    await search.search({ requestId: "r", query: "parser" });
+    const index = new DatabaseSync(path.join(f.home, "search", "messages.db"));
+    index.exec(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200000) " +
+        "INSERT INTO message_search_words SELECT printf('parse%08d', i) FROM n",
+    );
+    index.close();
+    const { result, blockingMs } = await measureMainThreadWork("typo search", () =>
+      search.search({ requestId: "r", query: "praser" }),
+    );
+    expect(result.results.map((found) => found.agentId)).toEqual(["a1"]);
+    expect(blockingMs).toBeLessThan(50);
+  });
+
+  it("ends a search that is still running when it closes", async () => {
+    const f = fixture();
+    await chat(f, "a1", [entry({ type: "user_message", text: "fix the parser", messageId: "m1" })]);
+    const search = await f.open();
+    await search.search({ requestId: "r", query: "parser" });
+    const running = search.search({ requestId: "r", query: "parser" });
+    const ended = expect(running).rejects.toThrow("Search is not available on this host");
+    await nextTurn();
+    await search.close();
+    await ended;
   });
 
   it("filters archived and internal chats, and by author", async () => {

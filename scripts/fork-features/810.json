@@ -1,0 +1,9 @@
+{
+  "pr": 810,
+  "title": "perf(server): run the queries of a search over all chats on a thread of their own",
+  "tests": [
+    "packages/server/src/server/agent/message-search/internal/query.test.ts",
+    "packages/server/src/server/agent/message-search/internal/search-thread.test.ts",
+    "packages/server/src/server/agent/message-search/message-search.test.ts"
+  ]
+}
