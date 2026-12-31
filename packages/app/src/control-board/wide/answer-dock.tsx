@@ -8,6 +8,7 @@ import { permissionRequestTitle } from "@/agent-stream/permission-title";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { firstAndMore } from "@/needs-you/command-steps";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
+import { takePickBack } from "@/questions/answer-store";
 import { listPicksToTake } from "@/questions/take-picks";
 import { afterTyping } from "../answer-typing";
 import { BOARD } from "../board-colors";
@@ -17,7 +18,7 @@ import { ReadyPictureKey } from "../markup-pad";
 import { findSendFailure } from "../model";
 import { Lamp } from "../parts";
 import { setDock, useBoardPlace } from "../place-store";
-import { useAnswerText } from "../question-card";
+import { AnswerWords } from "../question-card";
 import type { ReadyChat } from "../ready";
 import { useLastReply } from "../ready-view";
 import { SendFailureNote } from "../send-failure-note";
@@ -409,11 +410,15 @@ function AnswerRow({
 }): ReactElement {
   const { t } = useTranslation();
   const { agentId, question } = ask.entry;
-  const words = useAnswerText(question, answerFor(serverId, agentId, question));
-  const handleChange = useCallback(
+  const answer = answerFor(serverId, agentId, question);
+  const openQuestion = useCallback(
     () => setDock({ chatKey, ask: ask.key, mode: "ask" }),
     [ask.key, chatKey],
   );
+  const handleChange = useCallback(() => {
+    takePickBack({ serverId, agentId, question });
+    openQuestion();
+  }, [agentId, openQuestion, question, serverId]);
   return (
     <View style={styles.answer} testID={`board-question-${question.id}-answered`}>
       <Lamp on tone="green" small />
@@ -421,10 +426,15 @@ function AnswerRow({
         <Text style={styles.answerTitle} numberOfLines={1}>
           {[question.label, stripMarkdownToText(question.title)].filter(Boolean).join("  ")}
         </Text>
-        <Text style={styles.answerWords} numberOfLines={2}>
-          {words}
-        </Text>
+        <AnswerWords question={question} answer={answer} lines={2} style={styles.answerWords} />
       </View>
+      {answer?.pick ? (
+        <TextKey
+          label={t("questions.addWords")}
+          onPress={openQuestion}
+          testID={`board-question-${question.id}-add-words`}
+        />
+      ) : null}
       <TextKey
         label={t("board.change")}
         onPress={handleChange}

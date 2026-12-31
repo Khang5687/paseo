@@ -13,11 +13,13 @@ import {
 } from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import { toKeptAnswer } from "@getpaseo/protocol/question-answer-line";
 import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { en } from "@/i18n/resources/en";
 import {
   answerAfterChange,
   answerInWords,
+  answerOnCard,
   buildAnswerMessage,
   buildCopyAnswersText,
   isQuestionAnswered,
@@ -51,7 +53,7 @@ const t = (
   return en.questions[`${name}_${form}` as const].replace("{{count}}", String(count));
 };
 
-it("rule: an answer I take back is not sent, on any of my devices, and my files stay on the card", () => {
+it("rule: what goes out is the pick while it is lit and my words, on any of my devices, and my files stay on the card", () => {
   const file = { id: "u1", fileName: "order.png", mimeType: "image/png", size: 3, path: "/u1" };
   const tap = oneof(
     constant({ does: "pick" as const }),
@@ -62,31 +64,42 @@ it("rule: an answer I take back is not sent, on any of my devices, and my files 
     property(array(tap, { minLength: 1, maxLength: 8 }), boolean(), (taps, withFile) => {
       const files = withFile ? [file] : [];
       let card: AgentQuestionAnswer = { pick: false, text: "", files, updatedAt: 0 };
-      let answer = "";
+      let isPicked = false;
+      let words = "";
+      /** The words he left when he took the pick back were an addition to it. */
+      let isLeftOver = false;
       for (const [index, did] of taps.entries()) {
         const before = card;
         const saved = { updatedAt: index + 1 };
         if (did.does === "types") {
-          card = { pick: false, text: did.text, files: card.files, ...saved };
-          answer = did.text;
+          card = { ...answerInWords(card, did.text), ...saved };
+          words = did.text;
+          isLeftOver = false;
         } else if (did.does === "pick") {
           card = { ...togglePick(card), ...saved };
-          answer = answer === "the pick" ? "" : "the pick";
+          isPicked = !isPicked;
+          isLeftOver = !isPicked && words !== "";
         } else {
           const cleared = answerAfterChange(card);
           if (cleared) card = { ...cleared, ...saved };
-          // Typed words stay, to be edited.
-          if (answer === "the pick") answer = "";
+          isLeftOver ||= isPicked && words !== "";
+          isPicked = false;
         }
         expect(card.files).toEqual(files);
         // This device against the host's older copy, and another device's older copy against it.
         for (const shown of [card, resolveAnswer(card, before), resolveAnswer(before, card)]) {
           const lines = buildAnswerMessage([question("Q1", "Shape", "square")], () => shown, true);
-          if (answer === "") {
+          expect(shown?.text).toBe(words);
+          if (!isPicked && (words === "" || isLeftOver)) {
             expect(lines).toBeNull();
             continue;
           }
-          expect(lines?.text).toContain(answer === "the pick" ? "square" : answer);
+          const sent = [
+            isPicked ? 'go with the agent\'s pick "square"' : null,
+            isPicked && words ? `, and in my own words: ${words}` : words,
+            withFile ? " [files: order.png]" : null,
+          ];
+          expect(lines?.text).toBe(`Q1 (Shape) ${sent.join("")}`);
           expect(lines?.files).toEqual(files);
         }
       }
@@ -198,7 +211,7 @@ describe("buildAnswerMessage", () => {
       expect(answerInWords(said, "round, not square").spoken).toBe(true);
       expect(answerInWords(said, "").spoken).toBeUndefined();
       expect(answerInWords(typed, "round").spoken).toBeUndefined();
-      expect(togglePick(said).spoken).toBeUndefined();
+      expect(togglePick(said).spoken).toBe(true);
     });
   });
 
@@ -270,11 +283,6 @@ describe("taking an answer back", () => {
 
   it("a lit pick tapped again is taken back; an unlit one is picked", () => {
     expect(isQuestionAnswered({ ...togglePick(picked), updatedAt: 2 })).toBe(false);
-    expect(togglePick({ pick: false, text: "round", updatedAt: 1 })).toEqual({
-      pick: true,
-      text: "",
-      files: [],
-    });
     expect(togglePick(undefined).pick).toBe(true);
   });
 
@@ -290,6 +298,20 @@ describe("taking an answer back", () => {
     // Another device still holds the old pick; the host now has the clear.
     expect(isQuestionAnswered(resolveAnswer(picked, cleared))).toBe(false);
   });
+});
+
+it("an answer with a pick and words comes back from the host as both", () => {
+  const [asked] = questions;
+  const both: AgentQuestionAnswer = { pick: true, text: "bigger on\nthe phone", updatedAt: 3 };
+  for (const goWithPick of [true, false]) {
+    const kept = toKeptAnswer(asked, both, goWithPick);
+    // An app from before sends the words of an answer without a pick.
+    expect(buildAnswerMessage([asked], () => kept, goWithPick)?.text).toBe(
+      buildAnswerMessage([asked], () => both, goWithPick)?.text,
+    );
+    expect(kept.pick).toBe(false);
+    expect(answerOnCard({ ...asked, answer: kept }, undefined, false)).toEqual(both);
+  }
 });
 
 describe("resolveAnswer", () => {

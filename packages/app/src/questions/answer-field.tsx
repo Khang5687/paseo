@@ -4,6 +4,7 @@ import { createControlGeometry } from "@/components/ui/control-geometry";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { focusedTextInput } from "@/components/ui/text-input/focused-input";
+import { isWeb } from "@/constants/platform";
 import { setCardFocus } from "./answer-store";
 
 /** Lines the box shows before it scrolls. */
@@ -22,7 +23,7 @@ export function AnswerField({
   onChangeText,
   onSubmit,
   trailing,
-  startsFocused = false,
+  startsFocused = "no",
   testID,
 }: {
   /** `answerKey` of the card, so its chat stays put while the cursor is here. */
@@ -37,8 +38,8 @@ export function AnswerField({
   onSubmit: () => void;
   /** Stands at the end of the field, inside it. */
   trailing?: ReactNode;
-  /** The cursor stands behind the words as soon as the field is there, unless he types elsewhere. */
-  startsFocused?: boolean;
+  /** The cursor stands behind the words as soon as the field is there; `if-free` unless he types elsewhere. */
+  startsFocused?: "no" | "if-free" | "always";
   testID: string;
 }): ReactElement {
   const handleFocus = useCallback(() => setCardFocus(cardKey, true), [cardKey]);
@@ -49,10 +50,17 @@ export function AnswerField({
   const startsFocusedRef = useRef(startsFocused);
   useEffect(() => {
     const input = inputRef.current;
-    if (!startsFocusedRef.current || !input || focusedTextInput()) return;
-    const end = input.getText().length;
-    input.focus();
-    input.setSelection({ start: end, end });
+    if (startsFocusedRef.current === "no" || !input) return;
+    if (startsFocusedRef.current === "if-free" && focusedTextInput()) return;
+    const focus = () => {
+      const end = input.getText().length;
+      input.focus();
+      input.setSelection({ start: end, end });
+    };
+    if (isWeb) return focus();
+    // Android gives a field that is not laid out yet the cursor, and no keyboard.
+    const frame = requestAnimationFrame(focus);
+    return () => cancelAnimationFrame(frame);
   }, []);
   return (
     <FormTextInput

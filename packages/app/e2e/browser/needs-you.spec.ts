@@ -83,7 +83,7 @@ async function answerAndSend(page: Page, { alpha, beta }: Seeded, tap: boolean) 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const copy = page.getByTestId("needs-you-copy");
   await (tap ? copy.tap() : copy.click());
-  await expect(copy).toContainText("Copied");
+  await expect(copy).toHaveAccessibleName("Copied");
   await page.screenshot({ path: test.info().outputPath("needs-you-copied.png") });
   // Each chat's own lines under its heading ("project › chat"); the skipped card is not in it,
   // and nothing was sent.

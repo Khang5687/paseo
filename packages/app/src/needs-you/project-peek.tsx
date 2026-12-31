@@ -11,6 +11,9 @@ import { resolveSendNowBehavior } from "@/composer/input/state";
 import { goesOutText } from "@/hosts/goes-out-text";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
+import { answerParts } from "@/questions/answer-message";
+import { answerKey } from "@/questions/answer-store";
+import { useAnswersInMessageBox } from "@/questions/in-message-box";
 import { questionHeading } from "@/questions/question-card";
 import { sendQuestionAnswers } from "@/questions/send-answers";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
@@ -44,11 +47,18 @@ function useProjectWaitingChats(hosts: readonly PeekProjectHost[]): NeedsYouChat
   );
 }
 
-function firstQuestion(chat: NeedsYouChat | undefined): PeekQuestionTarget | null {
-  const group = chat?.questionGroups[0];
-  const question = group?.questions[0];
-  if (!chat || !group || !question) return null;
-  return { chat, agentId: group.agentId, question };
+/** The first one whose answer does not stand in the chat's message box (`inMessageBox`). */
+function firstQuestion(
+  chat: NeedsYouChat,
+  inMessageBox: ReadonlySet<string>,
+): PeekQuestionTarget | null {
+  for (const { agentId, questions } of chat.questionGroups) {
+    const question = questions.find(
+      ({ id }) => !inMessageBox.has(answerKey(chat.serverId, agentId, id)),
+    );
+    if (question) return { chat, agentId, question };
+  }
+  return null;
 }
 
 /**
@@ -71,6 +81,7 @@ export function ProjectPeek({
 }): ReactElement | null {
   const { t } = useTranslation();
   const chats = useProjectWaitingChats(hosts);
+  const inMessageBox = useAnswersInMessageBox();
   const [sentText, setSentText] = useState<string | null>(null);
   const [heldChat, setHeldChat] = useState<NeedsYouChat | null>(null);
   const chat = heldChat ?? chats[0];
@@ -96,7 +107,7 @@ export function ProjectPeek({
     );
   }
   if (!chat) return null;
-  const target = firstQuestion(chat);
+  const target = firstQuestion(chat, inMessageBox);
   return (
     <View style={styles.container} testID={testID}>
       <Text style={styles.heading} numberOfLines={1}>
@@ -184,7 +195,7 @@ function PeekQuestion({
   const pickText = question.pick ? stripMarkdownToText(question.pick).trim() : null;
 
   const send = useCallback(
-    (answer: Omit<AgentQuestionAnswer, "updatedAt">, shown: string) => {
+    (answer: Omit<AgentQuestionAnswer, "updatedAt">) => {
       recordTap("needs_you_answer");
       setSending(true);
       onSending();
@@ -197,7 +208,11 @@ function PeekQuestion({
         activeTurnBehavior: resolveSendNowBehavior(settings),
       })
         .then((outcome) => {
-          if (outcome === "sent") onSent(t("needsYou.peek.sent", { answer: shown }));
+          if (outcome === "sent") {
+            const shown = answerParts(question, answer, t);
+            const lines = [shown.answer, shown.added].filter(Boolean).join("\n");
+            onSent(t("needsYou.peek.sent", { answer: lines }));
+          }
           if (outcome === "waiting") onSent(goesOutText(t, chat.serverId));
           return outcome;
         })
@@ -207,12 +222,8 @@ function PeekQuestion({
     [agentId, chat.serverId, chat.title, onSending, onSent, question, settings, t, toast],
   );
   const handlePick = useCallback(
-    () =>
-      send(
-        { pick: true, text: "", files: [] },
-        pickText ? t("questions.agentPick", { pick: pickText }) : t("questions.yes"),
-      ),
-    [pickText, send, t],
+    () => send({ pick: true, text: typedRef.current.trim(), files: [] }),
+    [send],
   );
   const handleChangeText = useCallback((text: string) => {
     typedRef.current = text;
@@ -220,7 +231,7 @@ function PeekQuestion({
   }, []);
   const handleSendText = useCallback(() => {
     const text = typedRef.current.trim();
-    if (text) send({ pick: false, text, files: [] }, text);
+    if (text) send({ pick: false, text, files: [] });
   }, [send]);
 
   return (

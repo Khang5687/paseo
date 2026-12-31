@@ -1,7 +1,7 @@
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { expect, test, type Page } from "../support/fixtures";
 import { primeAdditionalPage } from "../support/helpers/archive-tab";
-import { composerLocator } from "../support/helpers/composer";
+import { composerLocator, expectComposerText } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { waitForSettledRow } from "../support/helpers/sheet-layout";
 
@@ -37,6 +37,11 @@ const EXPECTED_COPY = [
 function hostAnswer(snapshot: unknown, questionId: string) {
   const asked = (snapshot as Pick<AgentSnapshotPayload, "openQuestions">).openQuestions;
   return asked?.find((question) => question.id === questionId)?.answer;
+}
+
+function openLabels(snapshot: unknown) {
+  const asked = (snapshot as Pick<AgentSnapshotPayload, "openQuestions">).openQuestions;
+  return asked?.map((question) => question.id).join();
 }
 
 function readClipboard(page: Page): Promise<string> {
@@ -145,7 +150,7 @@ test.describe("phone width", () => {
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
       const copy = page.getByTestId("open-questions-copy");
       await copy.tap();
-      await expect(copy).toHaveText("Copied");
+      await expect(copy).toHaveAccessibleName("Copied");
       await page.screenshot({ path: test.info().outputPath("questions-copy-phone.png") });
       await expect.poll(() => readClipboard(page)).toBe(EXPECTED_COPY);
 
@@ -200,6 +205,63 @@ test.describe("phone width, All picks", () => {
       const sent = page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" });
       await expect(sent).toContainText("Q101 (Needs you icon) go with the agent's pick \"top of");
       await expect(sent).toContainText("Q104 (Sidebar order) round chips first");
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+});
+
+test.describe("phone width, more room for an answer", () => {
+  test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
+
+  test("a pick with his words goes to the message box, takes a line under it, and is sent once", async ({
+    page,
+  }) => {
+    const workspace = await seedQuestions("open-questions-to-box-");
+    try {
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("open-questions-pill");
+      await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
+      await tapQuestionsPill(page);
+
+      await page.getByTestId("open-question-Q100-pick").tap();
+      await page.getByTestId("open-question-Q100-add-words").tap();
+      const words = page.getByTestId("open-question-Q100-text");
+      await expect(words).toBeFocused();
+      await words.fill("bigger on the phone");
+      await words.press("Enter");
+      await expect(page.getByTestId("open-question-Q100-answered")).toContainText(
+        "You added: bigger on the phone",
+      );
+      await page.screenshot({ path: test.info().outputPath("pick-and-words.png") });
+
+      await page.getByTestId("open-questions-to-box").tap();
+      const box = composerLocator(page);
+      const line =
+        'Q100 (Strip icons) go with the agent\'s pick "square icons with the project letter", and in my own words: bigger on the phone';
+      await expectComposerText(page, `${line}\n\n`);
+      await expect(box).toBeFocused();
+      await expect(pill).toContainText("2 open questions");
+      await page.screenshot({ path: test.info().outputPath("in-message-box.png") });
+
+      await tapQuestionsPill(page);
+      await expect(page.getByTestId("open-question-Q100-in-box")).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath("moved-card.png") });
+      await page.getByTestId("open-question-Q100-show-box").tap();
+      await expect(box).toBeFocused();
+      await page.keyboard.type("Why is the strip slow?");
+      await page.getByRole("button", { name: "Send message" }).tap();
+
+      const sent = page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" });
+      await expect(sent).toHaveCount(1);
+      await expect(sent).toContainText("in my own words: bigger on the phone");
+      await expect(sent).toContainText("Why is the strip slow?");
+      await workspace.client.waitForAgentUpsert(
+        workspace.agentId,
+        (snapshot) => openLabels(snapshot) === "Q101,Q104",
+        30_000,
+      );
+      await expect(pill).toContainText("2 open questions");
     } finally {
       await workspace.cleanup();
     }
@@ -297,14 +359,14 @@ test("Copy answers copies what Send would send and leaves every question open", 
     await page.screenshot({ path: test.info().outputPath("questions-copy-desktop.png") });
 
     await copy.click();
-    await expect(copy).toHaveText("Copied");
+    await expect(copy).toHaveAccessibleName("Copied");
     await page.screenshot({ path: test.info().outputPath("questions-copy-desktop-after.png") });
     await expect.poll(() => readClipboard(page)).toBe(EXPECTED_COPY);
     await expect(page.getByTestId("open-questions-summary")).toHaveText(
       "2 of 3 answered · 1 stay open",
     );
     await expect(page.getByTestId("user-message").filter({ hasText: "Q100" })).toHaveCount(0);
-    await expect(copy).toHaveText("Copy answers", { timeout: 5_000 });
+    await expect(copy).toHaveAccessibleName("Copy answers", { timeout: 5_000 });
 
     // Pasted right behind other words they still get lines of their own, and answer their questions.
     await page.keyboard.press("Escape");
@@ -317,10 +379,7 @@ test("Copy answers copies what Send would send and leaves every question open", 
     await expect(page.getByTestId("open-questions-pill")).toHaveText(/1 open question/);
     await workspace.client.waitForAgentUpsert(
       workspace.agentId,
-      (snapshot) =>
-        (snapshot as Pick<AgentSnapshotPayload, "openQuestions">).openQuestions
-          ?.map((question) => question.id)
-          .join() === "Q101",
+      (snapshot) => openLabels(snapshot) === "Q101",
       30_000,
     );
   } finally {

@@ -102,7 +102,9 @@ Copy answers, left of Send, copies those lines without sending: each chat's line
 
 Half answers are the questions bar's: they save as you type and reach every device. A pick or
 finished words on the phone count on the desktop page too; words you left half-typed show there as
-a draft that Send skips ([docs/questions.md](questions.md#the-questions-bar)).
+a draft that Send skips ([docs/questions.md](questions.md#the-questions-bar)). A question whose
+answer stands in its chat's message box is one line with Show here, and Send leaves it to the box
+([docs/questions.md](questions.md#to-message-box)).
 
 Permission boxes answer on their own buttons, at once, as in the chat.
 
@@ -143,8 +145,8 @@ that nothing waits. The watch column leaves it out.
 A project with a waiting chat answers from the strip without leaving the open chat. On the
 desktop, rest the pointer on its rail icon: a hover card replaces the name tooltip. On the phone,
 hold its chip: the chip's sheet shows the peek above its menu rows. The peek shows the project's
-oldest waiting chat and its first question, with the pick as one button that sends at once, a
-field for your own words with Send, Open chat, and "N more waiting" to this page
+oldest waiting chat and its first question, with the pick as one button that sends at once, with
+the words you typed behind it, a field for your own words with Send, Open chat, and "N more waiting" to this page
 (`packages/app/src/needs-you/project-peek.tsx`). A chat waiting on a permission box shows the box;
 one that asks only in prose says to open the chat.
 

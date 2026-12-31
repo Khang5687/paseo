@@ -33,6 +33,7 @@ export interface MountedComposerInput {
   /** On screen and able to take the keyboard: `focus` needs nothing revealed first. */
   isRevealed(): boolean;
   focus(options?: ComposerFocusOptions): Promise<void>;
+  markSpoken(): void;
 }
 
 /**
@@ -44,6 +45,8 @@ export interface MountedComposerInput {
 export interface AgentComposer extends ComposerModel {
   /** The mounted composer plugs in cursor-aware prompt commands for as long as it is mounted. */
   attachInput(input: MountedComposerInput): () => void;
+  /** Some of the prompt came from a microphone, so the message says so. Needs the input mounted. */
+  markSpoken(): void;
 }
 
 interface AgentComposerDeps {
@@ -303,6 +306,9 @@ export function createAgentComposer(
         const current = useDraftStore.getState().getDraftInput(draftKey)?.text ?? "";
         useDraftStore.getState().replaceDraftText({ draftKey, text: current + text });
       }
+    },
+    markSpoken() {
+      mounted?.markSpoken();
     },
     focus(options) {
       const agent = readAgent();

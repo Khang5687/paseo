@@ -23,10 +23,13 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { i18n as testI18n, loadLocale } from "@/i18n/i18next";
 import { LANGUAGE_OPTIONS, type SupportedLocale } from "@/i18n/locales";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { spoken } from "@/test-utils/spoken-dictation";
 import { buildAnswerMessage } from "./answer-message";
 import { useQuestionAnswerStore } from "./answer-store";
+import { showMessageBox } from "./message-box";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
 
 // Load translations so the buttons carry their real names.
@@ -67,6 +70,7 @@ vi.mock("@/runtime/host-runtime", () => ({
 
 // A card only shows and saves answers. What sends them loads the whole composer.
 vi.mock("@/questions/send-answers", () => ({ sendQuestionAnswers: vi.fn() }));
+vi.mock("@/questions/message-box", () => ({ showMessageBox: vi.fn() }));
 vi.mock("@/composer/input/state", () => ({ resolveSendNowBehavior: vi.fn() }));
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@/contexts/toast-context", () => ({ useToast: () => toast }));
@@ -132,6 +136,7 @@ function open(question: Partial<AgentOpenQuestion> = {}) {
   act(() => root.render(null));
   act(() => {
     useQuestionAnswerStore.setState({ answers: {}, typing: {}, focusedCard: null });
+    useDraftStore.setState({ drafts: {} });
     useSessionStore.getState().initializeSession(serverId, null);
     useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
     root.render(<Cards />);
@@ -253,6 +258,84 @@ describe("a question card that leaves the screen", () => {
   });
 });
 
+describe("the agent's pick with his own words", () => {
+  const PICK_AND_WORDS =
+    'Q1 (Theme) go with the agent\'s pick "dark blue", and in my own words: bigger on the phone';
+  const openWithSend = () => {
+    open();
+    act(() =>
+      root.render(
+        <>
+          <SendLine />
+          <Cards />
+        </>,
+      ),
+    );
+  };
+
+  it("Add words keeps the pick, takes the cursor to the words, and folds to both", () => {
+    openWithSend();
+    tap("open-question-Q1-pick");
+    tap("open-question-Q1-add-words");
+    expect(document.activeElement).toBe(field());
+    type("bigger on the phone");
+    expect(find("send")?.textContent).toBe(PICK_AND_WORDS);
+    pressEnter();
+    const folded = find("open-question-Q1-answered")?.textContent;
+    expect(folded).toContain("Agent's pick: dark blue");
+    expect(folded).toContain("You added: bigger on the phone");
+    expect(find("send")?.textContent).toBe(PICK_AND_WORDS);
+  });
+
+  it("the pick taken after the words keeps them", () => {
+    openWithSend();
+    type("bigger on the phone");
+    tap("open-question-Q1-pick");
+    expect(find("send")?.textContent).toBe(PICK_AND_WORDS);
+  });
+
+  it("Enter with nothing added folds the card with the pick alone", () => {
+    openWithSend();
+    tap("open-question-Q1-pick");
+    tap("open-question-Q1-add-words");
+    pressEnter();
+    expect(find("open-question-Q1-answered")).not.toBeNull();
+    expect(find("send")?.textContent).toBe('Q1 (Theme) go with the agent\'s pick "dark blue"');
+  });
+
+  it("Change leaves only his words, and there is no Add words without a pick", () => {
+    openWithSend();
+    type("bigger on the phone");
+    tap("open-question-Q1-pick");
+    tap("open-question-Q1-change");
+    expect(field()?.value).toBe("bigger on the phone");
+    expect(find("send")?.textContent).toBe("Q1 (Theme) bigger on the phone");
+    pressEnter();
+    expect(find("open-question-Q1-add-words")).toBeNull();
+  });
+});
+
+describe("an answer that stands in the message box", () => {
+  const write = (text: string) =>
+    act(() =>
+      useDraftStore
+        .getState()
+        .replaceDraftText({ draftKey: buildDraftStoreKey({ serverId, agentId }), text }),
+    );
+
+  it("makes the card one line with a way there, until he deletes it there", () => {
+    open();
+    type("round");
+    write("Q1 (Theme) round\n\nand make it fast");
+    expect(find("open-question-Q1-in-box")?.textContent).toContain("Theme · In your message box");
+    expect(field()).toBeNull();
+    tap("open-question-Q1-show-box");
+    expect(showMessageBox).toHaveBeenCalledWith(serverId, agentId);
+    write("and make it fast");
+    expect(field()?.value).toBe("round");
+  });
+});
+
 describe("speaking an answer", () => {
   const spokenKey = `question:${serverId}:${agentId}:Q1`;
   const named = (name: string) => {
@@ -316,14 +399,14 @@ describe("speaking an answer", () => {
     expect(saved()?.spoken).toBeUndefined();
   });
 
-  it("keeps the card open under a recording when the pick is taken, and the words win", async () => {
+  it("keeps the card open under a recording when the pick is taken, and adds the words to it", async () => {
     open();
     await startTalking();
     tap("open-question-Q1-pick");
     expect(find("open-question-Q1-answered")).toBeNull();
-    await stopTalking("no, light");
-    expect(field()?.value).toBe("no, light");
-    expect(saved()?.pick).toBe(false);
+    await stopTalking("but light");
+    expect(field()?.value).toBe("but light");
+    expect(saved()?.pick).toBe(true);
   });
 
   it("still has a failed recording when the card comes back, and Retry gives the words", async () => {
@@ -389,24 +472,28 @@ describe("a question card during an upload", () => {
     }
     class Step implements Command<Model, null> {
       constructor(
-        readonly kind: "type" | "enter" | "pick" | "change" | "attach" | "uploaded",
+        readonly kind: "type" | "enter" | "pick" | "add" | "change" | "attach" | "uploaded",
         readonly text: string,
       ) {}
       check(model: Model) {
         if (this.kind === "uploaded") return model.uploading > 0;
-        if (this.kind === "enter") return !model.folded && model.text !== "";
+        if (this.kind === "enter") return !model.folded && (model.pick || model.text !== "");
+        if (this.kind === "add") return model.folded && model.pick;
         return this.kind === "change" ? model.folded : !model.folded;
       }
       run(model: Model) {
         if (this.kind === "type") {
           type(this.text);
-          Object.assign(model, { text: this.text, pick: false });
+          model.text = this.text;
         } else if (this.kind === "enter") {
           pressEnter();
           model.folded = true;
         } else if (this.kind === "pick") {
           tap("open-question-Q1-pick");
-          Object.assign(model, { text: "", pick: true, folded: true });
+          Object.assign(model, { pick: !model.pick, folded: !model.pick });
+        } else if (this.kind === "add") {
+          tap("open-question-Q1-add-words");
+          model.folded = false;
         } else if (this.kind === "change") {
           tap("open-question-Q1-change");
           Object.assign(model, { pick: false, folded: false });
@@ -435,7 +522,7 @@ describe("a question card during an upload", () => {
     }
     const step = tuple(
       constantFrom(
-        ...(["type", "enter", "pick", "change"] as const),
+        ...(["type", "enter", "pick", "add", "change"] as const),
         ...(["attach", "attach", "uploaded", "uploaded", "uploaded"] as const),
       ),
       words,

@@ -12,7 +12,12 @@ import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { describeSendError } from "@/composer/submit";
 import { isNative } from "@/constants/platform";
 import { getAppSettings } from "@/hooks/use-settings";
-import { clearQuestionAnswers, pushAnswersBeforeSend } from "@/questions/answer-store";
+import {
+  clearQuestionAnswers,
+  emptyQuestionAnswers,
+  findQuestionsAnsweredIn,
+  pushAnswersBeforeSend,
+} from "@/questions/answer-store";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { flushDraftPersistStorage } from "@/stores/draft-store";
@@ -270,6 +275,7 @@ async function settleAlone(
     if (result === "cancelled") return;
     useOutboxStore.getState().remove(id);
     if (questionIds) clearQuestionAnswers({ serverId, agentId, questionIds });
+    else emptyAnswersInMessage(entry);
   } catch (error) {
     createMessageSubmissionWriter(serverId).reject(agentId, id);
     box?.onReturned(error);
@@ -340,7 +346,14 @@ export async function sendThroughOutbox(
     return "returned";
   }
   useOutboxStore.getState().remove(entry.id);
+  if (!entry.questionIds) emptyAnswersInMessage(entry);
   return result;
+}
+
+/** The host has the answers he sent from the message box, so their cards offer them no more. */
+function emptyAnswersInMessage({ serverId, agentId, text }: OutboxEntry): void {
+  const questionIds = findQuestionsAnsweredIn({ serverId, agentId }, text);
+  emptyQuestionAnswers({ serverId, agentId, questionIds });
 }
 
 /** Takes a message back. Does nothing once it left this device, for the host may have it. */

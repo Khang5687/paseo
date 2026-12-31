@@ -67,6 +67,12 @@ export function buildDraftStoreKey(input: {
   return `agent:${serverId}:${input.agentId.trim()}`;
 }
 
+/** The chat whose message box a draft key names, or null for any other draft. */
+export function parseChatDraftKey(draftKey: string): { serverId: string; agentId: string } | null {
+  const [, serverId, agentId] = /^agent:(.+):([^:]+)$/.exec(draftKey) ?? [];
+  return serverId && agentId ? { serverId, agentId } : null;
+}
+
 /** The composer draft a workspace tab owns, or null for tabs without a composer. */
 export function buildTabDraftStoreKey(input: {
   serverId: string;

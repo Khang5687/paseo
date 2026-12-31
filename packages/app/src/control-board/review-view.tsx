@@ -3,11 +3,12 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
+import { takePickBack } from "@/questions/answer-store";
 import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
-import { useAnswerText } from "./question-card";
+import { AnswerWords } from "./question-card";
 import { focusBoardChat, setBoardView, setDock } from "./place-store";
 import { listReadyChats } from "./ready";
 import { setReplying, takeOutBoardReply, type BoardReply } from "./reply-store";
@@ -32,9 +33,14 @@ function AnswerLine({
 }): ReactElement {
   const { t } = useTranslation();
   const handleChange = useCallback(() => {
+    takePickBack({
+      serverId: group.serverId,
+      agentId: entry.agentId,
+      question: entry.question,
+    });
     focusBoardChat(group.key);
     setDock({ chatKey: group.key, ask: entry.key, mode: "ask" });
-  }, [entry.key, group.key]);
+  }, [entry.agentId, entry.key, entry.question, group.key, group.serverId]);
   const handleTakeOut = useCallback(
     () =>
       takeOutAnswer({
@@ -45,7 +51,6 @@ function AnswerLine({
     [entry.agentId, entry.question.id, group.serverId],
   );
   const label = entry.question.label ?? "";
-  const words = useAnswerText(entry.question, entry.answer);
   const testId = `board-review-${label || entry.question.id}`;
   return (
     <View style={styles.line} testID={testId}>
@@ -55,9 +60,12 @@ function AnswerLine({
           {label ? <Text style={styles.label}>{`${label}  `}</Text> : null}
           {stripMarkdownToText(entry.question.title)}
         </Text>
-        <Text style={styles.answer} numberOfLines={3}>
-          {words}
-        </Text>
+        <AnswerWords
+          question={entry.question}
+          answer={entry.answer}
+          lines={3}
+          style={styles.answer}
+        />
       </View>
       <View style={styles.lineKeys}>
         <Key

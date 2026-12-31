@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
@@ -24,12 +23,15 @@ import { AnswerFileList, AttachFilesButton } from "./answer-files";
 import {
   answerAfterChange,
   answerInWords,
+  answerParts,
   isQuestionAnswered,
   togglePick,
   type AnswerDraft,
 } from "./answer-message";
 import { ANSWERED_CARD_DATASET, OPEN_CARD_DATASET } from "./card-marks";
 import { moveOnFromAnswer } from "./move-on";
+import { useAnswersInMessageBox } from "./in-message-box";
+import { showMessageBox } from "./message-box";
 import {
   answerKey,
   changeAnswerFiles,
@@ -44,6 +46,8 @@ const successIconMapping = (theme: Theme) => ({ color: theme.colors.statusSucces
 
 const EMPTY_QUESTIONS: readonly AgentOpenQuestion[] = [];
 const EMPTY_FILES: AgentQuestionAnswerFile[] = [];
+// Two buttons beside less than this cut the pick off on a phone, so they go under it.
+const FOLDED_ANSWER_MIN_WIDTH = 220;
 
 /** An agent's open ❓ questions, with the answer each card shows: this device's or the host's. */
 export function useOpenQuestionAnswers(serverId: string, agentId: string) {
@@ -75,20 +79,11 @@ export function questionHeading(question: Pick<AgentOpenQuestion, "label" | "tit
   return question.label ? `${question.label} · ${title}` : title;
 }
 
-function foldedAnswerText(
-  question: AgentOpenQuestion,
-  answer: AgentQuestionAnswer | undefined,
-  t: TFunction,
-): string {
-  if (!answer?.pick) return answer?.text ?? "";
-  if (!question.pick) return t("questions.yes");
-  return t("questions.agentPick", { pick: stripMarkdownToText(question.pick).trim() });
-}
-
 /**
- * One open ❓ question as a card: "Go with pick", your own words, and files. An answered card
- * folds to a green line with Change. Answers save as you go and reach every device; words nobody
- * finished (no Enter, no Send) show there as a draft, with "Use it".
+ * One open ❓ question as a card: "Go with pick", your own words or both, and files. An answered
+ * card folds to a green line with Change, and Add words when it is a pick. Answers save as you go
+ * and reach every device; words nobody finished (no Enter, no Send) show there as a draft, with
+ * "Use it".
  */
 export function QuestionCard({
   serverId,
@@ -107,6 +102,7 @@ export function QuestionCard({
   // A card opens folded when it is answered. One that is open stays open when the answer comes
   // from another device (its pick lights up); Enter, "Go with pick" or All picks here folds it.
   const [editing, setEditing] = useState(!answered);
+  const [addsWords, setAddsWords] = useState(false);
   // He sees his recording on the card, whatever the answer became meanwhile.
   const spokenKey = spokenAnswerKey({ serverId, agentId, questionId: question.id });
   const isSpeaking = useStore(
@@ -142,7 +138,7 @@ export function QuestionCard({
   );
   // The field is uncontrolled; it is rebuilt only when the answer changes on another device,
   // never for this device's own typing, which would drop the caret.
-  const fieldText = answer && !answer.pick ? answer.text : "";
+  const fieldText = answer?.text ?? "";
   const typedRef = useRef(fieldText);
   const [fieldKey, setFieldKey] = useState(0);
   useEffect(() => {
@@ -151,13 +147,21 @@ export function QuestionCard({
     setFieldKey((key) => key + 1);
   }, [fieldText]);
   const cardRef = useRef<View>(null);
+  // Without the pick, the words he added count as words he is typing here.
+  const savePick = useCallback(
+    (next: AnswerDraft) => {
+      typedHereRef.current ||= next.draft === true;
+      save(next, next.draft);
+    },
+    [save],
+  );
   // A lit pick tapped again is taken back and the card stays open.
   const handleGoWithPick = useCallback(() => {
     const next = togglePick(answer);
-    save(next);
+    savePick(next);
     if (next.pick) moveOnFromAnswer(cardRef.current);
     setEditing(!next.pick);
-  }, [answer, save]);
+  }, [answer, savePick]);
   const handleChangeText = useCallback(
     (text: string) => {
       typedRef.current = text;
@@ -175,18 +179,23 @@ export function QuestionCard({
   }, []);
   // Enter, or "Use it" on a draft: the words are the answer now, on every device.
   const handleFinishText = useCallback(() => {
-    const text = answer?.pick ? "" : (answer?.text ?? "");
-    if (!text.trim()) return;
+    const text = answer?.text ?? "";
+    if (!text.trim() && !answer?.pick) return;
     save(answerInWords(answer, text));
     moveOnFromAnswer(cardRef.current);
     setEditing(false);
   }, [answer, save]);
-  // Change takes a pick back (the card opens fresh); typed words stay to be edited.
+  // Change takes a pick back; typed words stay to be edited.
   const handleChange = useCallback(() => {
     const next = answerAfterChange(answer);
-    if (next) save(next);
+    if (next) savePick(next);
+    setAddsWords(false);
     setEditing(true);
-  }, [answer, save]);
+  }, [answer, savePick]);
+  const handleAddWords = useCallback(() => {
+    setAddsWords(true);
+    setEditing(true);
+  }, []);
   const changeFiles = useCallback(
     (change: (current: readonly AgentQuestionAnswerFile[]) => AgentQuestionAnswerFile[]) =>
       changeAnswerFiles({ serverId, agentId, questionId: question.id, change }),
@@ -201,24 +210,20 @@ export function QuestionCard({
     [changeFiles],
   );
   const heading = questionHeading(question);
+  const isInMessageBox = useAnswersInMessageBox().has(cardKey);
+
+  if (isInMessageBox) {
+    return <MovedCard serverId={serverId} agentId={agentId} question={question} />;
+  }
 
   if (answered && !editing && !isSpeaking) {
     return (
-      <View style={styles.folded} testID={`open-question-${question.id}-answered`}>
-        <ThemedCheck size={14} uniProps={successIconMapping} />
-        <Text style={styles.foldedText} numberOfLines={3}>
-          {`${heading} · ${foldedAnswerText(question, answer, t)}`}
-        </Text>
-        <Button
-          variant="ghost"
-          size="sm"
-          onPress={handleChange}
-          accessibilityLabel={`${t("questions.change")}: ${heading}`}
-          testID={`open-question-${question.id}-change`}
-        >
-          {t("questions.change")}
-        </Button>
-      </View>
+      <FoldedCard
+        question={question}
+        answer={answer}
+        onAddWords={handleAddWords}
+        onChange={handleChange}
+      />
     );
   }
 
@@ -265,32 +270,135 @@ export function QuestionCard({
         question={question}
         isSpeaking={isSpeaking}
         onSpoken={handleSpoken}
+        opensToType={addsWords}
         cardKey={cardKey}
         text={fieldText}
         resetKey={String(fieldKey)}
         onChangeText={handleChangeText}
         onSubmit={handleFinishText}
-        placeholder={t("questions.ownPlaceholder")}
+        placeholder={t(answer?.pick ? "questions.addToPick" : "questions.ownPlaceholder")}
         about={heading}
         testID={`open-question-${question.id}-text`}
       />
-      {answer?.draft && fieldText.trim() ? (
-        <View style={styles.actions}>
-          <Text style={styles.note} testID={`open-question-${question.id}-draft`}>
-            {t("questions.draft")}
+      <DraftNote question={question} answer={answer} onUse={handleFinishText} />
+      <AnswerFileList files={files} onRemove={handleRemoveFile} />
+    </View>
+  );
+}
+
+/** Under words nobody finished: Send skips them until he uses them. */
+function DraftNote({
+  question,
+  answer,
+  onUse,
+}: {
+  question: AgentOpenQuestion;
+  answer: AgentQuestionAnswer | undefined;
+  onUse: () => void;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  if (!answer?.draft || !answer.text.trim()) return null;
+  return (
+    <View style={styles.actions}>
+      <Text style={styles.note} testID={`open-question-${question.id}-draft`}>
+        {t("questions.draft")}
+      </Text>
+      <Button
+        variant="ghost"
+        size="sm"
+        onPress={onUse}
+        accessibilityLabel={`${t("questions.useDraft")}: ${questionHeading(question)}`}
+        testID={`open-question-${question.id}-use-draft`}
+      >
+        {t("questions.useDraft")}
+      </Button>
+    </View>
+  );
+}
+
+/** An answered card: what goes out for it, with Add words on a pick. */
+function FoldedCard({
+  question,
+  answer,
+  onAddWords,
+  onChange,
+}: {
+  question: AgentOpenQuestion;
+  answer: AgentQuestionAnswer | undefined;
+  onAddWords: () => void;
+  onChange: () => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const heading = questionHeading(question);
+  const shown = answerParts(question, answer, t);
+  return (
+    <View style={styles.folded} testID={`open-question-${question.id}-answered`}>
+      <View style={styles.foldedAnswer}>
+        <ThemedCheck size={14} uniProps={successIconMapping} />
+        <View style={styles.foldedLines}>
+          <Text style={styles.foldedText} numberOfLines={3}>
+            {`${heading} · ${shown.answer}`}
           </Text>
+          {shown.added ? (
+            <Text style={styles.foldedText} numberOfLines={3}>
+              {shown.added}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+      <View style={styles.foldedButtons}>
+        {answer?.pick ? (
           <Button
             variant="ghost"
             size="sm"
-            onPress={handleFinishText}
-            accessibilityLabel={`${t("questions.useDraft")}: ${heading}`}
-            testID={`open-question-${question.id}-use-draft`}
+            onPress={onAddWords}
+            accessibilityLabel={`${t("questions.addWords")}: ${heading}`}
+            testID={`open-question-${question.id}-add-words`}
           >
-            {t("questions.useDraft")}
+            {t("questions.addWords")}
           </Button>
-        </View>
-      ) : null}
-      <AnswerFileList files={files} onRemove={handleRemoveFile} />
+        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          onPress={onChange}
+          accessibilityLabel={`${t("questions.change")}: ${heading}`}
+          testID={`open-question-${question.id}-change`}
+        >
+          {t("questions.change")}
+        </Button>
+      </View>
+    </View>
+  );
+}
+
+/** The card while its answer stands in the chat's message box. */
+function MovedCard({
+  serverId,
+  agentId,
+  question,
+}: {
+  serverId: string;
+  agentId: string;
+  question: AgentOpenQuestion;
+}): ReactElement {
+  const { t } = useTranslation();
+  const heading = questionHeading(question);
+  const handleShow = useCallback(() => showMessageBox(serverId, agentId), [agentId, serverId]);
+  return (
+    <View style={[styles.folded, styles.moved]} testID={`open-question-${question.id}-in-box`}>
+      <Text style={[styles.note, styles.movedText]} numberOfLines={3}>
+        {`${heading} · ${t("questions.inMessageBox")}`}
+      </Text>
+      <Button
+        variant="ghost"
+        size="sm"
+        onPress={handleShow}
+        accessibilityLabel={`${t("questions.showMessageBox")}: ${heading}`}
+        testID={`open-question-${question.id}-show-box`}
+      >
+        {t("questions.showMessageBox")}
+      </Button>
     </View>
   );
 }
@@ -320,18 +428,44 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "wrap",
     gap: theme.spacing[2],
   },
+  // The buttons take their own line where they would leave the answer too little room.
   folded: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: theme.spacing[2],
+    columnGap: theme.spacing[2],
     paddingLeft: theme.spacing[3],
     paddingVertical: theme.spacing[1],
     borderRadius: theme.borderRadius.md,
     backgroundColor: theme.colors.statusSuccessTint,
   },
-  foldedText: {
+  moved: {
+    backgroundColor: theme.colors.surface1,
+  },
+  movedText: {
+    flexGrow: 1,
+    flexBasis: FOLDED_ANSWER_MIN_WIDTH,
+  },
+  foldedAnswer: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: FOLDED_ANSWER_MIN_WIDTH,
+    // Without it iOS and Android keep the buttons beside the answer, however little room it has.
+    minWidth: FOLDED_ANSWER_MIN_WIDTH,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  foldedLines: {
     flex: 1,
     minWidth: 0,
+    paddingRight: theme.spacing[2],
+  },
+  foldedButtons: {
+    flexDirection: "row",
+    marginLeft: "auto",
+  },
+  foldedText: {
     color: theme.colors.statusSuccess,
     fontSize: theme.fontSize.base,
   },
