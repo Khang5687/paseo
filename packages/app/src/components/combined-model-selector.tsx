@@ -538,7 +538,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     backgroundColor: "transparent",
     gap: theme.spacing[1],
-    ...toolbarContentSlot(),
+    ...toolbarContentSlot(theme),
     borderRadius: theme.borderRadius.full,
   },
   triggerHovered: {

@@ -550,6 +550,11 @@ const GAMMA: ClientProbePluginSpec = {
   markerKey: "gamma-probe",
 };
 
+/** The plugin's shortcut in the sidebar, an icon with a name, also while a sheet covers the page. */
+function sidebarItem(page: Page, plugin: ClientProbePluginSpec) {
+  return page.getByRole("button", { name: plugin.sidebarTitle, exact: true, includeHidden: true });
+}
+
 const HOST_UI_PLUGIN_ID = "plugin-host-ui-e2e";
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -1206,17 +1211,17 @@ test("prompts before running new or changed client plugin code, persists decisio
     await test.step("no client plugin executes before user approval", async () => {
       await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id, progress: "1 of 3" });
       expect(await getExecutedPluginMarkers(page)).toEqual([]);
-      await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toHaveCount(0);
-      await expect(page.getByText(BETA.sidebarTitle, { exact: true })).toHaveCount(0);
-      await expect(page.getByText(GAMMA.sidebarTitle, { exact: true })).toHaveCount(0);
+      await expect(sidebarItem(page, ALPHA)).toHaveCount(0);
+      await expect(sidebarItem(page, BETA)).toHaveCount(0);
+      await expect(sidebarItem(page, GAMMA)).toHaveCount(0);
     });
 
     await test.step("approving the first advances in place to the next prompt", async () => {
       await allowPluginExecution(page);
       await expectPluginApprovalPrompt(page, { pluginId: BETA.id, progress: "2 of 3" });
       await expectExecutedPluginMarkers(page, [ALPHA.markerKey]);
-      await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toBeVisible();
-      await expect(page.getByText(BETA.sidebarTitle, { exact: true })).toHaveCount(0);
+      await expect(sidebarItem(page, ALPHA)).toBeVisible();
+      await expect(sidebarItem(page, BETA)).toHaveCount(0);
     });
 
     await test.step("declining the second and approving the third settles cleanly", async () => {
@@ -1227,32 +1232,32 @@ test("prompts before running new or changed client plugin code, persists decisio
       await allowPluginExecution(page);
       await expect(pluginApprovalSheet(page)).toHaveCount(0);
       await expectExecutedPluginMarkers(page, [ALPHA.markerKey, GAMMA.markerKey]);
-      await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toBeVisible();
-      await expect(page.getByText(GAMMA.sidebarTitle, { exact: true })).toBeVisible();
-      await expect(page.getByText(BETA.sidebarTitle, { exact: true })).toHaveCount(0);
+      await expect(sidebarItem(page, ALPHA)).toBeVisible();
+      await expect(sidebarItem(page, GAMMA)).toBeVisible();
+      await expect(sidebarItem(page, BETA)).toHaveCount(0);
     });
 
     await test.step("reloading keeps approved plugins active and declined blocked without re-prompting", async () => {
       await reloadKeepingPersistedState(page);
-      await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toBeVisible({
+      await expect(sidebarItem(page, ALPHA)).toBeVisible({
         timeout: 30_000,
       });
-      await expect(page.getByText(GAMMA.sidebarTitle, { exact: true })).toBeVisible();
+      await expect(sidebarItem(page, GAMMA)).toBeVisible();
       await expect(pluginApprovalSheet(page)).toHaveCount(0);
       expect(await getExecutedPluginMarkers(page)).toEqual([ALPHA.markerKey, GAMMA.markerKey]);
-      await expect(page.getByText(BETA.sidebarTitle, { exact: true })).toHaveCount(0);
+      await expect(sidebarItem(page, BETA)).toHaveCount(0);
     });
 
     await test.step("changed code stops the plugin and runs only once it is allowed", async () => {
       await changeCode({ ...ALPHA, markerKey: "alpha-probe-v2" });
       await expectChangedPluginCodePrompt(page, { pluginId: ALPHA.id });
-      await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toHaveCount(0);
+      await expect(sidebarItem(page, ALPHA)).toHaveCount(0);
       expect(await getExecutedPluginMarkers(page)).toEqual([ALPHA.markerKey, GAMMA.markerKey]);
 
       await allowPluginExecution(page);
       await expect(pluginApprovalSheet(page)).toHaveCount(0);
       await expectExecutedPluginMarkers(page, [ALPHA.markerKey, GAMMA.markerKey, "alpha-probe-v2"]);
-      await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toBeVisible();
+      await expect(sidebarItem(page, ALPHA)).toBeVisible();
     });
 
     await test.step("declining changed code blocks the plugin", async () => {
@@ -1261,7 +1266,7 @@ test("prompts before running new or changed client plugin code, persists decisio
 
       await declinePluginExecution(page);
       await expect(pluginApprovalSheet(page)).toHaveCount(0);
-      await expect(page.getByText(GAMMA.sidebarTitle, { exact: true })).toHaveCount(0);
+      await expect(sidebarItem(page, GAMMA)).toHaveCount(0);
       expect(await getExecutedPluginMarkers(page)).not.toContain("gamma-probe-v2");
     });
 

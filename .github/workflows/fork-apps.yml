@@ -1,0 +1,183 @@
+# Fork-only (Khang5687/paseo); never upstreamed. See "Built on GitHub" in docs/fork-updates.md.
+# Builds the fork's apps for one commit, one machine each, without signing any: that and the rest
+# happens on the build host. scripts/fork-apps.mjs starts it for a fork build, or ahead of one, waits
+# for each job's artifact and finishes the app. What a job does is in `make` there.
+#
+# A dispatch runs the workflow file from `main` and checks out the commit it is given: a change to
+# this file takes effect once it is on main, and the commit must contain the scripts it calls.
+name: Fork Apps
+
+run-name: Fork apps ${{ inputs.build }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit to build (the merged fork main of one build)"
+        required: true
+        type: string
+      build:
+        description: "Fork build id; the run is found by it, and the apps carry it"
+        required: true
+        type: string
+      apps:
+        description: 'JSON list of the jobs, e.g. ["mac","daemon","android","ios"]'
+        required: true
+        type: string
+      bases:
+        description: 'JSON of the run each app was last taken from, e.g. {"mac":123}'
+        required: false
+        default: "{}"
+        type: string
+  # fork-ios-ipa.yml takes the JavaScript of a whole iPhone app from here.
+  workflow_call:
+    inputs:
+      sha: { required: true, type: string }
+      build: { required: true, type: string }
+      apps: { required: true, type: string }
+      bases: { required: false, type: string, default: "{}" }
+
+permissions:
+  contents: read
+  # To read an older run's app, for the difference to it.
+  actions: read
+
+jobs:
+  app:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(inputs.apps) }}
+    env:
+      # These two need every package as npm installs it: the build host runs what `modules`
+      # ships, and the check's saved node_modules has no native libraries of the phone app.
+      WHOLE: ${{ matrix.app == 'modules' || matrix.app == 'apk' }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.sha }}
+
+      - name: Node, as the check has it
+        if: env.WHOLE == 'false'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Node, as the build host has it
+        if: env.WHOLE == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .tool-versions
+
+      - name: Cache keys
+        id: keys
+        run: |
+          node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "metro=fork-apps-metro-${APP/apk/android}-$(basename "$(node scripts/fork-metro-cache.mjs)")" >> "$GITHUB_OUTPUT"
+        env:
+          APP: ${{ matrix.app }}
+
+      # The check (fork-check.yml) saves these two; the paths must stay its paths.
+      - name: Restore node_modules
+        id: modules
+        if: env.WHOLE == 'false'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - name: Restore built packages
+        if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+
+      # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
+      # The first build of a day saves the next copy, and so does the first with other transformers.
+      - name: Metro cache
+        if: matrix.app != 'modules'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/paseo-fork-metro
+          key: ${{ steps.keys.outputs.metro }}-${{ steps.keys.outputs.day }}
+          restore-keys: ${{ steps.keys.outputs.metro }}-
+
+      # The Android compilers' output of the last whole APK. ccache does the C++ part: Gradle's own
+      # build cache leaves CMake's output out.
+      - name: Restore what the last whole APK compiled
+        if: matrix.app == 'apk'
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache > /dev/null
+          node scripts/fork-kept.mjs restore apk-kept
+          {
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            # npm and the SDK manager give every file a new time, so contents decide.
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+            echo "CCACHE_MAXSIZE=2G"
+          } >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build
+        run: |
+          if [[ "$WHOLE" == false ]]; then export ONNXRUNTIME_NODE_INSTALL=skip; fi
+          if [[ "$APP" == apk ]]; then export JAVA_HOME="$JAVA_HOME_21_X64"; fi
+          # Types are the check's to check; tsc and Metro need more memory than Node takes by itself.
+          export NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs --max-old-space-size=6144"
+          node scripts/fork-apps.mjs make "$APP" --build "$BUILD" --out "$RUNNER_TEMP/out" ${BASE:+--base "$BASE"}
+        env:
+          APP: ${{ matrix.app }}
+          BUILD: ${{ inputs.build }}
+          BASE: ${{ fromJSON(inputs.bases)[matrix.app] }}
+          GH_TOKEN: ${{ github.token }}
+          # Only the whole APK gets these, and only in a run somebody with write access started.
+          FORK_GOOGLE_SERVICES: ${{ matrix.app == 'apk' && github.event_name == 'workflow_dispatch' && secrets.FORK_GOOGLE_SERVICES || '' }}
+          FORK_EAS_JSON: ${{ matrix.app == 'apk' && github.event_name == 'workflow_dispatch' && secrets.FORK_EAS_JSON || '' }}
+
+      # First the difference: who sees only the whole app knows there is no difference. Its name and
+      # the whole's are the ones fork-artifacts.mjs waits for. Both are packed already.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.app }}-from-${{ fromJSON(inputs.bases)[matrix.app] }}
+          path: ${{ runner.temp }}/out/delta
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.app }}
+          path: ${{ runner.temp }}/out/whole
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      # After the app, so nobody waits for it.
+      - name: Pack what the compilers made
+        if: matrix.app == 'apk'
+        run: |
+          ccache --show-stats
+          # Not the build folders: with them Gradle runs 64 tasks instead of 1,080, and yet the app is
+          # there no sooner. R8 and the checks run either way, and 4.5 GB take longer to fetch.
+          node scripts/fork-kept.mjs pack apk-kept ~/.cache/ccache ~/.gradle/{caches,wrapper}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.app == 'apk'
+        with:
+          name: apk-kept
+          path: ${{ runner.temp }}/apk-kept.tar.zst
+          compression-level: 0
+          retention-days: 30

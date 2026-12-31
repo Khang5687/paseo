@@ -37,6 +37,39 @@ import type {
 import type { PluginIconProps, PluginSerializableIcon } from "../icons.js";
 import type { PluginNotificationOpenHandler } from "./notifications.js";
 
+/** One encoded raster image. PNG, JPEG, or WebP; at most 16 MiB decoded from base64. */
+export interface PluginSkinImage {
+  base64: string;
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+}
+
+export interface PluginSkinContribution {
+  id: string;
+  /** Display name, 1–60 characters. */
+  name: string;
+  /** Cache key. Change it when the image changes so devices fetch the new bytes. */
+  version: string;
+  /** Whether the art reads as light or dark. Used for gallery filtering. */
+  appearance: "light" | "dark";
+  /** Point of the image to keep in view when it is cropped, each axis 0–1. Defaults to the center. */
+  focal?: { x: number; y: number };
+  /**
+   * How strongly the art shows per area, each 0–1: `home` (new workspace), `workspace` (agent
+   * chat), `utility` (settings, sessions, schedules). Paseo still enforces text contrast.
+   */
+  intensity?: { home?: number; workspace?: number; utility?: number };
+  /**
+   * Relative luminance (WCAG, 0–1) of the darkest and brightest 1% of pixels. When present Paseo
+   * lets more of the art show; when absent it assumes pure black and pure white.
+   */
+  luminance?: { low: number; high: number };
+  attribution?: { author?: string; license?: string; sourceUrl?: string };
+  /** A small preview for the gallery, ideally about 512×288. */
+  loadThumbnail?: () => Promise<PluginSkinImage>;
+  /** The full image. Paseo downsizes it for the device before caching. */
+  loadImage: () => Promise<PluginSkinImage>;
+}
+
 export interface PluginHostProps {
   theme: PluginTheme;
   host: {
@@ -75,6 +108,16 @@ export interface PluginSurfaceProps extends PluginHostProps {
       readonly workspaceId: string;
       readonly serverId?: string;
     }) => void;
+    /**
+     * Opens a new chat draft in a workspace with `text` in its composer. No agent exists until
+     * the user presses Send; the agent it creates then gets `labels`. Undefined on older apps.
+     */
+    readonly openAgentDraft?: (input: {
+      readonly workspaceId: string;
+      readonly serverId?: string;
+      readonly text?: string;
+      readonly labels?: Readonly<Record<string, string>>;
+    }) => void;
   };
 }
 
@@ -102,6 +145,20 @@ export interface PluginPopoverProps extends PluginSurfaceProps {
   openScreen(input: PluginOpenScreenInput): void;
 }
 
+/** The chat the user has open: its workspace and, when a chat tab has focus, its agent. */
+export interface PluginActiveRefs {
+  workspace: WorkspaceRef | null;
+  agent: AgentRef | null;
+}
+
+/** A count or a dot on a sidebar row or project rail button. */
+export interface PluginBadge {
+  /** The number to show. Omit it for a dot. */
+  count?: number;
+  /** "attention" is red, for something late or failing; "warning" is amber, for something soon. */
+  tone: "attention" | "warning";
+}
+
 /**
  * What a composer pill item's popover receives: the base popover props plus the workspace and
  * agent of the pill that opened it. A component typed `PluginPopoverProps` still fits.
@@ -127,10 +184,19 @@ export interface PluginComposerPillItemContribution<Text extends PluginText = st
   id: string;
   /** Default accessible label and compact sheet title for ComposerPill. */
   title: Text;
+  /**
+   * The pill can hold something that waits for the user, such as an approval or a failure. It then
+   * stands beside open questions, after the user's own queued messages. It keeps that place whatever
+   * it says, so it never moves under the user's finger. Work that is on its way by itself goes in a
+   * second pill without this, which stands after the work that is running.
+   */
+  asksUser?: boolean;
   Component: ComponentType<PluginComposerPillItemProps>;
 }
 
 export interface PluginSidebarItemProps extends PluginSurfaceProps {
+  /** The chat open in the app, on any host. Null fields when none is open. */
+  active: PluginActiveRefs;
   /** This plugin's screen open on this item's host, with its params, else null. */
   currentScreen: PluginScreenLocation | null;
   openScreen(input: PluginOpenScreenInput): void;
@@ -145,8 +211,26 @@ export interface PluginSidebarItemContribution<Text extends PluginText = string>
   Component: ComponentType<PluginSidebarItemProps>;
 }
 
+/**
+ * One button on the desktop project rail, below the projects: an icon that opens one of the
+ * plugin's screens. The open rail shows its title beside the icon. Phones have no rail.
+ */
+export interface PluginProjectRailItemContribution<Text extends PluginText = string> {
+  id: string;
+  /** Tooltip, open-rail label, and accessibility label. */
+  title: Text;
+  icon: PluginIcon;
+  /** The `addScreen` id the button opens. The button shows as selected while it is open. */
+  screen: string;
+  /**
+   * A React hook, called while the button renders inside the plugin's runtime, so it may use the
+   * plugin's data hooks. Return null for no badge.
+   */
+  useBadge?: () => PluginBadge | null;
+}
+
 export interface PluginSidebarViewProps extends Pick<PluginHostProps, "theme" | "layout"> {
-  active: { workspace: WorkspaceRef | null; agent: AgentRef | null };
+  active: PluginActiveRefs;
   navigation: {
     openWorkspace(ref: WorkspaceRef): void;
     openAgent(ref: AgentRef): void;
@@ -186,6 +270,56 @@ export interface PluginWorkspaceRowBadgeItemContribution<Text extends PluginText
   title: Text;
   icon: PluginIcon;
   Component: ComponentType<PluginWorkspaceRowBadgeItemProps>;
+}
+
+export interface PluginNeedsYouItemProps extends PluginHostProps {
+  /** What `useCount` last returned; always above 0 while the row shows. */
+  count: number;
+  /** Opens a chat or workspace, on this copy's host unless told otherwise. Undefined on older apps. */
+  navigation?: PluginHostNavigationActions;
+  openScreen(input: PluginOpenScreenInput): void;
+}
+
+/**
+ * Things that wait on the owner, counted into Needs you: the rail's Needs you number and a row on
+ * its page. The app calls `useCount` as a React hook for as long as it runs; keep it cheap. The page
+ * draws `Component` only while the count is above 0. Both run on one host's copy of the plugin,
+ * or on every host's with `everyHost`.
+ */
+export interface PluginNeedsYouItemContribution<Text extends PluginText = string> {
+  id: string;
+  title: Text;
+  icon: PluginIcon;
+  /**
+   * Counts and draws the item once per host that has the plugin. Set it when each host's copy holds
+   * things of its own; leave it out when all copies read the same thing.
+   */
+  everyHost?: boolean;
+  useCount: (props: PluginHostProps) => number;
+  Component: ComponentType<PluginNeedsYouItemProps>;
+}
+
+/**
+ * One row at the top of Needs you that opens one of the plugin's screens. It always shows, also
+ * when nothing waits, and never counts in the Needs you number: what waits on the owner belongs in
+ * `addNeedsYouItem`.
+ */
+export interface PluginNeedsYouLinkContribution<Text extends PluginText = string> {
+  id: string;
+  title: Text;
+  icon: PluginIcon;
+  /** The `addScreen` id the row opens. The row is left out while the plugin has no such screen. */
+  screenId: string;
+  /**
+   * Shows one row per host that has the plugin, each with its host's name. Set it when each host's
+   * copy holds things of its own; leave it out when all copies read the same thing.
+   */
+  everyHost?: boolean;
+  /**
+   * A few words after the title, such as `2 scheduled`. A React hook, called only while the Needs
+   * you page is open. Return null for the title alone.
+   */
+  useNote?: (props: PluginHostProps) => string | null | undefined;
 }
 
 /**
@@ -342,6 +476,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
   addSidebarHeaderItem(contribution: PluginSidebarItemContribution<PluginText>): PluginCleanup;
   addSidebarFooterIcon(contribution: PluginSidebarItemContribution<PluginText>): PluginCleanup;
   addSidebarFooterItem(contribution: PluginSidebarItemContribution<PluginText>): PluginCleanup;
+  addProjectRailItem(contribution: PluginProjectRailItemContribution<PluginText>): PluginCleanup;
   /**
    * Registers an agent-scoped workspace panel.
    *
@@ -361,6 +496,8 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
   addWorkspaceRowBadgeItem(
     contribution: PluginWorkspaceRowBadgeItemContribution<PluginText>,
   ): PluginCleanup;
+  addNeedsYouItem(contribution: PluginNeedsYouItemContribution<PluginText>): PluginCleanup;
+  addNeedsYouLink(contribution: PluginNeedsYouLinkContribution<PluginText>): PluginCleanup;
   /**
    * Registers a workspace-scoped panel.
    *
@@ -398,7 +535,24 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
   addNewWorkspaceItem(contribution: PluginNewWorkspaceItemContribution): PluginCleanup;
   addTheme(contribution: PluginThemeContribution<PluginText>): PluginCleanup;
   addFilePanel(contribution: PluginFilePanelContribution<PluginText>): PluginCleanup;
+  /**
+   * Add background art to Settings → Appearance → Background. Paseo copies the image into a
+   * device-local cache the first time a user picks the skin, so it keeps rendering while the host
+   * is offline. Feature-detect with `typeof client.addSkin === "function"` on older apps.
+   */
+  addSkin(contribution: PluginSkinContribution): PluginCleanup;
+  /**
+   * Make one of this plugin's registered skins the active background on this device. Resolves after
+   * the image is cached and applied; rejects when the id was never registered or the image fails
+   * to load.
+   */
+  applySkin(id: string): Promise<void>;
   addChatFooterItem(contribution: PluginChatFooterItemContribution): PluginCleanup;
+  /**
+   * Pins a card above the message box of every agent tab on the plugin's host. It stays in view
+   * while the chat scrolls. Feature-detect with `client.addComposerCard?.(…)` on older apps.
+   */
+  addComposerCard(contribution: PluginComposerCardContribution): PluginCleanup;
   /** Draws fenced code blocks of the given languages in the Markdown of the plugin's host. */
   addCodeBlockRenderer(contribution: PluginCodeBlockRendererContribution): PluginCleanup;
   addTimelineTransformer<ItemType extends AgentTimelineItem["type"]>(
@@ -507,6 +661,11 @@ export interface PluginSettingsScreenContribution<Text extends PluginText = stri
   title: Text;
   icon: PluginIcon;
   Component: ComponentType<PluginSurfaceProps>;
+  /**
+   * Also link this screen from Settings → Appearance → Background, as a place to find more
+   * skins. Use it for a screen that browses and installs skins registered with `addSkin`.
+   */
+  skinCatalog?: boolean;
 }
 
 /** The screen header's title: fixed, or derived from the params the screen was opened with. */
@@ -544,6 +703,38 @@ export interface PluginChatFooterItemProps extends PluginSurfaceProps {
 export interface PluginChatFooterItemContribution {
   id: string;
   Component: ComponentType<PluginChatFooterItemProps>;
+}
+
+/**
+ * The one place for an open card above a chat's message box, shared by all plugins. Draw the card
+ * in full only while `isOpen`. Older apps have none of these.
+ */
+export interface PluginComposerCardPlace {
+  isOpen: boolean;
+  /** For the user's own tap: takes the place, also from another card. */
+  open(): void;
+  /**
+   * Asks for the place, or takes the ask back. The first card that asked opens when the place is
+   * free. An open card stays open until `fold()` or `close()`. On a phone, a card whose plugin has
+   * a pill with `asksUser` waits while the user types in the message box.
+   */
+  wantsOpen(wants: boolean): void;
+  /** For the user's tap to fold it: leaves the place empty, and takes the ask back. */
+  fold(): void;
+  /** For a card that is done: leaves the place to the next that asked, and takes the ask back. */
+  close(): void;
+}
+
+/** A card pinned above the message box of an agent's tab. */
+export interface PluginComposerCardProps extends PluginSurfaceProps, PluginComposerCardPlace {
+  workspaceId: string;
+  agentId: string;
+  openScreen(input: PluginOpenScreenInput): void;
+}
+
+export interface PluginComposerCardContribution {
+  id: string;
+  Component: ComponentType<PluginComposerCardProps>;
 }
 
 /** Where the Markdown holding a code block is shown. */

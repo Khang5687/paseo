@@ -14,7 +14,7 @@ import {
 } from "@/agent-controls/policy";
 
 export type ExplainedAgentControl = "mode" | "model" | "thinking";
-export type FeatureHighlightColor = "blue" | "default" | "green" | "purple" | "yellow";
+export type FeatureHighlightColor = "blue" | "default" | "green" | "signature" | "yellow";
 export type AgentControlHintKey =
   | "agentControls.hints.thinking"
   | "agentControls.hints.model"
@@ -41,10 +41,12 @@ export function normalizeModelId(modelId: string | null | undefined): string | n
   return normalized;
 }
 
-// Drops a provider namespace ("openrouter/gpt-5.5" -> "gpt-5.5") for the compact trigger.
+// Drops a provider namespace ("openrouter/gpt-5.5" -> "gpt-5.5") for the compact trigger, and the
+// maker's name of a Claude model ("Claude Opus 5" -> "Opus 5"): beside voice and Stop a phone has
+// room for one word and a number, and the number tells the models apart.
 // A namespace segment has no spaces, so slashes inside a display name ("52/56") survive.
 export function shortModelLabel(label: string): string {
-  return label.replace(/^(?:[^\s/]+\/)+(?=\S)/, "");
+  return label.replace(/^(?:[^\s/]+\/)+(?=\S)/, "").replace(/^Claude (?=\S)/, "");
 }
 
 export function getFeatureHighlightColor(featureId: string): FeatureHighlightColor {
@@ -55,7 +57,7 @@ export function getFeatureHighlightColor(featureId: string): FeatureHighlightCol
     case "auto_accept":
       return "green";
     case "ultracode":
-      return "purple";
+      return "signature";
     case PLAN_MODE_FEATURE_ID:
       return "blue";
     default:

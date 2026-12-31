@@ -1,0 +1,17 @@
+{
+  "pr": 571,
+  "title": "perf(app): find moves a chat once, and jumps to the oldest match at once",
+  "tests": [
+    "packages/app/src/agent-stream/chat-find/look-ahead.test.ts",
+    "packages/app/src/agent-stream/chat-find/model.property.test.ts",
+    "packages/app/src/agent-stream/chat-find/model.test.ts",
+    "packages/app/src/agent-stream/late-rows.browser.test.tsx",
+    "packages/app/src/agent-stream/late-rows.test.ts",
+    "packages/app/src/agent-stream/match-placement.test.ts",
+    "packages/app/src/agent-stream/strategy-native.browser.test.tsx",
+    "packages/app/src/agent-stream/use-stream-history-window.test.tsx",
+    "packages/app/src/components/markdown/find-mark.browser.test.tsx",
+    "packages/app/src/utils/text-mark.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/chat-find.spec.ts"]
+}

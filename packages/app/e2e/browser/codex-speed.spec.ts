@@ -61,7 +61,7 @@ async function expectDesktopSpeedChoices(page: Page, choices: string[]): Promise
 async function selectCompactSpeed(section: Locator, label: string): Promise<void> {
   const pill = section.getByRole("button", { name: label, exact: true });
   await pill.click();
-  await expect(pill).toHaveAttribute("aria-selected", "true");
+  await expect(pill).toHaveAttribute("aria-pressed", "true");
 }
 
 async function openCodexAgent(page: Page, workspace: SeededWorkspace) {

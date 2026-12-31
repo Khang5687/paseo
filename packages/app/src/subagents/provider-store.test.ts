@@ -1,7 +1,7 @@
 import { getProviderSubagentDescriptor, updateProviderDescriptor } from "./provider-index";
 import { createHistoryStartPagination } from "@/agent-stream/history-start-pagination";
-import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
-import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
+import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messages";
 import {
   archiveProviderSubagentsOptimistic,
@@ -12,6 +12,7 @@ import {
   resyncProviderSubagents,
   useProviderSubagentStore,
 } from "./provider-store";
+import { useSessionStore, type Agent } from "@/stores/session-store";
 
 const SERVER_ID = "server-1";
 const PARENT_ID = "parent-1";
@@ -45,7 +46,7 @@ afterEach(() => {
     hiddenFromTrack: new Set(),
     pendingArchivedIds: new Set(),
     archiveFenceByParent: new Map(),
-    trackedParents: new Set(),
+    trackedParents: new Map(),
   });
 });
 
@@ -1006,6 +1007,66 @@ describe("resyncing after the update feed resubscribes", () => {
     await resyncProviderSubagents(daemon.client, SERVER_ID);
 
     expect(daemon.requested).toEqual([PARENT_ID]);
+  });
+});
+
+describe("a parent known only from its row", () => {
+  function session(status: Agent["status"], features: Record<string, boolean> = {}) {
+    const store = useSessionStore.getState();
+    store.initializeSession(SERVER_ID, null as unknown as DaemonClient);
+    store.updateSessionServerInfo(SERVER_ID, {
+      serverId: SERVER_ID,
+      hostname: null,
+      version: null,
+      features: { providerSubagents: true, ...features },
+    });
+    store.setAgents(SERVER_ID, new Map([[PARENT_ID, { id: PARENT_ID, status } as Agent]]));
+  }
+  const list = vi.fn<DaemonClient["listProviderSubagents"]>();
+  const client = { listProviderSubagents: list };
+
+  beforeEach(() => {
+    list.mockReset();
+    list.mockImplementation(async (parentAgentId) => ({
+      requestId: "list",
+      parentAgentId,
+      subagents: [],
+      error: null,
+    }));
+  });
+  afterEach(() => useSessionStore.getState().clearSession(SERVER_ID));
+
+  test("is caught up without starting it", async () => {
+    session("closed", { providerSubagentsStoredOnly: true });
+    await refreshProviderSubagents(client, SERVER_ID, PARENT_ID, "row");
+    await resyncProviderSubagents(client, SERVER_ID);
+
+    expect(list.mock.calls).toEqual([
+      [PARENT_ID, { storedOnly: true }],
+      [PARENT_ID, { storedOnly: true }],
+    ]);
+  });
+
+  test("is left alone on an older host once it has closed", async () => {
+    session("idle");
+    await refreshProviderSubagents(client, SERVER_ID, PARENT_ID, "row");
+    expect(list.mock.calls).toEqual([[PARENT_ID]]);
+
+    session("closed");
+    await resyncProviderSubagents(client, SERVER_ID);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  test("is listed in full once its chat has opened, also while the row still waits", async () => {
+    session("closed", { providerSubagentsStoredOnly: true });
+    list.mockRejectedValueOnce(new Error("No stored history"));
+    const fromRow = refreshProviderSubagents(client, SERVER_ID, PARENT_ID, "row");
+    const fromChat = refreshProviderSubagents(client, SERVER_ID, PARENT_ID);
+    await expect(fromRow).rejects.toThrow("No stored history");
+    await fromChat;
+    await resyncProviderSubagents(client, SERVER_ID);
+
+    expect(list.mock.calls).toEqual([[PARENT_ID, { storedOnly: true }], [PARENT_ID], [PARENT_ID]]);
   });
 });
 

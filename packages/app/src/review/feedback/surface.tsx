@@ -254,7 +254,7 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.md,
   },
   error: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
     backgroundColor: theme.colors.surface1,
     padding: theme.spacing[2],

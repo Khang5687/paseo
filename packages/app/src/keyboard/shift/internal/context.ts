@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { View, ViewProps } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { measureInWindow } from "./measure";
+import { resolveKeyboardLift } from "./policy";
 
 export interface RawKeyboardTranslateViewProps extends ViewProps {
   children: ReactNode;
@@ -40,13 +41,12 @@ export interface KeyboardRawHeightState {
   readonly reserved: number;
 }
 
-const DEFAULT_RAW_HEIGHT_STATE: KeyboardRawHeightState = { target: 0, reserved: 0 };
+export const NO_RAW_KEYBOARD: KeyboardRawHeightState = { target: 0, reserved: 0 };
 
 /**
  * Raw keyboard height state updated at keyboard motion boundaries (never per frame).
  */
-export const KeyboardRawHeightContext =
-  createContext<KeyboardRawHeightState>(DEFAULT_RAW_HEIGHT_STATE);
+export const KeyboardRawHeightContext = createContext<KeyboardRawHeightState>(NO_RAW_KEYBOARD);
 
 /** Overrides the raw keyboard height state for subtrees under test. */
 export const KeyboardRawHeightProvider = KeyboardRawHeightContext.Provider;
@@ -85,6 +85,16 @@ export const KeyboardTranslationContext = createContext<KeyboardTranslationScope
   translation: { enabled: false, bottomClearance: 0, keyboardGap: 0 },
   measureAtRest: measureInWindow,
 });
+
+/**
+ * How far the nearest KeyboardTranslateView lifts this content once the keyboard rests: that much
+ * of its top is off the screen, or under a header that stays. Changes when a keyboard motion
+ * starts and ends, never per frame.
+ */
+export function useKeyboardLift(): number {
+  const { translation } = useContext(KeyboardTranslationContext);
+  return resolveKeyboardLift({ shift: useContext(KeyboardTargetShiftContext), ...translation });
+}
 
 /** Read the app-wide keyboard inset without loading its native provider implementation. */
 export function useKeyboardShift(): KeyboardShiftContextValue {

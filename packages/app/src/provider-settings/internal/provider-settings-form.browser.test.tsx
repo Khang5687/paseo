@@ -354,7 +354,7 @@ describe("config-backed settings", () => {
     await expect.element(saveButton()).toBeEnabled();
     await saveButton().click();
     await host.answer();
-    await expect.element(button("Default")).toHaveAttribute("aria-selected", "true");
+    await expect.element(button("Default")).toHaveAttribute("aria-pressed", "true");
     await expect.element(saveButton()).toBeDisabled();
     expect(host.sent).toEqual([{}]);
   });
@@ -434,7 +434,7 @@ describe("config-backed settings", () => {
     await button("Custom").click();
     await textbox("Folder").fill("/draft");
     await button("Default").click();
-    await expect.element(button("Default")).toHaveAttribute("aria-selected", "true");
+    await expect.element(button("Default")).toHaveAttribute("aria-pressed", "true");
     await expect.element(saveButton()).toBeDisabled();
     expect(host.sent).toEqual([]);
   });

@@ -25,6 +25,11 @@ function storedContentFontSize(storage: Storage): number | undefined {
   return raw === undefined ? undefined : JSON.parse(raw).contentFontSize;
 }
 
+function storedOfflineTotal(storage: Storage): number | undefined {
+  const raw = storage.entries.get(APP_SETTINGS_KEY);
+  return raw === undefined ? undefined : JSON.parse(raw).offlineFilesMaxTotalMb;
+}
+
 /** An in-memory storage whose write to `failingKey` always throws, as a full disk would. */
 function createFailingWriteStorage(failingKey: string): Storage {
   const storage = createInMemoryKeyValueStorage();
@@ -45,7 +50,7 @@ describe("migrateAppSettings", () => {
 
     expect(result.sendBehavior).toBe("steer");
     expect(storedSendBehavior(storage)).toBe("steer");
-    expect(appliedIds(storage)).toEqual(["steer-default"]);
+    expect(appliedIds(storage)).toEqual(["steer-default", "offline-total-2gb"]);
   });
 
   it("leaves interrupt alone once the migration has run", async () => {
@@ -64,7 +69,7 @@ describe("migrateAppSettings", () => {
 
     expect(result.sendBehavior).toBe("queue");
     expect(storage.entries.has(APP_SETTINGS_KEY)).toBe(false);
-    expect(appliedIds(storage)).toEqual(["steer-default"]);
+    expect(appliedIds(storage)).toEqual(["steer-default", "offline-total-2gb"]);
   });
 
   it("marks itself applied on a fresh install without rewriting settings", async () => {
@@ -73,7 +78,7 @@ describe("migrateAppSettings", () => {
     await migrateAppSettings(settingsWith("steer"), storage);
 
     expect(storage.entries.has(APP_SETTINGS_KEY)).toBe(false);
-    expect(appliedIds(storage)).toEqual(["steer-default"]);
+    expect(appliedIds(storage)).toEqual(["steer-default", "offline-total-2gb"]);
   });
 
   it("keeps unknown migration ids written by a newer client", async () => {
@@ -83,7 +88,11 @@ describe("migrateAppSettings", () => {
 
     await migrateAppSettings(settingsWith("interrupt"), storage);
 
-    expect(appliedIds(storage)).toEqual(["some-later-migration", "steer-default"]);
+    expect(appliedIds(storage)).toEqual([
+      "some-later-migration",
+      "steer-default",
+      "offline-total-2gb",
+    ]);
   });
 
   it("migrates every mobile 15px content preference to 16px", async () => {
@@ -94,7 +103,11 @@ describe("migrateAppSettings", () => {
 
     expect(result.contentFontSize).toBe(16);
     expect(storedContentFontSize(storage)).toBe(16);
-    expect(appliedIds(storage)).toEqual(["steer-default", "mobile-content-16"]);
+    expect(appliedIds(storage)).toEqual([
+      "steer-default",
+      "mobile-content-16",
+      "offline-total-2gb",
+    ]);
   });
 
   it("leaves a 15px web content preference unchanged", async () => {
@@ -105,7 +118,7 @@ describe("migrateAppSettings", () => {
 
     expect(result.contentFontSize).toBe(15);
     expect(storedContentFontSize(storage)).toBeUndefined();
-    expect(appliedIds(storage)).toEqual(["steer-default"]);
+    expect(appliedIds(storage)).toEqual(["steer-default", "offline-total-2gb"]);
   });
 
   it("lets a mobile user choose 15px after the default migration ran", async () => {
@@ -127,6 +140,103 @@ describe("migrateAppSettings", () => {
     expect(result.contentFontSize).toBe(15);
   });
 
+  it("moves a stored 500 MB Saved total to the 2 GB default", async () => {
+    const storage = createInMemoryKeyValueStorage();
+
+    const result = await migrateAppSettings(
+      { ...settingsWith("steer"), offlineFilesMaxTotalMb: 500 },
+      storage,
+    );
+
+    expect(result.offlineFilesMaxTotalMb).toBe(2048);
+    expect(storedOfflineTotal(storage)).toBe(2048);
+  });
+
+  it("keeps any other stored Saved total", async () => {
+    const storage = createInMemoryKeyValueStorage();
+
+    const result = await migrateAppSettings(
+      { ...settingsWith("steer"), offlineFilesMaxTotalMb: 300 },
+      storage,
+    );
+
+    expect(result.offlineFilesMaxTotalMb).toBe(300);
+    expect(storage.entries.has(APP_SETTINGS_KEY)).toBe(false);
+  });
+
+  it("lets a user choose 500 MB after the Saved total migration ran", async () => {
+    const storage = createInMemoryKeyValueStorage();
+    await migrateAppSettings({ ...settingsWith("steer"), offlineFilesMaxTotalMb: 500 }, storage);
+
+    const result = await migrateAppSettings(
+      { ...settingsWith("steer"), offlineFilesMaxTotalMb: 500 },
+      storage,
+    );
+
+    expect(result.offlineFilesMaxTotalMb).toBe(500);
+  });
+
+  it("turns automatic update downloads on once on the Mac and lets the owner turn them off", async () => {
+    const storage = createInMemoryKeyValueStorage();
+    const off = { ...settingsWith("steer"), forkUpdatesAutoDownload: false };
+
+    const first = await migrateAppSettings(off, storage, undefined, { macDesktop: true });
+    const second = await migrateAppSettings(off, storage, undefined, { macDesktop: true });
+
+    expect(first.forkUpdatesAutoDownload).toBe(true);
+    expect(JSON.parse(storage.entries.get(APP_SETTINGS_KEY) ?? "{}").forkUpdatesAutoDownload).toBe(
+      true,
+    );
+    expect(second.forkUpdatesAutoDownload).toBe(false);
+  });
+
+  it("leaves automatic update downloads off on the phone", async () => {
+    const storage = createInMemoryKeyValueStorage();
+
+    const result = await migrateAppSettings(
+      { ...settingsWith("steer"), forkUpdatesAutoDownload: false },
+      storage,
+      undefined,
+      { native: true },
+    );
+
+    expect(result.forkUpdatesAutoDownload).toBe(false);
+    expect(appliedIds(storage)).not.toContain("mac-fork-auto-download");
+  });
+
+  it("moves a phone off the old Ask where to save default once, then lets it be picked", async () => {
+    const storage = createInMemoryKeyValueStorage();
+    const asking = { ...settingsWith("steer"), downloadAskWhere: true, downloadFolderUri: null };
+
+    const first = await migrateAppSettings(asking, storage, undefined, { systemDownloads: true });
+    const second = await migrateAppSettings(asking, storage, undefined, { systemDownloads: true });
+
+    expect(first.downloadAskWhere).toBe(false);
+    expect(JSON.parse(storage.entries.get(APP_SETTINGS_KEY) ?? "{}").downloadAskWhere).toBe(false);
+    expect(second.downloadAskWhere).toBe(true);
+  });
+
+  it("keeps the folder someone picked, and their answer about asking", async () => {
+    const folder = "content://com.android.externalstorage.documents/tree/primary%3AWork";
+    for (const downloadAskWhere of [true, false]) {
+      const picked = { ...settingsWith("steer"), downloadAskWhere, downloadFolderUri: folder };
+      const result = await migrateAppSettings(picked, createInMemoryKeyValueStorage(), undefined, {
+        systemDownloads: true,
+      });
+      expect(result).toMatchObject({ downloadAskWhere, downloadFolderUri: folder });
+    }
+  });
+
+  it("leaves asking on where there is no shared Downloads folder", async () => {
+    const storage = createInMemoryKeyValueStorage();
+    const asking = { ...settingsWith("steer"), downloadAskWhere: true };
+
+    const result = await migrateAppSettings(asking, storage, undefined, { native: true });
+
+    expect(result.downloadAskWhere).toBe(true);
+    expect(appliedIds(storage)).not.toContain("android-system-downloads");
+  });
+
   it("stays unmarked when the settings write fails, so a later launch retries", async () => {
     const storage = createFailingWriteStorage(APP_SETTINGS_KEY);
 
@@ -144,6 +254,6 @@ describe("migrateAppSettings", () => {
     const result = await migrateAppSettings(settingsWith("steer"), recovered);
 
     expect(result.sendBehavior).toBe("steer");
-    expect(appliedIds(recovered)).toEqual(["steer-default"]);
+    expect(appliedIds(recovered)).toEqual(["steer-default", "offline-total-2gb"]);
   });
 });

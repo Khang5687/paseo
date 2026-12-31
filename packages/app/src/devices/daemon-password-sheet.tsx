@@ -702,6 +702,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.border,
   },
   removeButtonText: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
 }));

@@ -1,0 +1,5 @@
+{
+  "pr": 596,
+  "title": "fix(app): a slow link connects",
+  "tests": ["packages/app/src/runtime/host-runtime.test.ts"]
+}

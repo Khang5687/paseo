@@ -7,27 +7,8 @@ const EMPTY_OBJECT_JSON_SCHEMA: Record<string, unknown> = {
   properties: {},
 };
 
-function formatStructuredContentForModel(structuredContent: unknown): string {
-  if (
-    !structuredContent ||
-    typeof structuredContent !== "object" ||
-    Array.isArray(structuredContent)
-  ) {
-    return JSON.stringify(structuredContent);
-  }
-
-  const record = structuredContent as Record<string, unknown>;
-  const summary: string[] = [];
-  for (const [key, value] of Object.entries(record)) {
-    if (!Array.isArray(value)) {
-      continue;
-    }
-    summary.push(`${key}_count=${value.length}`);
-  }
-
-  const json = JSON.stringify(structuredContent);
-  return summary.length > 0 ? `${summary.join("\n")}\n\n${json}` : json;
-}
+// The model reads this text on every later turn, so it is the structured payload alone: no
+// count/id summary header (every id is already in the JSON) and no pretty-print indentation.
 
 export function addModelVisibleStructuredContent(result: PaseoToolResult): PaseoToolResult {
   if (result.structuredContent === undefined || result.content.length > 0) {
@@ -39,7 +20,7 @@ export function addModelVisibleStructuredContent(result: PaseoToolResult): Paseo
     content: [
       {
         type: "text",
-        text: formatStructuredContentForModel(result.structuredContent),
+        text: JSON.stringify(result.structuredContent),
       },
     ],
   };

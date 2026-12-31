@@ -346,6 +346,7 @@ export function ShellLayoutProvider({
       viewport: solved.viewport,
       contentArea,
       canDockSidebars: solved.canDockSidebars,
+      canDockLeading: solved.canDockLeading,
       division,
       leading,
       center,
@@ -356,6 +357,7 @@ export function ShellLayoutProvider({
       solved.viewport,
       contentArea,
       solved.canDockSidebars,
+      solved.canDockLeading,
       division,
       leading,
       center,
@@ -711,6 +713,14 @@ export function useShellLayout(): ShellStructuralLayout {
     layout !== null ? () => layout : readFallbackStructuralShellLayout,
     layout !== null ? () => layout : readFallbackStructuralShellLayout,
   );
+}
+
+/**
+ * True where the chat list only ever slides over the content: phones and upright touch tablets.
+ * Opening it there moves the panel target and leaves the saved dock preference alone.
+ */
+export function useAgentListOverlays(): boolean {
+  return !useShellLayout().canDockLeading;
 }
 
 /**

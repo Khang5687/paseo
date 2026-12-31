@@ -37,6 +37,7 @@ export function MenuRoot({
   defaultOpen,
   onOpenChange,
   compactMode,
+  startsInField,
   triggerRef,
   anchorRect,
   children,
@@ -45,6 +46,8 @@ export function MenuRoot({
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   compactMode?: MenuCompactMode;
+  /** Opens with the cursor in one of its own fields, so the keyboard stays up. */
+  startsInField?: boolean;
   triggerRef?: React.RefObject<View | null>;
   anchorRect?: Rect | null;
 }>): ReactElement {
@@ -53,6 +56,7 @@ export function MenuRoot({
     defaultOpen,
     onOpenChange,
     compactMode,
+    startsInField,
     triggerRef,
     anchorRect,
   });
@@ -70,6 +74,8 @@ type TriggerStyleProp = StyleProp<ViewStyle> | ((state: MenuTriggerState) => Sty
 export interface MenuTriggerProps extends Omit<PressableProps, "style" | "children"> {
   style?: TriggerStyleProp;
   children: ReactNode | ((state: MenuTriggerState) => ReactNode);
+  /** Asked at each press. A press it refuses does nothing. */
+  allowsPress?: (event: GestureResponderEvent) => boolean;
 }
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
@@ -100,10 +106,12 @@ export function useMenuTrigger({
   ref,
   disabled = false,
   onPress,
+  allowsPress,
 }: {
   ref?: Ref<View>;
   disabled?: boolean;
   onPress?: PressableProps["onPress"];
+  allowsPress?: MenuTriggerProps["allowsPress"];
 } = {}): MenuTriggerBinding {
   const ctx = useMenuContext("MenuTrigger");
   const { triggerRef, open, setOpen } = ctx;
@@ -116,11 +124,11 @@ export function useMenuTrigger({
   );
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
-      if (disabled) return;
+      if (disabled || allowsPress?.(event) === false) return;
       onPress?.(event);
       setOpen(!open);
     },
-    [disabled, onPress, open, setOpen],
+    [allowsPress, disabled, onPress, open, setOpen],
   );
   const webProps = useMemo(() => (isWeb ? ({ "aria-expanded": open } as const) : null), [open]);
   return { ref: handleRef, onPress: handlePress, open, webProps };
@@ -180,10 +188,15 @@ export const MenuTriggerButton = forwardRef<View, MenuTriggerButtonProps>(
 );
 
 export const MenuTrigger = forwardRef<View, MenuTriggerProps>(function MenuTrigger(
-  { disabled, onPress, ...props },
+  { disabled, onPress, allowsPress, ...props },
   forwardedRef,
 ): ReactElement {
-  const trigger = useMenuTrigger({ ref: forwardedRef, disabled: Boolean(disabled), onPress });
+  const trigger = useMenuTrigger({
+    ref: forwardedRef,
+    disabled: Boolean(disabled),
+    onPress,
+    allowsPress,
+  });
   return (
     <MenuTriggerButton
       {...props}

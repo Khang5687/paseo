@@ -11,6 +11,7 @@ import {
   getDaemonAuthFailureReason,
   DaemonClient as HostClient,
 } from "@getpaseo/client/internal/daemon-client";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { describe, expect, test } from "vitest";
 import { withTimeout } from "../../utils/promise-timeout.js";
@@ -634,6 +635,8 @@ async function waitForCapturedLog(
         const { serverId, daemonPublicKeyB64 } = decodeOfferFromFragmentUrl(offerUrl);
         client = new HostClient({
           clientId: "paced-relay-regression",
+          // An app without paged history gets all of it in one answer, larger than a relay frame.
+          capabilities: { [CLIENT_CAPS.boundedTimelinePages]: false },
           webSocketFactory: Object.assign((url: string) => new WebSocket(url), { supportsDrain }),
           url: buildRelayWebSocketUrl({
             endpoint: `127.0.0.1:${relayPort}`,
@@ -663,11 +666,15 @@ async function waitForCapturedLog(
               images,
             },
           });
+          // The daemon looked at the picture and refused it, so the whole message got there.
           if (supportsDrain)
-            await withTimeout(creation, 30000, "Chunked workspace creation did not settle");
+            expect(
+              await withTimeout(creation, 30000, "Chunked workspace creation did not settle"),
+            ).toMatchObject({
+              error: expect.stringMatching(/Image attachment rejected|image exceeds/),
+            });
           else await expect(creation).rejects.toThrow(/too large.*32\.0 MiB/);
         }
-        expect((await client.fetchAgents()).entries).toHaveLength(supportsDrain ? 2 : 0);
         await expect(
           client.createWorkspace({
             source: { kind: "directory", path: daemon.workDir },
@@ -679,20 +686,21 @@ async function waitForCapturedLog(
             },
           }),
         ).rejects.toThrow(/too large.*100\.0 MiB/);
-        expect((await client.fetchAgents()).entries).toHaveLength(supportsDrain ? 2 : 0);
+        expect((await client.fetchAgents()).entries).toEqual([]);
         const agent = await client.createAgent({ provider: "claude", cwd: daemon.workDir });
         const attachment = client.sendMessage(agent.id, "Describe these screens.", {
           images: [{ data: "A".repeat(40 * 1024 * 1024), mimeType: "image/png" }],
         });
-        if (supportsDrain) await attachment;
-        else await expect(attachment).rejects.toThrow(/too large.*32\.0 MiB/);
+        await expect(attachment).rejects.toThrow(
+          supportsDrain ? "Image attachment rejected" : /too large.*32\.0 MiB/,
+        );
         await expect(
           client.sendMessage(agent.id, "Describe these screens.", {
             images: [{ data: "A".repeat(101 * 1024 * 1024), mimeType: "image/png" }],
           }),
         ).rejects.toThrow(/too large.*100\.0 MiB/);
         await client.sendMessage(agent.id, "A small follow-up still works.");
-        expect((await client.fetchAgents()).entries).toHaveLength(supportsDrain ? 3 : 1);
+        expect((await client.fetchAgents()).entries).toHaveLength(1);
         // Respect the per-item content budget while exceeding the relay frame limit.
         const text = "x".repeat(240 * 1024);
         for (let row = 0; row < 220; row++)

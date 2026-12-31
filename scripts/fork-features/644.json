@@ -1,0 +1,9 @@
+{
+  "pr": 644,
+  "title": "fix(app): typed words stay when a box closes, and a schedule asks before it is thrown away",
+  "tests": [
+    "packages/app/src/keyboard/focus-return.browser.test.tsx",
+    "packages/app/src/schedules/schedule-form-model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/typed-words-stay.spec.ts"]
+}

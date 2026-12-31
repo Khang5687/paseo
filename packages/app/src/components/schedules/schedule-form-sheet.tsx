@@ -19,13 +19,16 @@ import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import type { ScheduleCadence, ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { ComboboxItem } from "@/components/ui/combobox";
 import { Button } from "@/components/ui/button";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import { HostStatusIcon } from "@/hosts/host-status-icon";
+import { buildHostNameHints } from "@/hosts/host-name-hints";
 import { createControlGeometry, type ControlSize } from "@/components/ui/control-geometry";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useProviderIcon } from "@/components/provider-icons";
 import { CadenceEditor } from "@/components/schedules/cadence-editor";
 import {
@@ -55,7 +58,11 @@ import type {
   ScheduleFormModel,
   ScheduleFormSnapshot,
   ScheduleFormState,
+  ScheduleStart,
+  ScheduleSubmitBlocker,
 } from "@/schedules/schedule-form-model";
+import { parseScheduleMaxRuns } from "@/schedules/schedule-form-model";
+import { askToDiscard } from "@/settings-edits";
 import { validateCron } from "@/utils/schedule-format";
 import { toErrorMessage } from "@/utils/error-messages";
 import { getDeviceTimeZone } from "@/utils/device-timezone";
@@ -66,12 +73,21 @@ export interface ScheduleFormSheetProps {
   onClose: () => void;
   mode: "create" | "edit";
   schedule?: ScheduleSummary;
+  /** Create only: what he came from (`schedule-start.ts`). */
+  start?: ScheduleStart | null;
 }
 
+// canSubmit stays false while Max runs is invalid, so a submit only ever sees a valid value.
 function parseMaxRuns(raw: string): number | null {
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  const parsed = parseScheduleMaxRuns(raw);
+  return parsed.ok ? parsed.value : null;
 }
+
+const SUBMIT_BLOCKER_LABELS: Record<ScheduleSubmitBlocker, string> = {
+  prompt: "Add a prompt",
+  project: "Pick a project",
+  model: "Pick a model",
+};
 
 function requireCronCadence(
   cadence: Extract<ScheduleCadence, { type: "cron" }> | undefined,
@@ -130,6 +146,7 @@ function buildSnapshot(input: {
   mode: "create" | "edit";
   serverId: string | undefined;
   schedule: ScheduleSummary | undefined;
+  start: ScheduleStart | null | undefined;
   hosts: readonly ScheduleFormHost[];
   projectTargets: ReturnType<typeof buildScheduleProjectTargets>;
   preferences: FormPreferences;
@@ -148,6 +165,7 @@ function buildSnapshot(input: {
         serverId: input.serverId,
         hosts: input.hosts,
       }),
+      start: input.start,
       projectTargets: input.projectTargets,
       preferences: input.preferences,
       timezone: input.timezone,
@@ -240,6 +258,7 @@ function OpenScheduleFormSheet({
   onDismiss,
   mode,
   schedule,
+  start,
 }: ScheduleFormSheetProps & { onDismiss: () => void }): ReactElement {
   const { t } = useTranslation();
   const controlSize: ControlSize = "md";
@@ -259,12 +278,13 @@ function OpenScheduleFormSheet({
         mode,
         serverId,
         schedule,
+        start,
         hosts,
         projectTargets,
         preferences,
         timezone,
       }),
-    [hosts, mode, preferences, projectTargets, schedule, serverId, timezone],
+    [hosts, mode, preferences, projectTargets, schedule, serverId, start, timezone],
   );
   const model = useScheduleFormModel(snapshot);
   const state = useSyncExternalStore(model.subscribe, model.getState, model.getState);
@@ -276,6 +296,24 @@ function OpenScheduleFormSheet({
   });
 
   const isSubmitting = isCreating || isUpdating;
+  const asksBeforeClosing = !isSubmitting && model.hasTypedChanges();
+  const isAskingRef = useRef(false);
+  const handleClose = useCallback(async () => {
+    if (!asksBeforeClosing) {
+      onClose();
+      return;
+    }
+    if (isAskingRef.current) return;
+    isAskingRef.current = true;
+    try {
+      if (await askToDiscard()) onClose();
+    } finally {
+      isAskingRef.current = false;
+    }
+  }, [asksBeforeClosing, onClose]);
+  const requestClose = useCallback(() => {
+    void handleClose();
+  }, [handleClose]);
   const cadenceError =
     state.cadence.type === "cron" ? validateCron(state.cadence.expression) : null;
   const canSubmit = state.canSubmit && cadenceError === null && !isSubmitting;
@@ -412,37 +450,41 @@ function OpenScheduleFormSheet({
     };
   }, [mode, schedule?.target.type, t]);
 
+  // A grey Create button says why: the first thing the form still needs. The fields' own errors
+  // (cadence, Max runs) already show under them, so they get no line here.
+  const submitBlockerLabel =
+    !canSubmit && !isSubmitting && state.submitBlocker
+      ? SUBMIT_BLOCKER_LABELS[state.submitBlocker]
+      : null;
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button
-          style={styles.footerButton}
-          variant="secondary"
-          onPress={onClose}
-          disabled={isSubmitting}
-        >
-          {t("common.actions.cancel")}
-        </Button>
-        <Button
-          style={styles.footerButton}
-          variant="default"
-          onPress={handleSubmitPress}
-          disabled={!canSubmit}
-          loading={isSubmitting}
-          testID="schedule-form-submit"
-        >
-          {mode === "edit" ? t("schedules.save") : t("schedules.create")}
-        </Button>
+      <View style={styles.footerStack}>
+        {submitBlockerLabel ? <SubmitBlocker>{submitBlockerLabel}</SubmitBlocker> : null}
+        <SheetActions>
+          <Button variant="secondary" onPress={requestClose} disabled={isSubmitting}>
+            {t("common.actions.cancel")}
+          </Button>
+          <Button
+            variant="default"
+            onPress={handleSubmitPress}
+            disabled={!canSubmit}
+            loading={isSubmitting}
+            testID="schedule-form-submit"
+          >
+            {mode === "edit" ? t("schedules.save") : t("schedules.create")}
+          </Button>
+        </SheetActions>
       </View>
     ),
-    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose, t],
+    [canSubmit, handleSubmitPress, isSubmitting, mode, requestClose, submitBlockerLabel, t],
   );
 
   return (
     <AdaptiveModalSheet
       header={header}
       visible={visible}
-      onClose={onClose}
+      onClose={requestClose}
+      preventAutoDismiss={asksBeforeClosing}
       onDismiss={onDismiss}
       footer={footer}
       testID="schedule-form-sheet"
@@ -518,7 +560,6 @@ function ScheduleFormFields({
           initialValue={state.prompt}
           onChangeText={model.setPrompt}
           placeholder={t("schedules.promptHint")}
-          style={styles.multilineInput}
           multiline
           numberOfLines={4}
           textAlignVertical="top"
@@ -541,7 +582,11 @@ function ScheduleFormFields({
         size={controlSize}
       />
 
-      <Field label={t("schedules.maxRuns")}>
+      <Field
+        label={t("schedules.maxRuns")}
+        error={state.maxRunsError}
+        testID="schedule-max-runs-field"
+      >
         <FormTextInput
           size={controlSize}
           testID="schedule-max-runs-input"
@@ -576,26 +621,30 @@ function ScheduleTargetFields({
   mutationServerId,
 }: ScheduleTargetFieldsProps): ReactElement {
   const { t } = useTranslation();
+  // Two hosts with the same name show their server ids in muted text, so the picker never lists
+  // the same name twice with nothing to tell them apart.
+  const hostNameHints = useMemo(() => buildHostNameHints(state.hosts), [state.hosts]);
   const hostOptions = useMemo<SelectFieldOption<string>[]>(
     () =>
       state.hosts.map((host) => ({
         id: host.serverId,
         value: host.serverId,
         label: host.label,
+        description: hostNameHints.get(host.serverId),
         testID: buildScheduleHostOptionTestId(host.serverId),
       })),
-    [state.hosts],
+    [hostNameHints, state.hosts],
   );
   const selectedHost = state.hosts.find((host) => host.serverId === state.selectedServerId) ?? null;
   const selectedHostDisplay = useMemo<SelectFieldDisplay | null>(() => {
     if (selectedHost) {
-      return { label: selectedHost.label };
+      return { label: selectedHost.label, description: hostNameHints.get(selectedHost.serverId) };
     }
     if (state.selectedServerId) {
       return { label: state.selectedServerId };
     }
     return null;
-  }, [selectedHost, state.selectedServerId]);
+  }, [hostNameHints, selectedHost, state.selectedServerId]);
   const projectOptions = state.projectOptions;
   const modeOptions = useMemo<SelectFieldOption<string>[]>(
     () =>
@@ -988,6 +1037,7 @@ function HostOptionItem({
     <ComboboxItem
       testID={option.testID}
       label={option.label}
+      description={option.description}
       selected={selected}
       active={active}
       onPress={onPress}
@@ -1064,13 +1114,25 @@ function ProviderGlyph({
   return <Icon size={16} color={styles.providerIcon.color} />;
 }
 
+function SubmitBlocker({ children }: { children: ReactNode }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
+  return (
+    <Text
+      style={[
+        styles.submitBlocker,
+        isCompact ? styles.submitBlockerCompact : styles.submitBlockerWide,
+      ]}
+      testID="schedule-form-submit-blocker"
+    >
+      {children}
+    </Text>
+  );
+}
+
 const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
 
   return {
-    multilineInput: {
-      minHeight: 96,
-    },
     readonlyField: {
       flexDirection: "row",
       alignItems: "center",
@@ -1101,13 +1163,19 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       justifyContent: "center",
     },
-    footer: {
+    footerStack: {
       flex: 1,
-      flexDirection: "row",
-      gap: theme.spacing[3],
+      gap: theme.spacing[2],
     },
-    footerButton: {
-      flex: 1,
+    submitBlocker: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+    },
+    submitBlockerCompact: {
+      textAlign: "center",
+    },
+    submitBlockerWide: {
+      textAlign: "right",
     },
     submitError: {
       color: theme.colors.statusDanger,

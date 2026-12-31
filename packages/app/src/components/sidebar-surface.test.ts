@@ -38,7 +38,7 @@ describe("sidebar surface resolution", () => {
 
   it("maps each sidebar surface role to its matching backdrop ladder", () => {
     expect(getSidebarSurfaceBackdrops("surfaceSidebar")).toEqual({
-      base: "surfaceSidebar",
+      base: "canvasSidebar",
       hover: "surfaceSidebarHover",
       selected: "surfaceSidebarSelected",
     });
@@ -49,7 +49,8 @@ describe("sidebar surface resolution", () => {
     });
   });
 
-  it("recedes archived rows at rest on both surfaceSidebar and surface0", () => {
+  it("recedes archived rows at rest on both the docked sidebar and surface0", () => {
+    expect(archivedRowRecedes("canvasSidebar")).toBe(true);
     expect(archivedRowRecedes("surfaceSidebar")).toBe(true);
     expect(archivedRowRecedes("surface0")).toBe(true);
     expect(archivedRowRecedes("surfaceSidebarHover")).toBe(false);

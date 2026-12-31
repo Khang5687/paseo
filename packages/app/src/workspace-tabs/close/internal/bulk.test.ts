@@ -1,3 +1,4 @@
+import { assert as assertProperty, integer, property, tuple } from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import {
@@ -33,6 +34,34 @@ function makeFileTab(path: string): WorkspaceTabDescriptor {
     target: { kind: "file", path },
   };
 }
+
+const howMany = integer({ min: 0, max: 4 });
+
+it("rule: the close question counts as a person does: 1 agent, 2 agents, never agent(s)", () => {
+  assertProperty(
+    property(
+      tuple(howMany, howMany, howMany).filter((counts) => counts.some((count) => count > 0)),
+      ([agents, terminals, tabs]) => {
+        const message = buildBulkCloseConfirmationMessage(
+          classifyBulkClosableTabs([
+            ...Array.from({ length: agents }, (_, index) => makeAgentTab(`a${index}`)),
+            ...Array.from({ length: terminals }, (_, index) => makeTerminalTab(`t${index}`)),
+            ...Array.from({ length: tabs }, (_, index) => makeFileTab(`/repo/${index}.md`)),
+          ]),
+        );
+        const said = message.match(/\d+ (?:agent|terminal|tab)\S*/g) ?? [];
+        const expected = [
+          [agents, "agent"],
+          [terminals, "terminal"],
+          [tabs, "tab"],
+        ].flatMap(([count, noun]) =>
+          count === 0 ? [] : [`${count} ${noun}${count === 1 ? "" : "s"}`],
+        );
+        expect(said.map((words) => words.replace(/[.,]$/, ""))).toEqual(expected);
+      },
+    ),
+  );
+});
 
 describe("workspace bulk close helpers", () => {
   it("classifies agent, terminal, and passive tabs for shared bulk close handling", () => {

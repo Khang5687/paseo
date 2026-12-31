@@ -8,6 +8,7 @@ import type {
   UserMessageAuthorSchema,
 } from "./messages.js";
 import type { ProviderInstanceSettingsSnapshot } from "./provider-config.js";
+import type { CommandEnd } from "./run-tells/schemas.js";
 import type { z } from "zod";
 
 export type AgentProvider = string;
@@ -143,6 +144,8 @@ export interface ProviderSnapshotEntry {
   extends?: string;
   error?: string;
   models?: AgentModelDefinition[];
+  /** Reported models disabled in Provider settings; never also present in `models`. */
+  disabledModels?: AgentModelDefinition[];
   modes?: AgentMode[];
   fetchedAt?: string;
   label?: string;
@@ -226,7 +229,8 @@ export interface AgentPersistenceHandle {
 }
 
 export type AgentPromptContentBlock =
-  | { type: "text"; text: string }
+  // `placeholders` lists the `[Image #1]`-style tokens in `text` that name a labeled attachment.
+  | { type: "text"; text: string; placeholders?: string[] }
   | { type: "image"; data: string; mimeType: string }
   | AgentAttachment;
 
@@ -363,6 +367,8 @@ export type ToolCallDetail =
       label?: string;
       text?: string;
       icon?: ToolCallIconName;
+      /** The parts of a `command_ended` notice (docs/run-tells.md). */
+      commandEnd?: CommandEnd;
     }
   | {
       type: "plan";
@@ -414,12 +420,25 @@ export type ToolCallTimelineItem =
   | ToolCallFailedTimelineItem
   | ToolCallCanceledTimelineItem;
 
+export interface ErrorTimelineItem {
+  type: "error";
+  message: string;
+  /** Repeats a failed compaction for clients that cannot read `outcome` on its marker. */
+  compaction?: boolean;
+}
+
 export interface CompactionTimelineItem {
   [key: string]: unknown;
   type: "compaction";
   status: "loading" | "completed";
   trigger?: "auto" | "manual";
   preTokens?: number;
+  /** Context size after the compaction, when the provider reports one. */
+  postTokens?: number;
+  /** Set on a "completed" marker when the compaction ended without compacting. */
+  outcome?: "failed" | "canceled";
+  /** Why a "failed" compaction ended, in the provider's words. */
+  reason?: string;
 }
 
 export interface PluginTimelineItem {
@@ -458,6 +477,15 @@ export interface AgentTaskItem {
   activeForm?: string;
 }
 
+/**
+ * A file the daemon saved for a user message and named in the prompt as `[Image #N]: <path>` or
+ * `[File #N]: <path>`. `label` is the token without brackets, as typed in the text.
+ */
+export interface UserMessageAttachmentFile {
+  label: string;
+  path: string;
+}
+
 export interface UploadedImage {
   id: string;
   fileName: string;
@@ -474,15 +502,18 @@ export type AgentTimelineItem =
       text: string;
       messageId?: string;
       clientMessageId?: string;
+      attachmentFiles?: UserMessageAttachmentFile[];
       images?: UploadedImage[];
       /** The account that sent it, stamped by the daemon and never taken from a client. */
       author?: UserMessageAuthor;
+      /** No turn took it and its sender got it back to send again. */
+      returned?: boolean;
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
-  | { type: "error"; message: string }
+  | ErrorTimelineItem
   | {
       type: "notification";
       level: "info" | "warning" | "error";
@@ -588,6 +619,34 @@ export interface AgentPermissionRequest {
   suggestions?: AgentPermissionUpdate[];
   actions?: AgentPermissionAction[];
   metadata?: AgentMetadata;
+  // COMPAT(questionBoxDrafts): fork. Absent until someone picks something in a question box.
+  draftAnswers?: AgentPermissionDraft;
+}
+
+/** A file attached to a question box answer, already uploaded to the host. */
+export interface AgentPermissionDraftFile {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  path: string;
+}
+
+/** One question's half answer in a question box: option indexes, typed words, files. */
+export interface AgentPermissionDraftAnswer {
+  selected: number[];
+  text: string;
+  files: AgentPermissionDraftFile[];
+}
+
+/**
+ * The picks of a half-filled question box (`kind: "question"`), kept on the pending permission
+ * so every device shows them. Keyed by question index. The newer `updatedAt` wins.
+ */
+export interface AgentPermissionDraft {
+  answers: Record<string, AgentPermissionDraftAnswer>;
+  /** Ms since epoch, as on question answers. */
+  updatedAt: number;
 }
 
 export type AgentPermissionResponse =

@@ -1,0 +1,5 @@
+{
+  "pr": 726,
+  "title": "fix(app): words after a pause no longer come in one lump",
+  "tests": ["packages/app/src/hooks/use-revealed-text.browser.test.tsx"]
+}

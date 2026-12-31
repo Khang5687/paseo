@@ -1,0 +1,10 @@
+{
+  "pr": 310,
+  "title": "fix(omp): keep big tool results under OMP's output limit and recover a crashed turn",
+  "tests": [
+    "packages/server/src/server/agent/providers/omp/agent.test.ts",
+    "packages/server/src/server/agent/providers/omp/protocol-session.test.ts",
+    "packages/server/src/server/agent/providers/omp/cli-runtime.test.ts",
+    "packages/server/src/server/agent/providers/omp/history-mapper.test.ts"
+  ]
+}

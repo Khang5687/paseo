@@ -302,6 +302,10 @@ export interface ImagePressEvent {
   altText: string;
 }
 
+export interface TextPressEvent {
+  text: string;
+}
+
 export interface TaskListItemPressEvent {
   index: CodegenTypes.Int32;
   checked: boolean;
@@ -515,6 +519,17 @@ export interface NativeProps extends ViewProps {
    * @default false
    */
   enableImagePress?: CodegenTypes.WithDefault<boolean, false>;
+  /**
+   * Callback fired when plain text is tapped once. Receives the rendered text from
+   * its start to the end of the tapped line.
+   */
+  onTextPress?: CodegenTypes.BubblingEventHandler<TextPressEvent>;
+  /**
+   * Gates `onTextPress`. Set automatically by the JS wrapper.
+   *
+   * @default false
+   */
+  enableTextPress?: CodegenTypes.WithDefault<boolean, false>;
   /**
    * Callback fired when a task list checkbox is tapped.
    * Receives the 0-based task index, current checked state, and the item's plain text.

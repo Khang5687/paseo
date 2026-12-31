@@ -43,6 +43,33 @@ test.describe("Keyboard Tab reachability", () => {
     }
   });
 
+  test("a held Shift+Tab changes the mode once and does not walk out of the composer", async ({
+    page,
+  }) => {
+    const session = await seedMockAgentWorkspace({
+      repoPrefix: "tab-held-composer-",
+      title: "Held Shift+Tab",
+    });
+    try {
+      await openAgentRoute(page, session);
+      const composer = composerLocator(page);
+      await composer.click();
+      const mode = page.getByRole("button", { name: /^Select agent mode/ });
+      const before = await mode.textContent();
+
+      await page.keyboard.down("Shift");
+      // The browser marks the second and third as repeats of the first.
+      for (let press = 0; press < 3; press += 1) await page.keyboard.down("Tab");
+      await expect(composer).toBeFocused();
+      await page.keyboard.up("Tab");
+      await page.keyboard.up("Shift");
+      await expect(mode).not.toHaveText(before ?? "");
+      await expect(composer).toBeFocused();
+    } finally {
+      await session.cleanup();
+    }
+  });
+
   test("Tab reaches the header, New tab panel, and settings icon controls", async ({ page }) => {
     const workspace = await seedWorkspace({ repoPrefix: "tab-reach-icons-" });
     try {

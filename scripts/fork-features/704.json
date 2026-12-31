@@ -1,0 +1,8 @@
+{
+  "pr": 704,
+  "title": "fix(app): a new chat keeps its words until the host has the chat",
+  "tests": [
+    "packages/app/src/composer/quick-second-send.browser.test.tsx",
+    "packages/app/src/stores/draft-store/keep-draft-on-device.test.ts"
+  ]
+}

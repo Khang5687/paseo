@@ -1,0 +1,5 @@
+{
+  "pr": 819,
+  "title": "fix(server): see a new Git repository also when git init is slow",
+  "tests": ["packages/server/src/server/workspace-reconciliation-service.test.ts"]
+}

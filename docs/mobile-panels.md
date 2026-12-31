@@ -27,7 +27,7 @@ Native cannot use Reanimated for panel slides: Reanimated pauses ShadowTree comm
 - Never suspend retained native subtrees with `Suspense` or `react-freeze` (web chat suspends through `retained-chat-content.web.tsx`).
 - Never wrap native panel hosts or animated panel nodes in appearance keys or Unistyles dynamic styles.
 - Keep `SidebarModelProvider` outside `MobileGestureWrapper` so Gesture Handler's `collapsable={false}` reaches the native `View`.
-- Gesture progress must not update React state. At gesture start, `MobilePanelsProvider` publishes only the opening overlay panel via `useIsMobilePanelOpening` so compact native Explorer can mount on demand on the first opening swipe without idle pre-mounting or re-rendering other panels.
+- Gesture progress must not update React state. At gesture start, `MobilePanelsProvider` publishes only the opening overlay panel via `useIsMobilePanelOpening` so compact native Explorer can mount on the first opening swipe without re-rendering other panels. Mostly it is mounted by then ([built ahead](#the-explorer-is-built-ahead)).
 
 ## Gesture Handler 2.32 Traps
 
@@ -39,3 +39,44 @@ Native cannot use Reanimated for panel slides: Reanimated pauses ShadowTree comm
 ## Verification
 
 `model.test.ts`, `position.test.ts`, and `provider.browser.test.tsx` cover state transitions and web swipes. No automated test drives the native driver; check drawer motion on a device.
+
+## In the fork
+
+### The Explorer is built ahead
+
+On iOS and Android the closed Explorer drawer of the open workspace is built about 1 s after the chat settles, and kept ready (`useOpensNext` in `packages/app/src/screens/workspace/explorer-sidebar/use-opens-next.ts`). Building or dropping it never falls into a tap: it waits while the chat list is open or a chat opens. It also waits until the host has listed the workspace, since a chat drawn from the cache may be gone.
+
+### Opening the list on an upright iPad
+
+A touch tablet below `TOUCH_LEADING_DOCK_MIN_WIDTH` (an upright iPad) never docks the list: docked,
+it would leave the chat 500 of 820 points. The rest of the layout stays wide. There, and on phones,
+the menu button and every other command that opens the list must move the panel target, not the dock
+preference, or the press shows nothing. Pass `useAgentListOverlays()` as `isCompact` to the
+`*AgentListForLayout` actions; `useIsCompactFormFactor()` is the wrong question for them. The rule
+reads the width, never the height, because a soft keyboard shortens an upright window.
+
+### Taps on a closing panel
+
+In a browser a child with `pointer-events: auto`, or in a `box-none` view, still takes taps under a host with `none`; so `closing-overlay-mark.web.ts` marks a closing host and one stylesheet rule stops that for everything in it.
+
+### Integration rules
+
+- Relate a scroller to a panel gesture through a gesture object: wrap it in a `GestureDetector`
+  with `Gesture.Native()` and `blocksExternalGesture`, `requireExternalGestureToFail`, or
+  `simultaneousWithExternalGesture`. Gesture Handler's component props convert only
+  `simultaneousHandlers` and `waitFor` to handler tags. `blocksHandlers` reaches native as is: the
+  sidebar chip row passed the close pan's ref through it, Android copied the whole gesture into the
+  handler config, and the app ran out of memory at launch with its JS thread stuck in
+  `createGestureHandler`.
+- A `Gesture.Native()` that blocks a panel gesture needs `.disallowInterruption(true)` and
+  `.shouldCancelWhenOutside(false)`; `usePanelAwareHorizontalScrollGesture` sets both, so prefer
+  `components/ui/scroll-view` over a gesture of your own. Blocking only makes the panel gesture
+  wait: when the scroller's handler is cancelled instead of ending, the wait is over and the panel
+  gesture activates mid-drag. On Android two things cancel it. The finger leaving its view
+  (`shouldCancelWhenOutside` defaults to `true` there). And a vertical scroller around it taking the
+  touch once the finger drifts down: Gesture Handler asks that scroller directly, so
+  `requestDisallowInterceptTouchEvent` does not stop it, and its activation cancels every handler
+  without `disallowInterruption`. The pan runs alongside the vertical scroller
+  (`SidebarListScroll`'s `simultaneousHandlers`), so it then follows the finger. The sidebar chip
+  row had its own gesture with only `shouldCancelWhenOutside(false)`; once the phone sidebar became
+  one scrolling list, a sideways drag on it that drifted down moved the sidebar.

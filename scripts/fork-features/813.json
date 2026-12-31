@@ -1,0 +1,10 @@
+{
+  "pr": 813,
+  "title": "perf(server): watch checkouts on a thread of their own on Linux",
+  "tests": [
+    "packages/server/src/server/file-observer/index.test.ts",
+    "packages/server/src/server/file-observer/internal/linux.test.ts",
+    "packages/server/src/server/file-observer/internal/observer-thread.test.ts",
+    "packages/server/src/server/workspace-git-service.observation.integration.test.ts"
+  ]
+}

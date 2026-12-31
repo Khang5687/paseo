@@ -862,6 +862,16 @@ function ModelRowProfileAction({
   );
 }
 
+function modelRowDescription(
+  row: ProviderSelectionModelRow,
+  { showProviderLabel, isCompact }: { showProviderLabel: boolean; isCompact: boolean },
+): string | undefined {
+  // Why the model cannot be used is the one description every row has room for.
+  if (row.unavailable) return row.description;
+  if (showProviderLabel) return buildProviderQualifiedDescription(row);
+  // Beside the name a phone has room for a word or two of the description, which says nothing.
+  return isCompact ? undefined : row.description;
+}
 export function ModelRow({
   row,
   serverId,
@@ -895,6 +905,7 @@ export function ModelRow({
   onEditProfiles?: () => void;
 }) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const [isHovered, setIsHovered] = useState(false);
   const leadingSlot = useMemo(
     () => <ModelProviderGlyph provider={row.provider} serverId={serverId} size={ICON_SIZE.sm} />,
@@ -902,8 +913,7 @@ export function ModelRow({
   );
 
   const unavailable = row.unavailable === true;
-  const description =
-    showProviderLabel && !unavailable ? buildProviderQualifiedDescription(row) : row.description;
+  const description = modelRowDescription(row, { showProviderLabel, isCompact });
   const primary = profiledRows[profiledRows.length - 1];
 
   const handleCreateProfile = useCallback(() => {
@@ -1010,7 +1020,6 @@ export function ModelRow({
     [isActive, unavailable],
   );
 
-  const isCompact = useIsCompactFormFactor();
   return (
     <View
       style={[styles.modelRowHoverBoundary, styles.browserModelRow]}
@@ -1481,6 +1490,11 @@ function IndependentModelList({
       activeModelIndex,
     }),
     hasHeader: Boolean(header),
+    // Pressing a row focuses it on pointer down, which activates it. Until the list has
+    // reported which rows are fully visible, a reveal would guess and center the row, moving
+    // it out from under the pointer before release, so the browser sends the click to the
+    // list and the press never selects. Wait for the visible rows instead.
+    waitForViewable: true,
     listKey: rows,
   });
 
@@ -1494,6 +1508,10 @@ function IndependentModelList({
         ListHeaderComponent={header}
         keyExtractor={getModelRowKey}
         onScrollToIndexFailed={reveal.onScrollToIndexFailed}
+        // Without getItemLayout the list only scrolls as far as it has measured, so revealing an
+        // unmeasured row (ArrowUp wrapping to the end of a long catalog) advances one render
+        // batch at a time. Every content growth must retry or the reveal stalls.
+        onContentSizeChange={reveal.onContentSizeChange}
         onViewableItemsChanged={reveal.onViewableItemsChanged}
         viewabilityConfig={reveal.viewabilityConfig}
         style={styles.virtualizedModelList}

@@ -78,6 +78,7 @@ export const EnrichedMarkdownText = ({
   onLinkLongPress,
   onLinkContextMenu,
   onImagePress,
+  onTextPress,
   onTaskListItemPress,
   enableTaskListItemToggle = true,
   onCopyPress,
@@ -248,6 +249,11 @@ export const EnrichedMarkdownText = ({
       altText
     });
   }, [onImagePress]);
+  const handleTextPress = useCallback(e => {
+    onTextPress?.({
+      text: e.nativeEvent.text
+    });
+  }, [onTextPress]);
   const handleTaskListItemPress = useCallback(e => {
     const {
       index,
@@ -326,6 +332,8 @@ export const EnrichedMarkdownText = ({
     onLinkContextMenu: handleLinkContextMenu,
     onImagePress: handleImagePress,
     enableImagePress: onImagePress != null,
+    onTextPress: handleTextPress,
+    enableTextPress: onTextPress != null,
     onTaskListItemPress: handleTaskListItemPress,
     enableTaskListItemToggle,
     onCopyPress: handleCopyPress,

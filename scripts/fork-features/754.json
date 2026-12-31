@@ -1,0 +1,6 @@
+{
+  "pr": 754,
+  "title": "fix(app): go back to the draft a recording belongs to",
+  "tests": ["packages/app/src/utils/host-routes.test.ts"],
+  "e2e": ["packages/app/e2e/browser/dictation-decoupling.spec.ts"]
+}

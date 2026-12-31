@@ -16,7 +16,11 @@ import {
   createAssistantImageFilePreviewAttachmentId,
   createAssistantImageFileReadKey,
 } from "./acquisition-cache";
-import { computeSampledByteFingerprint, parseRasterImageDimensions } from "./raster-dimensions";
+import {
+  computeSampledByteFingerprint,
+  parseRasterImageDimensions,
+  type RasterImageDimensions,
+} from "./raster-dimensions";
 
 export interface AssistantImageFileAcquisitionPort {
   readFileConditional(
@@ -37,6 +41,8 @@ export interface LocatedAssistantImage {
   attachment: AttachmentMetadata;
   /** True when raster header dimensions were validated directly from the acquired bytes. */
   preDecoded: boolean;
+  /** The size in the file's header. Absent when the header does not give one, as for SVG. */
+  size?: RasterImageDimensions;
 }
 
 export interface AssistantImageAcquisition {
@@ -264,6 +270,16 @@ export const defaultWorkspaceImageReadCoordinator = createWorkspaceImageReadCoor
   onClear: () => defaultWorkspaceFileCache.clear(),
 });
 
+function cachedSize({
+  width,
+  height,
+}: {
+  width?: number;
+  height?: number;
+}): RasterImageDimensions | undefined {
+  return width !== undefined && height !== undefined ? { width, height } : undefined;
+}
+
 async function readAssistantImageFile(input: {
   port: AssistantImageFileAcquisitionPort;
   hostKey: string;
@@ -312,10 +328,8 @@ async function readAssistantImageFile(input: {
         storageKey: verifiedAttachment.storageKey,
       }));
     if (stillExists && cached) {
-      return {
-        attachment: stillExists,
-        preDecoded: cached.width !== undefined && cached.height !== undefined,
-      };
+      const size = cachedSize(cached);
+      return { attachment: stillExists, preDecoded: size !== undefined, size };
     }
     await fileCache.delete(target);
     const fullConditional = await port.readFileConditional(cwd, path);
@@ -363,7 +377,7 @@ async function readAssistantImageFile(input: {
     });
   }
 
-  return { attachment, preDecoded: dimensions !== null };
+  return { attachment, preDecoded: dimensions !== null, size: dimensions ?? undefined };
 }
 
 export function createAssistantImageFileAcquisition(input: {

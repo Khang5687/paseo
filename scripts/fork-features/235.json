@@ -1,0 +1,12 @@
+{
+  "pr": 235,
+  "title": "feat(voice): only a stop word cuts the agent's voice",
+  "tests": [
+    "packages/server/src/server/session/voice/stop-words.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/session/voice/voice-session.readback.test.ts",
+    "packages/server/src/server/session/voice/voice-turn-controller.test.ts",
+    "packages/server/src/server/speech/providers/local/sherpa/sherpa-parakeet-stt.test.ts",
+    "packages/app/src/voice/voice-runtime.test.ts"
+  ]
+}

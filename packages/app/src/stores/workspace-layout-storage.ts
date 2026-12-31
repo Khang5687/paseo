@@ -27,6 +27,7 @@ const WorkspaceTabTargetStorageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("draft"),
     draftId: z.string(),
     setup: WorkspaceDraftTabSetupStorageSchema.optional(),
+    labels: z.record(z.string(), z.string()).optional(),
   }),
   z.strictObject({ kind: z.literal("agent"), agentId: z.string() }),
   z.strictObject({
@@ -34,6 +35,7 @@ const WorkspaceTabTargetStorageSchema = z.discriminatedUnion("kind", [
     parentAgentId: z.string(),
     subagentId: z.string(),
   }),
+  z.strictObject({ kind: z.literal("btw"), agentId: z.string() }),
   z.strictObject({ kind: z.literal("terminal"), terminalId: z.string() }),
   z.strictObject({ kind: z.literal("browser"), browserId: z.string() }),
   z.strictObject({ kind: z.literal("changes_tree") }),
@@ -44,6 +46,7 @@ const WorkspaceTabTargetStorageSchema = z.discriminatedUnion("kind", [
     path: z.string(),
     lineStart: z.number().int().positive().optional(),
     lineEnd: z.number().int().positive().optional(),
+    serverId: z.string().optional(),
   }),
   z.strictObject({
     kind: z.literal("working_diff"),

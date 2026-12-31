@@ -1,0 +1,6 @@
+{
+  "pr": 742,
+  "title": "fix(app): the header menu stays open while a new workspace loads",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/workspace-lifecycle-and-archive.spec.ts"]
+}

@@ -1,0 +1,5 @@
+{
+  "pr": 361,
+  "title": "feat(scripts): pull upstream in weekly; failed nightly syncs wait for Sunday night",
+  "tests": ["scripts/fork-build-lib.test.mjs"]
+}

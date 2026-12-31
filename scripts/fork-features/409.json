@@ -1,0 +1,6 @@
+{
+  "pr": 409,
+  "title": "fix(app): blink the project strip's working dot without redrawing 60 times a second",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/running-indicators.spec.ts"]
+}

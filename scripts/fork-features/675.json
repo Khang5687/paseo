@@ -1,0 +1,10 @@
+{
+  "pr": 675,
+  "title": "fix(app): a reloaded plugin's number and badge start afresh",
+  "tests": [
+    "packages/app/src/plugins/evaluate.test.ts",
+    "packages/app/src/plugins/needs-you-items/index.browser.test.tsx",
+    "packages/app/src/plugins/needs-you-links/index.browser.test.tsx",
+    "packages/app/src/plugins/project-rail-items/index.browser.test.tsx"
+  ]
+}

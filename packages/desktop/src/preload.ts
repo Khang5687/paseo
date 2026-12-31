@@ -86,6 +86,15 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
           ipcRenderer.removeListener("paseo:window:resized", listener);
         };
       },
+      onFocusChanged: (handler: EventHandler): (() => void) => {
+        const listener = (_ipcEvent: Electron.IpcRendererEvent, payload: unknown) => {
+          handler(payload);
+        };
+        ipcRenderer.on("paseo:window:focus-changed", listener);
+        return () => {
+          ipcRenderer.removeListener("paseo:window:focus-changed", listener);
+        };
+      },
       setBadgeCount: (count?: number) => ipcRenderer.invoke("paseo:window:setBadgeCount", count),
     }),
   },
@@ -96,10 +105,18 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
       ipcRenderer.invoke("paseo:dialog:askWithCheckbox", message, options),
     open: (options?: Record<string, unknown>) => ipcRenderer.invoke("paseo:dialog:open", options),
   },
+  files: {
+    save: (input: { fileName: string; bytes?: Uint8Array; sourcePath?: string; ask: boolean }) =>
+      ipcRenderer.invoke("paseo:files:save", input),
+    reveal: (path: string) => ipcRenderer.invoke("paseo:files:reveal", path),
+  },
   notification: {
     isSupported: () => ipcRenderer.invoke("paseo:notification:isSupported"),
     sendNotification: (payload: { title: string; body?: string; data?: Record<string, unknown> }) =>
       ipcRenderer.invoke("paseo:notification:send", payload),
+  },
+  capture: {
+    openCleanShot: () => ipcRenderer.invoke("paseo:capture:openCleanShot"),
   },
   opener: {
     openUrl: (url: string) => ipcRenderer.invoke("paseo:opener:openUrl", url),

@@ -1,7 +1,9 @@
 import {
   BUILT_IN_OWNER_ACCOUNT_ID,
   classifyHumanAccountRole,
+  isServiceAccount,
   type AccessAccountEntry,
+  type AccessAccountSummary,
   type AccessCredentialSummary,
   type AccessInvitationSummary,
   type AccessPolicy,
@@ -36,13 +38,7 @@ export type AccountRole = "owner" | "collaborator";
 
 export interface AccessSnapshot {
   policy: Pick<AccessPolicy, "mode" | "relayRequiresAuth">;
-  currentAccount: {
-    id: string;
-    service: boolean;
-    label: string;
-    avatarRevision: string | null;
-    permissions: readonly DaemonPermission[];
-  };
+  currentAccount: AccessAccountSummary & { permissions: readonly DaemonPermission[] };
   accounts: readonly AccessAccountEntry[];
   /** Only an account manager receives invitations. */
   invitations: readonly AccessInvitationSummary[] | undefined;
@@ -204,7 +200,7 @@ export function buildDevicesScreenModel(input: DevicesScreenInput): DevicesScree
   const { policy, currentAccount, accounts } = context.access;
   const account = buildYourAccount(context);
   const sharedAccounts = accounts
-    .filter((entry) => entry.id !== currentAccount.id && !entry.service)
+    .filter((entry) => entry.id !== currentAccount.id && !isServiceAccount(entry))
     .map((entry) => buildAccountView(entry, classifyHumanAccountRole(entry), context));
   const invitations = buildPendingInvitations(context, [account, ...sharedAccounts]);
   const yourAccount: YourAccountView = { ...account, pendingInvitations: invitations.yours };

@@ -1,4 +1,4 @@
-import type { AccessAccountsSnapshot } from "@getpaseo/client";
+import { DaemonRpcError, type AccessAccountsSnapshot } from "@getpaseo/client";
 import {
   ACCESS_PERMISSION_PRESETS,
   type AccessInvitationRequest,
@@ -108,7 +108,7 @@ export interface InviteFormSeed {
   /** The confirmed signed-in account on the current connection; null while unknown or stale. */
   currentAccountId: string | null;
   /** Non-null when reading the signed-in account failed on the current connection. */
-  accountError?: string | null;
+  accountError?: InviteAccountError | null;
   /** Null until the host answers. */
   endpoints: InviteEndpoints | null;
 }
@@ -125,9 +125,26 @@ export interface InviteFormDeps {
 /** Whether the footer offers `Create new invite`, and whether it can act right now. */
 export type InviteRetryState = "hidden" | "disabled" | "ready";
 
+/**
+ * Why the host would not say who is signed in. `noAccount`: this connection has no account on the
+ * host, which then refuses every invite, so the view says how to pair the device instead.
+ */
+export type InviteAccountError = { kind: "noAccount" } | { kind: "failed"; message: string };
+
+/**
+ * The host answers `permission_denied` to an access status request only when the connection has no
+ * account; any other failure keeps the host's own words.
+ */
+export function inviteAccountErrorOf(error: unknown): InviteAccountError {
+  if (error instanceof DaemonRpcError && error.code === "permission_denied") {
+    return { kind: "noAccount" };
+  }
+  return { kind: "failed", message: toErrorMessage(error) };
+}
+
 /** Why no invite came back. A failure without a message of its own is worded by the view. */
 export type InviteSubmitError =
-  | { kind: "failed"; message: string }
+  | InviteAccountError
   | { kind: "connectionLost" }
   | { kind: "noLink" };
 
@@ -179,7 +196,7 @@ export interface InviteFormModel {
   getState(): InviteFormState;
   subscribe(listener: () => void): () => void;
   /** Updates the confirmed signed-in account (null while unknown or stale) and any read error. */
-  applyCurrentAccount(accountId: string | null, accountError?: string | null): void;
+  applyCurrentAccount(accountId: string | null, accountError?: InviteAccountError | null): void;
   applyEndpoints(endpoints: InviteEndpoints | null): void;
   /** The host's accounts directory, each time it arrives. Tells what became of the invite. */
   applyDirectory(directory: AccessAccountsSnapshot): void;
@@ -223,7 +240,7 @@ interface Inputs {
   connectionChoice: InviteConnection | null;
   /** Confirmed signed-in account on the current connection, or null while unknown/stale. */
   currentAccountId: string | null;
-  accountError: string | null;
+  accountError: InviteAccountError | null;
   endpoints: InviteEndpoints | null;
   /** The last directory to arrive; it can list a new invite before the create request answers. */
   directory: AccessAccountsSnapshot | null;
@@ -287,8 +304,11 @@ function validateName(name: string): InviteNameError | null {
   return null;
 }
 
-/** Endpoints are plain data built in a fixed order, so the same answer serializes the same. */
-function sameEndpoints(a: InviteEndpoints | null, b: InviteEndpoints | null): boolean {
+/** Host answers are plain data built in a fixed order, so the same answer serializes the same. */
+function sameAnswer<T extends InviteEndpoints | InviteAccountError>(
+  a: T | null,
+  b: T | null,
+): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
@@ -331,7 +351,10 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     const targetAccountId =
       flow.kind === "connect_device" ? (targetAccount?.id ?? current.currentAccountId) : null;
     const needsAccount = flow.kind === "connect_device" && targetAccount === null;
-    const accountFailed = needsAccount && current.accountError !== null;
+    // Without an account the host refuses every invite, whoever it is for. Any other failure only
+    // stops an invite for the signed-in account.
+    const accountFailed =
+      current.accountError?.kind === "noAccount" || (needsAccount && current.accountError !== null);
     const loading =
       !accountFailed && (current.endpoints === null || (needsAccount && targetAccountId === null));
     const readyToCreate =
@@ -428,10 +451,7 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
       current.endpoints !== null &&
       current.endpoints.relayPairingUrl === null;
     const submitError: InviteSubmitError | null =
-      current.submitError ??
-      (readiness.accountFailed && current.accountError !== null
-        ? { kind: "failed", message: current.accountError }
-        : null);
+      current.submitError ?? (readiness.accountFailed ? current.accountError : null);
 
     const baseFields: Omit<InviteFormFields, "retry"> = {
       flow,
@@ -605,14 +625,17 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
       };
     },
     applyCurrentAccount(currentAccountId, accountError = null) {
-      if (inputs.currentAccountId === currentAccountId && inputs.accountError === accountError) {
+      if (
+        inputs.currentAccountId === currentAccountId &&
+        sameAnswer(inputs.accountError, accountError)
+      ) {
         return;
       }
       publish({ currentAccountId, accountError });
       maybeAutoCreate();
     },
     applyEndpoints(endpoints) {
-      if (sameEndpoints(inputs.endpoints, endpoints)) return;
+      if (sameAnswer(inputs.endpoints, endpoints)) return;
       publish({ endpoints });
       maybeAutoCreate();
     },

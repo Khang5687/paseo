@@ -1,0 +1,12 @@
+{
+  "pr": 807,
+  "title": "perf(server): starting a long OMP chat no longer holds the daemon's thread",
+  "tests": [
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/provider-subagents/store.test.ts",
+    "packages/server/src/server/agent/providers/omp/history-mapper.test.ts",
+    "packages/server/src/server/agent/providers/omp/history-reader.test.ts",
+    "packages/server/src/server/agent/timeline/sqlite-backend.test.ts",
+    "packages/server/src/server/database/daemon-database.test.ts"
+  ]
+}

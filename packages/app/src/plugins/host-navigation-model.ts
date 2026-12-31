@@ -10,12 +10,25 @@ interface HostNavigationOwner {
   openWorkspace(input: NavigateToWorkspaceInput): string;
   resolveWorkspace(input: { serverId: string; workspaceId: string }): string | null;
   createBrowser(input: { initialUrl: string }): { browserId: string };
+  /** Puts the text in a new draft's composer before its tab opens; returns the draft ID. */
+  createDraft(input: { serverId: string; text: string }): string;
   focusHost(serverId: string): void;
   /**
    * Runs after each navigation that succeeds, so the caller can dismiss what covers the
    * destination. A rejected target throws first, and the plugin can show the error where it is.
    */
   onNavigate?(): void;
+}
+
+function validDraftLabels(
+  labels: Readonly<Record<string, string>> | undefined,
+): Record<string, string> | undefined {
+  if (labels === undefined) return undefined;
+  const entries = Object.entries(labels);
+  if (entries.some(([key, value]) => !key.trim() || typeof value !== "string")) {
+    throw new Error("Labels must have non-empty keys and string values.");
+  }
+  return entries.length > 0 ? { ...labels } : undefined;
 }
 
 export function createPluginHostNavigation(
@@ -61,5 +74,24 @@ export function createPluginHostNavigation(
           owner.onNavigate?.();
         }
       : undefined,
+    openAgentDraft: ({ workspaceId, serverId: targetServerId, text = "", labels }) => {
+      if (!workspaceId.trim()) throw new Error("workspaceId is required.");
+      if (typeof text !== "string") throw new Error("text must be a string.");
+      const draftLabels = validDraftLabels(labels);
+      const destinationServerId = targetServerId ?? serverId;
+      const destinationWorkspaceId = owner.resolveWorkspace({
+        serverId: destinationServerId,
+        workspaceId,
+      });
+      if (!destinationWorkspaceId)
+        throw new Error("Workspace is unavailable on the requested host.");
+      const draftId = owner.createDraft({ serverId: destinationServerId, text });
+      owner.openWorkspace({
+        serverId: destinationServerId,
+        workspaceId: destinationWorkspaceId,
+        target: { kind: "draft", draftId, ...(draftLabels ? { labels: draftLabels } : {}) },
+      });
+      owner.onNavigate?.();
+    },
   };
 }

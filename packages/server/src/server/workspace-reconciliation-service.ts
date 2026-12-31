@@ -24,6 +24,8 @@ import { workspaceIdsForProjects } from "./workspace-directory.js";
 import { CheckoutReadSession } from "../utils/checkout-read-session.js";
 import { getGitCommonDirForWorktreeRoot } from "../utils/worktree-metadata.js";
 import { watchDirectory } from "../utils/watch-directory.js";
+import { isProjectIconFileName } from "../utils/project-icon.js";
+import type { ProjectIconStore } from "../utils/project-custom-icon.js";
 import { deriveProjectKey } from "./project-key.js";
 
 const resolveRealpath = promisify(realpath);
@@ -31,6 +33,9 @@ const resolveNativeRealpath = promisify(realpath.native);
 
 const DEFAULT_RESCAN_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_DEBOUNCE_MS = 100;
+// A `.git` that is not a repository yet is most often a `git init` still at work. Nothing inside it
+// wakes the watch, so its root is read again after these waits, then left to the rescan.
+const UNFINISHED_GIT_RETRY_MS = [1000, 2000, 4000];
 const INSPECTION_CONCURRENCY = 2;
 // Each checkout read runs ~15 Git commands. Reading every sibling at once
 // queued ~1,300 commands per rescan on a project with ~90 worktrees.
@@ -107,6 +112,8 @@ export interface WorkspaceReconciliationServiceOptions {
   onChanges?: (changes: ReconciliationChange[]) => void;
   workspaceGitService?: Pick<WorkspaceGitService, "getCheckout">;
   onProjectUpdate?: (update: ProjectUpdate) => void;
+  /** Daemon-wide icon cache; an icon file change drops the project's cached icon. */
+  projectIconStore?: Pick<ProjectIconStore, "invalidate">;
   onWorkspaceArchived?: (workspaceId: string) => void | Promise<void>;
   onWorkspacesChanged?: (workspaceIds: string[]) => Promise<void>;
   watchProjectRoot?: ProjectRootWatch;
@@ -176,6 +183,7 @@ export class WorkspaceReconciliationService {
   private readonly onChanges: ((changes: ReconciliationChange[]) => void) | null;
   private readonly workspaceGitService: Pick<WorkspaceGitService, "getCheckout"> | null;
   private readonly onProjectUpdate: ((update: ProjectUpdate) => void) | null;
+  private readonly projectIconStore: Pick<ProjectIconStore, "invalidate"> | null;
   private readonly onWorkspaceArchived: ((workspaceId: string) => void | Promise<void>) | null;
   private readonly onWorkspacesChanged: ((workspaceIds: string[]) => Promise<void>) | null;
   private readonly watchProjectRoot: ProjectRootWatch;
@@ -189,12 +197,19 @@ export class WorkspaceReconciliationService {
   private rootWatchSyncRequested = false;
   private rescanTimer: ReconciliationTimer | null = null;
   private debounceTimer: ReconciliationTimer | null = null;
+  private readonly unfinishedGitRoots = new Map<
+    string,
+    { reads: number; timer: ReconciliationTimer }
+  >();
+  private iconRefreshTimer: ReconciliationTimer | null = null;
   private started = false;
   private activePass: Promise<void> | null = null;
   private readonly disposeController = new AbortController();
   // Watched roots whose `.git` changed since the last observed pass. A metadata
   // pass reads only these; the periodic full pass covers everything else.
   private readonly changedRoots = new Set<string>();
+  // Project roots where a file that can be the automatic icon changed.
+  private readonly iconChangedRoots = new Set<string>();
   private reconcileQueuedMode: "metadata" | "full" | null = null;
 
   constructor(options: WorkspaceReconciliationServiceOptions) {
@@ -210,6 +225,7 @@ export class WorkspaceReconciliationService {
     this.onChanges = options.onChanges ?? null;
     this.workspaceGitService = options.workspaceGitService ?? null;
     this.onProjectUpdate = options.onProjectUpdate ?? null;
+    this.projectIconStore = options.projectIconStore ?? null;
     this.onWorkspaceArchived = options.onWorkspaceArchived ?? null;
     this.onWorkspacesChanged = options.onWorkspacesChanged ?? null;
     this.watchProjectRoot = options.watchProjectRoot ?? watchProjectRoot;
@@ -274,6 +290,8 @@ export class WorkspaceReconciliationService {
     this.unsubscribeWorkspaceRegistry = null;
     if (this.rescanTimer) this.clock.clearInterval(this.rescanTimer);
     if (this.debounceTimer) this.clock.clearTimeout(this.debounceTimer);
+    for (const rootPath of this.unfinishedGitRoots.keys()) this.forgetUnfinishedGit(rootPath);
+    if (this.iconRefreshTimer) this.clock.clearTimeout(this.iconRefreshTimer);
     for (const { watcher } of this.watchers) watcher.close();
     this.watchers.length = 0;
     await this.activePass;
@@ -731,9 +749,13 @@ export class WorkspaceReconciliationService {
         rootPath,
         { recursive: false },
         (_event, filename) => {
-          if (filename === null || filename.toString() === ".git") {
+          const name = filename?.toString() ?? null;
+          if (name === null || name === ".git") {
+            this.forgetUnfinishedGit(rootPath);
             this.changedRoots.add(rootPath);
             this.scheduleObservedReconciliation();
+          } else if (isProjectIconFileName(name)) {
+            this.scheduleIconRefresh(rootPath);
           }
         },
         (error) => {
@@ -757,6 +779,70 @@ export class WorkspaceReconciliationService {
       this.debounceTimer = null;
       return this.reconcileObservedGitMetadata();
     }, this.debounceMs);
+  }
+
+  private forgetUnfinishedGit(rootPath: string): void {
+    const waiting = this.unfinishedGitRoots.get(rootPath);
+    if (waiting) this.clock.clearTimeout(waiting.timer);
+    this.unfinishedGitRoots.delete(rootPath);
+  }
+
+  private async retryUnfinishedGit(rootPaths: string[]): Promise<void> {
+    if (rootPaths.length === 0) return;
+    const [projects, workspaces] = await Promise.all([
+      this.projectRegistry.list(),
+      this.workspaceRegistry.listActive(),
+    ]);
+    const plainDirectories = [
+      ...projects.filter((project) => project.kind !== "git").map((project) => project.rootPath),
+      ...workspaces.filter(({ kind }) => kind === "directory").map((workspace) => workspace.cwd),
+    ];
+    for (const rootPath of rootPaths) {
+      const isPlain = plainDirectories.some((directory) => areEquivalentPaths(directory, rootPath));
+      const hasGit = isPlain && (await stat(join(rootPath, ".git")).catch(() => null)) !== null;
+      // An event during the reads above queued a pass of its own.
+      if (this.disposed || this.changedRoots.has(rootPath)) continue;
+      const reads = this.unfinishedGitRoots.get(rootPath)?.reads ?? 0;
+      this.forgetUnfinishedGit(rootPath);
+      const delayMs = UNFINISHED_GIT_RETRY_MS[reads];
+      if (!hasGit || delayMs === undefined) continue;
+      const timer = this.clock.setTimeout(() => {
+        this.changedRoots.add(rootPath);
+        return this.reconcileObservedGitMetadata();
+      }, delayMs);
+      timer.unref?.();
+      this.unfinishedGitRoots.set(rootPath, { reads: reads + 1, timer });
+    }
+  }
+
+  private scheduleIconRefresh(rootPath: string): void {
+    if (this.disposed) return;
+    this.iconChangedRoots.add(rootPath);
+    if (this.iconRefreshTimer) return;
+    this.iconRefreshTimer = this.clock.setTimeout(() => {
+      this.iconRefreshTimer = null;
+      return this.publishIconChangedProjects();
+    }, this.debounceMs);
+  }
+
+  // The automatic icon comes from the project's files, so an icon file changing changes no
+  // registry record. Republishing the project makes every session read its icon again.
+  private async publishIconChangedProjects(): Promise<void> {
+    const rootPaths = [...this.iconChangedRoots];
+    this.iconChangedRoots.clear();
+    try {
+      const projects = await this.projectRegistry.list();
+      if (this.disposed) return;
+      for (const project of projects) {
+        if (project.archivedAt) continue;
+        if (!rootPaths.some((rootPath) => areEquivalentPaths(rootPath, project.rootPath))) continue;
+        // The store keeps automatic icons for minutes; drop it so sessions read the new file.
+        this.projectIconStore?.invalidate(project.projectId);
+        this.onProjectUpdate?.({ kind: "upsert", project });
+      }
+    } catch (error) {
+      this.logger.warn({ err: error, rootPaths }, "Project icon refresh failed");
+    }
   }
 
   private async reconcileObservedGitMetadata(
@@ -784,6 +870,7 @@ export class WorkspaceReconciliationService {
       const result =
         mode === "full" ? await this.runOnce() : await this.reconcileGitMetadata({ rootPaths });
       await this.publishChangedWorkspaces(result);
+      await this.retryUnfinishedGit(rootPaths);
     } catch (error) {
       // A failed pass keeps its roots pending for the next pass.
       for (const rootPath of rootPaths) this.changedRoots.add(rootPath);

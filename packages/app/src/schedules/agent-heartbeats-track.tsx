@@ -15,7 +15,12 @@ import {
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { ComposerTrackActions, ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
+import {
+  ComposerTrackActions,
+  ComposerTrackPill,
+  ComposerTrackRow,
+  type ComposerTrackPillSegment,
+} from "@/composer/tracks";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -68,10 +73,7 @@ export function AgentHeartbeatsTrack({
       testID="agent-heartbeats"
       panelTitle={t("message.agentHeartbeats.title")}
       segments={[
-        {
-          bucket: null,
-          text: pillText(t, summarizeAgentHeartbeats(heartbeats, { hidePastNextRun: isStale })),
-        },
+        pillSegment(t, summarizeAgentHeartbeats(heartbeats, { hidePastNextRun: isStale })),
       ]}
     >
       <ComposerTrackActions>
@@ -94,13 +96,17 @@ export function AgentHeartbeatsTrack({
   );
 }
 
-function pillText(t: TFunction, { count, paused, nextRunAt }: AgentHeartbeatsSummary): string {
+function pillSegment(
+  t: TFunction,
+  { count, paused, nextRunAt }: AgentHeartbeatsSummary,
+): ComposerTrackPillSegment {
   const counted =
     count === 1
       ? t("message.agentHeartbeats.pillOne")
       : t("message.agentHeartbeats.pillMany", { count });
   const when = whenText(t, paused, nextRunAt);
-  return when ? `${counted} · ${when}` : counted;
+  const text = when ? `${counted} · ${when}` : counted;
+  return { bucket: null, text, shared: { text: paused ? text : counted } };
 }
 
 /** Nothing for a heartbeat that was just resumed and has no next run time yet. */

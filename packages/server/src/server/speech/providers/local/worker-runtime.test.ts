@@ -178,6 +178,15 @@ describe("LocalSpeechWorkerRuntime", () => {
       kind: "vad",
     });
 
+    // The voice session finds pauses in talk with its own Silero VAD.
+    await runtime.handleRequest({
+      type: "session.create",
+      requestId: "req-voice-stt",
+      config,
+      sessionId: "s-voice-stt",
+      kind: "voiceStt",
+    });
+
     await runtime.handleRequest({
       type: "tts.synthesize",
       requestId: "req-tts",
@@ -198,11 +207,14 @@ describe("LocalSpeechWorkerRuntime", () => {
       },
     });
 
-    expect(capturedVadConfigs[0]).toMatchObject({
-      sileroVad: {
-        model: "silero-vad/silero_vad.onnx",
-      },
-    });
+    expect(capturedVadConfigs).toEqual([
+      expect.objectContaining({
+        sileroVad: expect.objectContaining({ model: "silero-vad/silero_vad.onnx" }),
+      }),
+      expect.objectContaining({
+        sileroVad: expect.objectContaining({ model: "silero-vad/silero_vad.onnx" }),
+      }),
+    ]);
 
     expect(capturedTtsConfigs[0]).toMatchObject({
       model: {

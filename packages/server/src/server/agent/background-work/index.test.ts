@@ -1,9 +1,69 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { AgentBackgroundWorkStore } from "./index.js";
 
 const T0 = "2026-10-06T10:00:00.000Z";
 const T1 = "2026-10-06T10:05:00.000Z";
+
+test("rule: only work that does something now counts as running, whatever comes and goes", () => {
+  const change = record({
+    id: constantFrom("1", "2", "3"),
+    namespace: constantFrom("shell", "change-request-watch", "heartbeat"),
+    leaves: boolean(),
+  });
+  assertProperty(
+    property(array(change, { minLength: 1, maxLength: 12 }), (changes) => {
+      const store = new AgentBackgroundWorkStore();
+      const shells = new Set<string>();
+      const waiting = new Set<string>();
+      for (const { id, namespace, leaves } of changes) {
+        const agentId = "agent-a";
+        if (namespace === "shell") {
+          if (leaves) shells.delete(id);
+          else shells.add(id);
+          const inputs = [...shells].map((shell) => ({
+            id: shell,
+            kind: "shell",
+            description: null,
+          }));
+          store.apply(agentId, inputs, T0);
+          continue;
+        }
+        const key = `${namespace}:${id}`;
+        if (leaves) {
+          waiting.delete(key);
+          store.removeDaemonBackgroundWork({ agentId, namespace, id });
+          continue;
+        }
+        waiting.add(key);
+        store.setDaemonBackgroundWork({
+          agentId,
+          namespace,
+          id,
+          kind: namespace,
+          description: null,
+          startedAt: T0,
+          countsAsRunning: false,
+          stop: async () => {},
+        });
+      }
+
+      const summary = store.summary("agent-a");
+      expect(summary?.count ?? 0).toBe(shells.size + waiting.size);
+      expect(summary?.runningCount ?? summary?.count ?? 0).toBe(shells.size);
+      const running = store.list("agent-a").filter((item) => !item.idle);
+      expect(running.map((item) => item.id).toSorted()).toEqual([...shells].toSorted());
+    }),
+  );
+});
 
 describe("AgentBackgroundWorkStore", () => {
   test("stamps new items and keeps their start time across replacements", () => {
@@ -149,6 +209,21 @@ test("revokes a stop token while inventory ownership is being re-established", (
   expect(store.apply("agent", [item])![0].stopToken).not.toBe(first.stopToken);
 });
 
+test("names the waited job in the summary and republishes when only its output moves", () => {
+  const store = new AgentBackgroundWorkStore();
+  const job = { id: "bg_1", kind: "shell", description: null, command: "npm test" };
+  const [item] = store.apply("agent", [{ ...job, outputTail: ["1 passed"], waitedOn: true }])!;
+  expect(store.summary("agent")).toEqual({
+    count: 1,
+    waitingOn: { itemId: item.id, title: "npm test" },
+  });
+  expect(store.apply("agent", [{ ...job, outputTail: ["2 passed"], waitedOn: true }])).toEqual([
+    expect.objectContaining({ outputTail: ["2 passed"], waitedOn: true }),
+  ]);
+  store.apply("agent", [job]);
+  expect(store.summary("agent")).toEqual({ count: 1 });
+});
+
 test("publishes command changes without replacing a live item's identity", () => {
   const store = new AgentBackgroundWorkStore();
   const item = {
@@ -166,4 +241,23 @@ test("publishes command changes without replacing a live item's identity", () =>
     startedAt: T0,
     stopToken: first.stopToken,
   });
+});
+
+test("a watch that does not count as running is marked idle on its item and in the summary", () => {
+  const store = new AgentBackgroundWorkStore();
+  const base = {
+    agentId: "agent-a",
+    namespace: "change-request-watch",
+    kind: "monitor",
+    description: "Watch PR 1",
+    startedAt: T0,
+    stop: async () => {},
+  } as const;
+  store.setDaemonBackgroundWork({ ...base, id: "w1", countsAsRunning: false });
+  const items = store.setDaemonBackgroundWork({ ...base, id: "w2" });
+  expect(items?.map((item) => [item.id, item.idle])).toEqual([
+    ["daemon:change-request-watch:w1", true],
+    ["daemon:change-request-watch:w2", undefined],
+  ]);
+  expect(store.summary("agent-a")).toMatchObject({ count: 2, runningCount: 1 });
 });

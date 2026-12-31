@@ -174,8 +174,13 @@ class PiCliRuntimeSession implements PiRuntimeSession {
     await this.requestStopWork({ type: "clear_queue" }, canRetire);
   }
 
-  async compact(customInstructions?: string): Promise<void> {
-    await this.waitForCompletion({
+  async withdrawSteers(): Promise<boolean> {
+    const cleared = (await this.request({ type: "clear_queue" })) as { steering?: string[] } | null;
+    return (cleared?.steering?.length ?? 0) > 0;
+  }
+
+  async compact(customInstructions?: string): Promise<unknown> {
+    return await this.waitForCompletion({
       type: "compact",
       ...(customInstructions ? { customInstructions } : {}),
     });
@@ -293,11 +298,11 @@ class PiCliRuntimeSession implements PiRuntimeSession {
     return this.options.process.requestStopWork(command, { canRetire });
   }
 
-  private async waitForCompletion(command: PiRpcCommand): Promise<void> {
+  private async waitForCompletion(command: PiRpcCommand): Promise<unknown> {
     // Pi only replies after its compaction work is durable. Its child process and
     // session close paths already reject pending RPCs, so no elapsed-time failure
     // is useful here.
-    await this.options.process.request(command, JSONL_RPC_NO_TIMEOUT);
+    return await this.options.process.request(command, JSONL_RPC_NO_TIMEOUT);
   }
 
   private emit(event: PiRuntimeEvent): void {

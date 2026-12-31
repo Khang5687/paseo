@@ -1,11 +1,10 @@
-import type { WorkspaceDescriptor } from "@/stores/session-store";
+import type { SessionState, WorkspaceDescriptor } from "@/stores/session-store";
+import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
 import { memoizeOnSessionMaps } from "./memoize-on-session-maps";
 
 export type DesktopBadgeWorkspaceStatus = WorkspaceDescriptor["status"];
 
-interface WorkspaceStatusSession {
-  workspaces: ReadonlyMap<string, WorkspaceDescriptor>;
-}
+type WorkspaceStatusSession = Pick<SessionState, "workspaces" | "workspaceAgentActivity">;
 
 interface WorkspaceStatusSource {
   sessions: Record<string, WorkspaceStatusSession | undefined>;
@@ -29,23 +28,28 @@ export function selectMacDockBadgeCount(
   options: DockBadgeOptions = {},
 ): number | undefined {
   let actionableCount = 0;
-  for (const session of Object.values(state.sessions)) {
+  for (const [serverId, session] of Object.entries(state.sessions)) {
     if (!session) continue;
     for (const workspace of session.workspaces.values()) {
       // A hidden background workspace would leave the badge pointing at nothing in the sidebar.
       if (workspace.background && !options.showBackground) continue;
-      if (isWorkspaceActionableForDesktopBadge(workspace.status)) actionableCount += 1;
+      const { status } = deriveEffectiveWorkspaceStatus({
+        serverId,
+        workspace,
+        workspaceAgentActivity: session.workspaceAgentActivity,
+      });
+      if (isWorkspaceActionableForDesktopBadge(status)) actionableCount += 1;
     }
   }
   return actionableCount > 0 ? actionableCount : undefined;
 }
 
-/** A session-store selector for the dock badge count that recounts only when a workspace map changes. */
+/** A session-store selector for the dock badge count that recounts only when a workspace or its chats' state changes. */
 export function createMacDockBadgeCountSelector(
   options: DockBadgeOptions = {},
 ): (state: WorkspaceStatusSource) => number | undefined {
   return memoizeOnSessionMaps<WorkspaceStatusSession, WorkspaceStatusSource, number | undefined>(
-    (session) => [session.workspaces],
+    (session) => [session.workspaces, session.workspaceAgentActivity],
     (state) => selectMacDockBadgeCount(state, options),
   );
 }

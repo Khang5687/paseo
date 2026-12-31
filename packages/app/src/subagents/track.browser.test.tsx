@@ -1,7 +1,7 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AssistantFileLinkResolverProvider } from "@/assistant-file-links";
 import {
@@ -15,8 +15,11 @@ import { WorkspaceProvider, WorkspaceScreenModelProvider } from "@/workspace/con
 import { workspaceRef } from "@/workspace/ref";
 import { createTestWorkspaceScreenModel } from "@/workspace/screen-model/testing";
 import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
+import { i18n } from "@/i18n/i18next";
+import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messages";
 import { SubagentsTrack } from "./track";
-import type { SubagentRow } from "./select";
+import { toSubagentRow, type SubagentRow } from "./select";
+import { useProviderSubagentStore } from "./provider-store";
 import { testPane } from "@/test/pane";
 
 // App sources compile against the classic JSX runtime, which expects React on the global.
@@ -250,6 +253,12 @@ afterEach(() => {
   }
   useSessionStore.getState().clearSession(SERVER_ID);
   useSessionStore.getState().clearSession(OTHER_SERVER_ID);
+  useProviderSubagentStore.setState({
+    descriptors: new Map(),
+    hiddenFromTrack: new Set(),
+    pendingArchivedIds: new Set(),
+    trackedParents: new Map(),
+  });
   vi.restoreAllMocks();
 });
 
@@ -565,5 +574,268 @@ describe("provider subagent row hover archive and archive finished popover close
 
     expect(onArchiveFinished).toHaveBeenCalledTimes(1);
     expect(isPanelOpen()).toBe(true);
+  });
+});
+
+describe("a row says how many subagents its own subagent has", () => {
+  const ALL_FEATURES = {
+    providerSubagents: true,
+    providerSubagentNesting: true,
+    providerSubagentArchive: true,
+    providerSubagentsStoredOnly: true,
+  };
+
+  beforeAll(async () => {
+    if (!i18n.isInitialized) await i18n.init();
+    await i18n.changeLanguage("en");
+  });
+
+  /** A host with these agents, and a client that answers with these in-process subagents. */
+  function host(
+    serverId: string,
+    agents: Agent[],
+    options: {
+      features?: Record<string, boolean>;
+      inProcess?: Record<string, ProviderSubagentDescriptorPayload[]>;
+    } = {},
+  ) {
+    const list = vi.fn(async (parentAgentId: string, _options?: { storedOnly?: boolean }) => ({
+      requestId: "request",
+      parentAgentId,
+      subagents: options.inProcess?.[parentAgentId] ?? [],
+      error: null,
+    }));
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, { listProviderSubagents: list } as unknown as DaemonClient);
+    store.updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: null,
+      version: null,
+      features: options.features ?? ALL_FEATURES,
+    } as Parameters<typeof store.updateSessionServerInfo>[1]);
+    store.setAgents(serverId, new Map(agents.map((entry) => [entry.id, entry])));
+    return list;
+  }
+
+  function agent(
+    id: string,
+    parentAgentId: string,
+    overrides: Partial<Agent> = {},
+    parentServerId = SERVER_ID,
+  ): Agent {
+    const { serverId = SERVER_ID, status = "idle" } = overrides;
+    return {
+      ...agentFor(row(id, WORKSPACE_ID, `Agent ${id}`)),
+      workspaceId: WORKSPACE_ID,
+      serverId,
+      status,
+      turn:
+        status === "running"
+          ? { phase: "open", turnId: null, startedAt: null, cancellationRequestId: null }
+          : { phase: "idle", cancellationRequestId: null },
+      parentAgentId: parentServerId === serverId ? parentAgentId : null,
+      labels: {
+        "paseo.parent-agent-id": parentAgentId,
+        "paseo.parent-server-id": parentServerId,
+      },
+      ...overrides,
+    };
+  }
+
+  function inProcess(
+    id: string,
+    parentAgentId: string,
+    overrides: Partial<ProviderSubagentDescriptorPayload> = {},
+  ): ProviderSubagentDescriptorPayload {
+    return {
+      id,
+      parentAgentId,
+      provider: "claude",
+      title: "Explore",
+      description: `Task ${id}`,
+      status: "completed",
+      createdAt: "2026-03-08T10:01:00.000Z",
+      updatedAt: "2026-03-08T10:02:00.000Z",
+      toolCallId: null,
+      ...overrides,
+    };
+  }
+
+  function line(id: string): string | null {
+    return byTestId(`subagents-track-row-facts-${id}`)?.textContent ?? null;
+  }
+
+  async function settle(): Promise<void> {
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+    });
+  }
+
+  it("counts none, one and many, working and done, and only the direct ones", () => {
+    const rows = ["none", "one", "one-works", "mixed", "all-work"].map((id) => agent(id, "parent"));
+    host(SERVER_ID, [
+      ...rows,
+      agent("a", "one"),
+      agent("a-child", "a"),
+      agent("b", "one-works", { status: "running" }),
+      agent("c", "mixed", { status: "running" }),
+      agent("d", "mixed", { status: "running" }),
+      agent("e", "mixed"),
+      agent("f", "all-work", { status: "running" }),
+      agent("g", "all-work", { status: "running" }),
+    ]);
+    mountTrack(rows.map(toSubagentRow));
+    openPanel();
+
+    expect(line("none")).toBeNull();
+    expect(line("one")).toBe("1 subagent");
+    expect(line("one-works")).toBe("1 subagent working");
+    expect(line("mixed")).toBe("3 subagents, 2 working");
+    expect(line("all-work")).toBe("2 subagents working");
+  });
+
+  it("stands before the model and the other facts", () => {
+    const rows = [agent("here", "parent", { model: "opus" })];
+    host(SERVER_ID, [...rows, agent("a", "here")]);
+    mountTrack(rows.map(toSubagentRow));
+    openPanel();
+
+    expect(line("here")).toMatch(/^1 subagent · opus/i);
+  });
+
+  it("counts across hosts, for a row on either of them", () => {
+    const here = agent("here", "parent");
+    const there = agent("there", "parent", { serverId: OTHER_SERVER_ID });
+    host(SERVER_ID, [here, agent("a", "there", {}, OTHER_SERVER_ID)]);
+    host(OTHER_SERVER_ID, [
+      there,
+      agent("b", "here", { serverId: OTHER_SERVER_ID, status: "running" }),
+      agent("c", "there", { serverId: OTHER_SERVER_ID }, OTHER_SERVER_ID),
+    ]);
+    mountTrack([here, there].map(toSubagentRow));
+    openPanel();
+
+    expect(line("here")).toBe("1 subagent working");
+    expect(byTestId("subagents-track-row-there")?.textContent).toContain("2 subagents");
+  });
+
+  it("leaves out hidden and archived subagents", () => {
+    const rows = [agent("here", "parent"), agent("quiet", "parent")];
+    host(SERVER_ID, [
+      ...rows,
+      agent("a", "here"),
+      agent("hidden", "here", { background: true, status: "running" }),
+      agent("old", "here", { archivedAt: CREATED_AT }),
+      agent("hidden-too", "quiet", { background: true }),
+    ]);
+    mountTrack(rows.map(toSubagentRow));
+    openPanel();
+
+    expect(line("here")).toBe("1 subagent");
+    expect(line("quiet")).toBeNull();
+  });
+
+  it("asks once per row for what a program runs inside itself, then follows it live", async () => {
+    const rows = [agent("here", "parent"), agent("closed", "parent", { status: "closed" })];
+    const list = host(SERVER_ID, [...rows, agent("a", "here")], {
+      inProcess: {
+        here: [inProcess("x", "here", { status: "running" }), inProcess("y", "here")],
+        closed: [inProcess("z", "closed")],
+      },
+    });
+    mountTrack(rows.map(toSubagentRow));
+    await settle();
+    expect(list).not.toHaveBeenCalled();
+
+    openPanel();
+    await vi.waitFor(() => {
+      expect(line("here")).toBe("3 subagents, 1 working");
+      expect(line("closed")).toBe("1 subagent");
+    });
+    // Stored only: a plain request starts the program of an agent whose history the host lacks.
+    expect(list.mock.calls).toEqual([
+      ["here", { storedOnly: true }],
+      ["closed", { storedOnly: true }],
+    ]);
+
+    act(() =>
+      useProviderSubagentStore
+        .getState()
+        .applyUpdate(SERVER_ID, { kind: "upsert", subagent: inProcess("x", "here") }),
+    );
+    expect(line("here")).toBe("3 subagents");
+
+    openPanel();
+    expect(isPanelOpen()).toBe(false);
+    openPanel();
+    await settle();
+    expect(line("here")).toBe("3 subagents");
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again when the first request failed and the list is opened again", async () => {
+    const rows = [agent("here", "parent")];
+    const list = host(SERVER_ID, rows, { inProcess: { here: [inProcess("x", "here")] } });
+    list.mockRejectedValueOnce(new Error("Request timed out"));
+    mountTrack(rows.map(toSubagentRow));
+    openPanel();
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(line("here")).toBeNull();
+
+    openPanel();
+    openPanel();
+    await vi.waitFor(() => expect(line("here")).toBe("1 subagent"));
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts what it knows on an older host and asks for nothing that host cannot give", async () => {
+    const rows = [agent("here", "parent"), agent("empty", "parent")];
+    const list = host(SERVER_ID, [...rows, agent("a", "here")], { features: {} });
+    mountTrack(rows.map(toSubagentRow));
+    openPanel();
+    await settle();
+
+    expect(line("here")).toBe("1 subagent");
+    expect(line("empty")).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("does not ask an older host about a closed agent, which would start its program", async () => {
+    const rows = [agent("here", "parent"), agent("closed", "parent", { status: "closed" })];
+    const list = host(SERVER_ID, rows, {
+      features: {
+        providerSubagents: true,
+        providerSubagentNesting: true,
+        providerSubagentArchive: true,
+      },
+    });
+    mountTrack(rows.map(toSubagentRow));
+    openPanel();
+    await vi.waitFor(() => expect(list).toHaveBeenCalled());
+    await settle();
+
+    expect(list.mock.calls).toEqual([["here"]]);
+  });
+
+  it.each([
+    { nesting: true, expected: "2 subagents, 1 working · Explore" },
+    { nesting: false, expected: "Explore" },
+  ])("counts a program's nested subagents when nesting is $nesting", ({ nesting, expected }) => {
+    host(SERVER_ID, [agent("parent", "root")], {
+      features: { ...ALL_FEATURES, providerSubagentNesting: nesting },
+    });
+    useProviderSubagentStore
+      .getState()
+      .replaceList(SERVER_ID, "parent", [
+        inProcess("top", "parent"),
+        inProcess("n1", "parent", { parentSubagentId: "top", status: "running" }),
+        inProcess("n2", "parent", { parentSubagentId: "top" }),
+        inProcess("n3", "parent", { parentSubagentId: "n1" }),
+      ]);
+    mountTrack([providerRow("top")]);
+    openPanel();
+
+    expect(line("top")).toBe(expected);
   });
 });

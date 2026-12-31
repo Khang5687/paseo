@@ -27,9 +27,16 @@ function findEarlierHistoryWindowStart(input: {
   });
 }
 
+/** The window was opened up to this message; from the row `endId` on, its rows were there before. */
+export interface RevealedHistory {
+  messageId: string;
+  endId: string;
+}
+
 interface HistoryWindowBoundary {
   boundaryItemId: string | null;
   initialized: boolean;
+  revealed: RevealedHistory | null;
 }
 
 function reconcileHistoryWindow(input: {
@@ -58,9 +65,10 @@ export function useStreamHistoryWindow(input: {
     [items],
   );
   const initialBoundaryItemId = initialStart === 0 ? null : (items[initialStart]?.id ?? null);
-  const [window, setWindow] = useState(() => ({
+  const [window, setWindow] = useState<HistoryWindowBoundary>(() => ({
     boundaryItemId: initialBoundaryItemId,
     initialized: items.length > 0,
+    revealed: null,
   }));
   const boundaryItemId = window.boundaryItemId;
   const boundaryIndex = useMemo(
@@ -97,9 +105,11 @@ export function useStreamHistoryWindow(input: {
       if (nextStart === start) {
         return false;
       }
+      const endId = items[start]?.id;
       setWindow({
         boundaryItemId: items[nextStart]?.id ?? null,
         initialized: true,
+        revealed: itemId && endId ? { messageId: itemId, endId } : null,
       });
       return true;
     },
@@ -109,5 +119,11 @@ export function useStreamHistoryWindow(input: {
     return revealLoadedHistory() || (await loadRemoteOlder());
   }, [loadRemoteOlder, revealLoadedHistory]);
 
-  return { start, hasLocalHistory: start > 0, revealLoadedHistory, loadOlder };
+  return {
+    start,
+    hasLocalHistory: start > 0,
+    revealed: window.revealed,
+    revealLoadedHistory,
+    loadOlder,
+  };
 }

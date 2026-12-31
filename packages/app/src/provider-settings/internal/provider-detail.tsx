@@ -25,6 +25,7 @@ import {
   useProviderSettingsWriter,
   type ProviderEntry,
 } from "./provider-config";
+import { ProviderFeatureDefaultsSection } from "./provider-feature-defaults";
 import { ProviderModels } from "./provider-models";
 import { ProviderNotice } from "./provider-notice";
 import type { ProviderRefresh } from "./provider-refresh";
@@ -258,6 +259,7 @@ function FoundProvider({
         updates={sections.updates}
         action={installation.action}
       />
+      <ProviderFeatureDefaultsSection serverId={serverId} provider={entry.provider} />
       {instances ? (
         <AdvancedSection serverId={serverId} provider={entry.provider} disabled={detail.removing} />
       ) : null}

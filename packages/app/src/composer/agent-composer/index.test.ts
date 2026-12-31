@@ -155,6 +155,7 @@ function mountedInput(on: { revealed: boolean }) {
       isLive: () => on.revealed,
       setText() {},
       insertText() {},
+      markSpoken() {},
       isRevealed: () => on.revealed,
       focus: async (options?: unknown) => {
         focused.push(options);
@@ -356,6 +357,7 @@ describe("agent composer", () => {
       setText: (text) => mounted.push(`set:${text}`),
       insertText: (text) => mounted.push(`insert:${text}`),
       isRevealed: () => false,
+      markSpoken: () => {},
       focus: async () => {},
     });
     model.insertText("at the cursor");
@@ -376,6 +378,7 @@ describe("agent composer", () => {
       setText: (text) => mounted.push(`set:${text}`),
       insertText: (text) => mounted.push(`insert:${text}`),
       isRevealed: () => false,
+      markSpoken: () => {},
       focus: async () => {},
     });
     model.insertText("while away");

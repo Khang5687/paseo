@@ -19,6 +19,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/utils/host-route-browser";
 import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navigation";
+import { requestLatest } from "@/navigation/open-latest";
 import { clearSettingsSidebarVisit } from "@/navigation/settings-presentation/session";
 import { recordWorkspaceVisit } from "@/workspace-switcher/mru";
 import {
@@ -110,6 +111,10 @@ export function getIsLastWorkspaceSelectionHydrated(): boolean {
 }
 
 export function navigateToWorkspace(input: NavigateToWorkspaceInput): string {
+  if (input.latest) {
+    const agentId = input.target?.kind === "agent" ? input.target.agentId : null;
+    requestLatest({ serverId: input.serverId, workspaceId: input.workspaceId, agentId });
+  }
   return navigateToWorkspacePure(input, navigateDeps());
 }
 

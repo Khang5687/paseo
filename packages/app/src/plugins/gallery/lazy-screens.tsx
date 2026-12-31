@@ -56,6 +56,6 @@ export const PluginsScreen = lazyScreen(
 export const PluginScreen = lazyScreen(async () => (await import("./plugin-screen")).PluginScreen);
 
 const styles = StyleSheet.create((theme) => ({
-  container: { flex: 1, backgroundColor: theme.colors.surface0 },
+  container: { flex: 1, backgroundColor: theme.colors.canvas },
   error: { flex: 1, padding: theme.spacing[4], justifyContent: "center" },
 }));

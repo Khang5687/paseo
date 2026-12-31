@@ -8,6 +8,7 @@ import {
   type ScrollViewProps,
 } from "react-native";
 import { ScrollView as GHScrollView } from "react-native-gesture-handler";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -16,6 +17,7 @@ import {
   buildPaseoToolDetailSections,
   type PaseoToolDetailSection,
 } from "@getpaseo/protocol/paseo-tool-presentation/index";
+import { CommandEndDetail } from "@/code-run/command-end";
 import { buildLineDiff, parseUnifiedDiff, type DiffLine } from "@/utils/tool-call-parsers";
 import { useHighlightedDiffLines } from "@/utils/diff-highlight";
 import { hasMeaningfulToolCallDetail } from "@/utils/tool-call-detail-state";
@@ -66,6 +68,8 @@ interface ToolCallDetailsContentProps {
   maxHeight?: number;
   fillAvailableHeight?: boolean;
   showLoadingSkeleton?: boolean;
+  /** Draws nothing, not "No additional details", when there is nothing to show. */
+  hideWhenEmpty?: boolean;
 }
 
 interface DetailStyles {
@@ -524,6 +528,7 @@ function buildDetailSections(
     return [<FetchDetailSection key="fetch" url={detail.url} result={detail.result} ds={ds} />];
   }
   if (detail.type === "plain_text") {
+    if (detail.commandEnd) return [<CommandEndDetail key="command-end" end={detail.commandEnd} />];
     if (!detail.text) return [];
     return [<ScrollablePlainTextSection key="plain-text" text={detail.text} ds={ds} />];
   }
@@ -576,6 +581,7 @@ export function ToolCallDetailsContent({
   borderless = false,
   fillAvailableHeight = false,
   showLoadingSkeleton = false,
+  hideWhenEmpty = false,
 }: ToolCallDetailsContentProps) {
   const { t } = useTranslation();
   const resolvedMaxHeight = fillAvailableHeight ? undefined : (maxHeight ?? 300);
@@ -592,6 +598,7 @@ export function ToolCallDetailsContent({
     if (showLoadingSkeleton) {
       return <LoadingSkeleton containerStyle={ds.loadingContainerStyle} />;
     }
+    if (hideWhenEmpty) return null;
     return <Text style={styles.emptyStateText}>{t("toolCallDetails.empty")}</Text>;
   }
 
@@ -688,7 +695,7 @@ const styles = StyleSheet.create((theme) => {
       fontFamily: theme.fontFamily.ui,
       fontSize: theme.fontSize.base,
       color: theme.colors.foreground,
-      lineHeight: 22,
+      lineHeight: textLine(theme, 22),
       overflowWrap: "anywhere",
     },
     sectionTitle: {
@@ -768,7 +775,7 @@ const styles = StyleSheet.create((theme) => {
       padding: insets.padding,
     },
     errorText: {
-      color: theme.colors.destructive,
+      color: theme.colors.statusDanger,
     },
     emptyStateText: {
       padding: insets.padding,

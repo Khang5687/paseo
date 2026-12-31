@@ -25,6 +25,9 @@ function createMemoryAttachmentStore(): AttachmentStore {
   const objectUrls = new Set<string>();
   return {
     storageType: "web-indexeddb",
+    async openWriter() {
+      throw new Error("openWriter is not used here");
+    },
     async save(input) {
       const id = input.id ?? `att_${bytesById.size + 1}`;
       const bytes =
@@ -289,8 +292,10 @@ describe("scoped Markdown occurrence surfaces", () => {
         <QuestionFormCard
           permission={QUESTION_TEST_PERMISSION}
           onRespond={NOOP_RESPOND}
-          isResponding={false}
-          responseError={null}
+          isLocked={false}
+          isSending={false}
+          given={null}
+          notice={null}
         />
       ),
     });

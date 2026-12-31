@@ -2,11 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FIT_TRANSFORM,
   canPanContent,
+  doubleTapContent,
   fitContentSize,
   isPointInsideTransformedContent,
   panContent,
+  panePoint,
+  paneSize,
   zoomContentAtPoint,
   type ViewportFitOptions,
+  type ViewportPanes,
   type ViewportPoint,
   type ViewportSize,
   type ViewportTransform,
@@ -46,14 +50,20 @@ export function useDesktopViewport({
   fit,
   maxScale = DEFAULT_MAX_SCALE,
   minScale = DEFAULT_MIN_SCALE,
+  panes,
+  doubleTapScale,
 }: {
   contentSize: ViewportSize;
   fit?: ViewportFitOptions;
   maxScale?: number;
   minScale?: number;
+  panes?: ViewportPanes;
+  doubleTapScale?: number;
 }) {
   const transformRef = useRef<ViewportTransform>(FIT_TRANSFORM);
-  const [viewport, setViewport] = useState<ViewportSize | null>(null);
+  const [canvas, setCanvas] = useState<ViewportSize | null>(null);
+  /** What the content is fitted in and moves in: the canvas, or one pane of it. */
+  const viewport = useMemo(() => (canvas ? paneSize(canvas, panes) : null), [canvas, panes]);
   const [transform, setTransform] = useState<ViewportTransform>(FIT_TRANSFORM);
 
   const fittedContent = useMemo(
@@ -80,14 +90,34 @@ export function useDesktopViewport({
         zoomContentAtPoint({
           transform: transformRef.current,
           scale,
-          focalPoint,
+          focalPoint: panePoint(focalPoint, viewport, panes),
           fittedContent,
           viewport,
           limits,
         }),
       );
     },
-    [commitTransform, fittedContent, limits, viewport],
+    [commitTransform, fittedContent, limits, panes, viewport],
+  );
+
+  const doubleTapAt = useCallback(
+    (point: ViewportPoint) => {
+      if (doubleTapScale === undefined || !fittedContent || !viewport) {
+        reset();
+        return;
+      }
+      commitTransform(
+        doubleTapContent({
+          transform: transformRef.current,
+          scale: doubleTapScale,
+          focalPoint: panePoint(point, viewport, panes),
+          fittedContent,
+          viewport,
+          limits,
+        }),
+      );
+    },
+    [commitTransform, doubleTapScale, fittedContent, limits, panes, reset, viewport],
   );
 
   const zoomByWheel = useCallback(
@@ -127,27 +157,27 @@ export function useDesktopViewport({
         zoomContentAtPoint({
           transform: panned,
           scale: panned.scale * scaleFactor,
-          focalPoint,
+          focalPoint: panePoint(focalPoint, viewport, panes),
           fittedContent,
           viewport,
           limits,
         }),
       );
     },
-    [commitTransform, fittedContent, limits, viewport],
+    [commitTransform, fittedContent, limits, panes, viewport],
   );
 
   const isPointInsideContent = useCallback(
     (point: ViewportPoint): boolean => {
       if (!fittedContent || !viewport) return true;
       return isPointInsideTransformedContent({
-        point,
+        point: panePoint(point, viewport, panes),
         transform: transformRef.current,
         fittedContent,
         viewport,
       });
     },
-    [fittedContent, viewport],
+    [fittedContent, panes, viewport],
   );
 
   const zoomFromCenter = useCallback(
@@ -178,11 +208,12 @@ export function useDesktopViewport({
     canPanContent(transform.scale, fittedContent, viewport);
 
   return {
-    setViewport,
+    setCanvas,
     fittedContent,
     transform,
     snapshotTransform,
     reset,
+    doubleTapAt,
     zoomByWheel,
     zoomIn,
     zoomOut,

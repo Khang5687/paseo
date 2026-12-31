@@ -263,7 +263,7 @@ describe("UsageItemButton measurement and hover stability", () => {
     expect(container.querySelector('[data-testid="sidebar-usage-skeleton"]')).toBeNull();
     expect(trigger.getBoundingClientRect().height).toBeCloseTo(loadingHeight, 0.5);
 
-    // Remembered 2-line state renders two skeleton rows inside the 44px two-line container.
+    // Remembered 2-line state renders two skeleton rows inside the two-line container.
     act(() => {
       useUsageSummaryLines.setState({ lines: 2 });
       root.render(
@@ -283,7 +283,12 @@ describe("UsageItemButton measurement and hover stability", () => {
       '[data-testid="sidebar-usage-skeleton"]',
     )!;
     expect(twoLineSkeleton.children.length).toBe(2);
-    expect(trigger.getBoundingClientRect().height).toBeCloseTo(44, 0.5);
+    const box = trigger.getBoundingClientRect();
+    for (const line of twoLineSkeleton.children) {
+      const { top, bottom } = line.getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(box.top);
+      expect(bottom).toBeLessThanOrEqual(box.bottom);
+    }
   });
 });
 

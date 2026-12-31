@@ -1,5 +1,5 @@
 import type { AgentSubscriptions } from "../agent-subscriptions/index.js";
-import type { AgentPromptSource } from "../agent-messages/index.js";
+import type { AgentMessageDelivery, AgentPromptSource } from "../agent-messages/index.js";
 import type { DaemonCaller } from "../../authorization/index.js";
 import type { Logger } from "pino";
 
@@ -11,13 +11,13 @@ import type {
   CreatePaseoWorktreeWorkflowFn,
   CreatePaseoWorktreeWorkflowResult,
 } from "../../worktree-session.js";
-import type { AgentAttachment, FirstAgentContext } from "../../messages.js";
+import type { AgentAttachment, FirstAgentContext, InlineAttachmentRef } from "../../messages.js";
 import type { AgentManager, CreateAgentOptions, ManagedAgent } from "../agent-manager.js";
 import type { AgentPromptInput, AgentRunOptions, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentStorage } from "../agent-storage.js";
 import type { AgentOwner } from "../agent-owner.js";
 import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
-import { startCreatedAgentInitialPrompt } from "../agent-prompt.js";
+import { AgentPausedError, startCreatedAgentInitialPrompt } from "../agent-prompt.js";
 import { resolveCreateAgentTitles } from "../create-agent-title.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
 import { resolveClientMessageId } from "../../client-message-id.js";
@@ -52,6 +52,8 @@ export interface CreateAgentCommandDependencies {
   createPaseoWorktree?: CreatePaseoWorktreeWorkflowFn;
   // Mints a fresh directory workspace for a cwd and returns its id.
   ensureWorkspaceForCreate?: EnsureWorkspaceForCreate;
+  /** Holds the first message of an agent that starts on hold (docs/pause.md). */
+  agentMessages?: () => Pick<AgentMessageDelivery, "enqueue"> | undefined;
 }
 
 export type EnsureWorkspaceForCreate = (
@@ -68,6 +70,8 @@ export interface CreateAgentFromSessionInput {
   config: AgentSessionConfig & LegacyFeatureValues;
   workspaceId: string;
   background: boolean;
+  /** Fork (docs/hidden-chats.md): start hidden from every agent. */
+  hiddenFromAgents?: boolean;
   initialPrompt?: string;
   source?: AgentPromptSource;
   /** The account that sent the initial prompt. Leave unset when an agent creates this one. */
@@ -77,6 +81,7 @@ export interface CreateAgentFromSessionInput {
   outputSchema?: Record<string, unknown>;
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentAttachment[];
+  attachmentRefs?: InlineAttachmentRef[];
   resolvedPrompt?: ResolvedAgentPrompt;
   labels: Record<string, string>;
   metadata?: CreateAgentOptions["metadata"];
@@ -173,6 +178,11 @@ interface ResolvedCreateAgent {
   config: AgentSessionConfig;
   createOptions: CreateAgentOptions;
   prompt?: AgentPromptInput;
+  /** The same first message as a queue saves it. */
+  queued: Pick<ResolvedAgentPrompt, "attachmentRefs"> & {
+    text: string;
+    attachments?: AgentAttachment[];
+  };
   uploadedImages?: readonly UploadedImage[];
   source?: AgentPromptSource;
   author?: UserMessageAuthor;
@@ -242,6 +252,11 @@ export async function createAgentCommand(
   };
 }
 
+function requirePaseoHome(dependencies: CreateAgentCommandDependencies): string {
+  if (!dependencies.paseoHome) throw new Error("Saving pasted images needs the Paseo home.");
+  return dependencies.paseoHome;
+}
+
 async function resolveSessionCreateAgent(
   dependencies: CreateAgentCommandDependencies,
   input: CreateAgentFromSessionInput,
@@ -261,13 +276,14 @@ async function resolveSessionCreateAgent(
     modeId: resolvedCreateConfig.modeId,
     providerOptions: resolvedCreateConfig.providerOptions,
   };
-  const { prompt, uploadedImages } =
+  const { prompt, uploadedImages, attachments, attachmentRefs } =
     input.resolvedPrompt ??
     (await resolveAgentPrompt({
-      paseoHome: dependencies.paseoHome,
+      paseoHome: input.images?.length ? requirePaseoHome(dependencies) : dependencies.paseoHome,
       text: trimmedPrompt ?? "",
       images: input.images,
       attachments: input.attachments,
+      attachmentRefs: input.attachmentRefs,
       logger: dependencies.logger,
     }));
   const hasPromptContent = Array.isArray(prompt) ? prompt.length > 0 : prompt.length > 0;
@@ -294,9 +310,12 @@ async function resolveSessionCreateAgent(
       ...(sessionConfig.internal ? { persistSession: false } : {}),
       workspaceId: requireResolvedWorkspaceId(workspaceId),
       background: input.background,
+      ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+      ...(input.source ? { followsParentHold: true } : {}),
       caller: input.caller,
     },
     prompt: hasPromptContent ? prompt : undefined,
+    queued: { text: trimmedPrompt ?? "", attachments, attachmentRefs },
     ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
     source: input.source,
     ...(input.author ? { author: input.author } : {}),
@@ -375,10 +394,14 @@ async function resolveMcpCreateAgent(
       workspaceId: intent.workspaceId,
       owner: input.owner,
       background: inheritAgentBackground(input.background, parentAgent),
+      // Fork (docs/hidden-chats.md): what a hidden chat starts is hidden too, so no link leaks it.
+      ...(parentAgent?.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+      ...(parentAgent ? { followsParentHold: true } : {}),
       env: input.env,
       caller: input.caller,
     },
     prompt: trimmedPrompt ? trimmedPrompt : undefined,
+    queued: { text: trimmedPrompt },
     source: input.callerAgentId
       ? { kind: "agent-message", agentId: input.callerAgentId }
       : undefined,
@@ -496,6 +519,15 @@ async function sendInitialPrompt(
     });
     return { started: true, liveSnapshot };
   } catch (error) {
+    if (
+      error instanceof AgentPausedError &&
+      (await queueInitialPrompt(dependencies, resolved, snapshot))
+    ) {
+      return {
+        started: false,
+        liveSnapshot: dependencies.agentManager.getAgent(snapshot.id) ?? snapshot,
+      };
+    }
     if (resolved.promptFailure === "throw") {
       throw error;
     }
@@ -509,6 +541,35 @@ async function sendInitialPrompt(
     dependencies.logger.error({ err: error, agentId: snapshot.id }, "Failed to run initial prompt");
     return { started: false, liveSnapshot: snapshot };
   }
+}
+
+/**
+ * An agent started by a chat on hold is on hold too (docs/pause.md). Its first message waits in its
+ * queue and goes out on Resume. False when there is no queue to hold it.
+ */
+async function queueInitialPrompt(
+  dependencies: CreateAgentCommandDependencies,
+  resolved: ResolvedCreateAgent,
+  snapshot: ManagedAgent,
+): Promise<boolean> {
+  const messages = dependencies.agentMessages?.();
+  if (!messages || !resolved.source) return false;
+  const receipt = await messages.enqueue({
+    recipientId: snapshot.id,
+    source: resolved.source,
+    ...resolved.queued,
+    ...(resolved.runOptions?.clientMessageId
+      ? { messageId: resolved.runOptions.clientMessageId }
+      : {}),
+    activeTurnBehavior: "queue",
+  });
+  void receipt.dispatched.catch((error: unknown) => {
+    dependencies.logger.warn(
+      { err: error, agentId: snapshot.id },
+      "A held agent's first message was not delivered",
+    );
+  });
+  return true;
 }
 
 function requireParentAgent(agentManager: AgentManager, parentAgentId: string): ManagedAgent {

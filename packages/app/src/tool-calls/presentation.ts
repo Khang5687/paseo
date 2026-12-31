@@ -28,6 +28,8 @@ export interface ToolCallPresentation {
   detail: ToolCallDetail | undefined;
   displayName: string;
   summary?: string;
+  /** A file's summary with its name in front, for a line too narrow for the whole path. */
+  narrowSummary?: string;
   errorText?: string;
   icon: ToolCallPresentationIcon;
   isLoadingDetails: boolean;
@@ -78,6 +80,9 @@ export function buildToolCallPresentation(
     detail,
     displayName: displayModel.displayName,
     summary: displayModel.summary,
+    narrowSummary: isFileDetail(detail)
+      ? fileNameFirst(displayModel.summary)
+      : displayModel.summary,
     errorText: displayModel.errorText,
     icon: input.resolveIcon(input.toolName, detail, input.mcp),
     isLoadingDetails,
@@ -87,6 +92,16 @@ export function buildToolCallPresentation(
     isPlan: input.detail?.type === "plan",
     planOutcome: input.detail?.type === "plan" ? resolvePlanOutcome(input) : undefined,
   };
+}
+
+function isFileDetail(detail: ToolCallDetail | undefined): boolean {
+  return detail?.type === "read" || detail?.type === "edit" || detail?.type === "write";
+}
+
+function fileNameFirst(path: string | undefined): string | undefined {
+  const cut = path?.lastIndexOf("/") ?? -1;
+  if (!path || cut <= 0 || cut === path.length - 1) return path;
+  return `${path.slice(cut + 1)} · ${path.slice(0, cut)}`;
 }
 
 function resolvePlanOutcome(input: BuildToolCallPresentationInput): PlanOutcome | undefined {

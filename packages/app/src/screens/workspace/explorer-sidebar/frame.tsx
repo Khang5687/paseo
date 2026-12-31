@@ -10,11 +10,13 @@ import {
 } from "@/mobile-panels/gestures";
 import { useIsMobilePanelActive, useIsMobilePanelOpening } from "@/mobile-panels/provider";
 import { MobilePanelOverlay } from "@/mobile-panels/presentation";
+import { useFoldedRailShown } from "@/changed-file-reader/shell";
 import {
   resolveTrailingSidebarSurface,
   SidebarSurfaceProvider,
 } from "@/components/sidebar-surface";
-import { RetainedPanelActivity } from "@/components/retained-panel";
+import { RetainedPanel, RetainedPanelActivity } from "@/components/retained-panel";
+import { PROJECT_RAIL_WIDTH } from "@/components/sidebar/project-strip-model";
 import { resolveExplorerSidebarWidth } from "@/components/explorer-sidebar-layout";
 import { useEdgeResize } from "@/components/resize-handle";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
@@ -22,15 +24,38 @@ import { HEADER_TOP_PADDING_MOBILE } from "@/constants/layout";
 import { useTrailingRegionLayout } from "@/shell-layout/provider";
 import { ResizableDockFrame } from "@/shell-layout/resizable-dock-frame";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { useHasHydratedWorkspaces } from "@/stores/session-store-hooks";
 import type { ExplorerFrameProps } from "./frame-props";
+import { useOpensNext } from "./use-opens-next";
 
 /** Builds its children the first time they are needed, then keeps them and their state. */
 function MountOnFirstUse({ needed, children }: { needed: boolean; children: ReactNode }) {
   return useLatchedBoolean(needed) ? children : null;
 }
 
+/** The Explorer, kept as it was while a changed file covers it. */
+function ExplorerUnderReader({
+  reader,
+  persistenceKey,
+  needed,
+  children,
+}: Pick<ExplorerFrameProps, "reader" | "persistenceKey" | "children"> & { needed: boolean }) {
+  return (
+    <>
+      <RetainedPanel active={!reader}>
+        <MountOnFirstUse key={persistenceKey} needed={needed}>
+          {children}
+        </MountOnFirstUse>
+      </RetainedPanel>
+      {reader}
+    </>
+  );
+}
+
 function ExplorerFrameBase({
   children,
+  reader,
+  serverId,
   surfaceSidebarColor,
   surface0Color,
   isWorkspaceActive,
@@ -46,20 +71,27 @@ function ExplorerFrameBase({
   const opening = useIsMobilePanelOpening("file-explorer");
   const requested = usePanelStore((state) => state.mobilePanel.target === "file-explorer");
   const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
-  // A docked Explorer needs content once it is on screen. A compact native overlay mounts on
-  // demand when requested or when an open swipe starts; compact web stays eager.
+  // A chat drawn from the cache may be gone: nothing is kept ready before the host has listed it.
+  const isListedByHost = useHasHydratedWorkspaces(serverId);
+  const opensNext = useOpensNext(isNative && overlay && isWorkspaceActive && isListedByHost);
+  // A docked Explorer needs content once it is on screen; a changed file covers it. A compact
+  // native overlay mounts when requested, when an open swipe starts, or once it is kept ready in a
+  // chat he stays in; compact web stays eager.
   const contentNeeded = overlay
-    ? shouldMountExplorerContent({
+    ? opensNext ||
+      shouldMountExplorerContent({
         defer: isNative,
         isWorkspaceActive,
         requested,
         opening,
       })
-    : active;
-  const resizeEnabled = isWorkspaceActive && dockOpen;
+    : active && !reader;
+  const resizeEnabled = isWorkspaceActive && dockOpen && !reader;
   const { gesture, gestureRef } = useCloseFileExplorerGesture(isWorkspaceActive && overlay);
   const resize = useWorkspaceLayoutStore((state) => state.resizeExplorerSidebar);
-  const resolvedWidth = trailing.width;
+  // While the chat list is folded, the region also carries the project rail at the other edge.
+  const railShown = useFoldedRailShown(persistenceKey);
+  const resolvedWidth = trailing.width - (railShown ? PROJECT_RAIL_WIDTH : 0);
   const onResize = useCallback(
     (width: number) => {
       if (width === resolvedWidth) return;
@@ -99,7 +131,7 @@ function ExplorerFrameBase({
     [insets.top, overlay],
   );
   return (
-    <RetainedPanelActivity active={active}>
+    <RetainedPanelActivity active={active} opensNext={opensNext}>
       <FileExplorerCloseGestureContext value={gestureRef}>
         <MobilePanelOverlay
           panel="file-explorer"
@@ -115,9 +147,15 @@ function ExplorerFrameBase({
             divider={dockOpen}
           >
             <View style={contentStyle}>
-              <MountOnFirstUse key={persistenceKey} needed={contentNeeded}>
-                <SidebarSurfaceProvider surface={sidebarSurface}>{children}</SidebarSurfaceProvider>
-              </MountOnFirstUse>
+              <SidebarSurfaceProvider surface={sidebarSurface}>
+                <ExplorerUnderReader
+                  reader={reader}
+                  persistenceKey={persistenceKey}
+                  needed={contentNeeded}
+                >
+                  {children}
+                </ExplorerUnderReader>
+              </SidebarSurfaceProvider>
             </View>
           </ResizableDockFrame>
         </MobilePanelOverlay>

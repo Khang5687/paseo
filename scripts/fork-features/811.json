@@ -1,0 +1,5 @@
+{
+  "pr": 811,
+  "title": "perf(fork): the switch script stops asking the daemon at the first thing that works",
+  "tests": ["scripts/fork-daemon-idle.test.mjs"]
+}

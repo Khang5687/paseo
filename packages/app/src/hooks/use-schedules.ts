@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/shallow";
 import { useHostQueries } from "@/data/host-query";
-import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
+import { useHostReaches, useHostReachesNow } from "@/hosts/use-host-reach";
+import { useHosts } from "@/runtime/host-runtime";
 import {
   aggregateSchedules,
   hostSchedulesQueryKey,
@@ -46,7 +47,8 @@ function useScheduleList(
   freshness: { staleTimeMs: number; refetchOnMount: true | "always" },
 ): UseSchedulesResult {
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
-  const statuses = useHostRuntimeConnectionStatuses(serverIds);
+  const reachesNow = useHostReachesNow(serverIds);
+  const reaches = useHostReaches(serverIds);
   const queries = useHostQueries(
     serverIds.map((serverId) => ({
       serverId,
@@ -54,6 +56,8 @@ function useScheduleList(
       read: readHostSchedules,
       dataShape: "value" as const,
       retry: 1,
+      // A host that is away is shown by its last answer, however long ago a screen last read it.
+      gcTime: Infinity,
       ...freshness,
     })),
   );
@@ -68,12 +72,13 @@ function useScheduleList(
         hosts.map(({ serverId, label }, index) => ({
           serverId,
           serverName: label,
-          connectionStatus: statuses.get(serverId) ?? "connecting",
+          reach: reaches.get(serverId) ?? "opening",
           schedules: answers[index],
-          failed: failures[index] === true,
+          // A read that ended because the connection dropped is not a refusal.
+          failed: failures[index] === true && reachesNow.get(serverId) === "here",
         })),
       ),
-    [answers, failures, hosts, statuses],
+    [answers, failures, hosts, reaches, reachesNow],
   );
 
   return {
@@ -81,7 +86,7 @@ function useScheduleList(
     refetch: () => {
       // `refetch()` asks even a host that is away.
       for (const [index, query] of queries.entries()) {
-        if (statuses.get(serverIds[index]!) === "online") void query.refetch();
+        if (reachesNow.get(serverIds[index]!) === "here") void query.refetch();
       }
     },
   };

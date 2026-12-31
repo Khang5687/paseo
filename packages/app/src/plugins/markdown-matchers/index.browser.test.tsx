@@ -270,7 +270,13 @@ const PLAN_PERMISSIONS = new Map<string, PendingPermission>([
     },
   ],
 ]);
-const IDLE_TURN = { isActive: false, isCancelling: false, startedAt: null, turnId: null };
+const IDLE_TURN = {
+  isActive: false,
+  isCancelling: false,
+  startedAt: null,
+  turnId: null,
+  isAwaitingMessages: false,
+};
 const STREAM_FRAME_STYLE = { width: 600, height: 600 };
 
 describe("plugin Markdown matcher press context", () => {

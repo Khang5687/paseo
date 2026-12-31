@@ -21,6 +21,7 @@ import type {
   PaseoClient,
   PaseoClientConfig,
   PaseoTerminalStreamEvent,
+  PaseoTerminalSubscription,
   PaseoWorkspace,
   PaseoWorkspaceLabelUpdate,
 } from "./index.js";
@@ -149,9 +150,15 @@ async function connectClient(
     reconnect: { enabled: false },
     ...config,
   });
+  const ws = await completeHandshake(client.connect(), sockets[0], features);
+  return { client, ws };
+}
 
-  const connectPromise = client.connect();
-  const ws = sockets[0];
+async function completeHandshake(
+  connectPromise: Promise<unknown>,
+  ws: FakeWebSocket,
+  features: Record<string, boolean>,
+): Promise<FakeWebSocket> {
   ws.open();
   const hello = parseSentFrame(ws.sent.at(-1));
   expect(hello).toMatchObject({
@@ -173,8 +180,7 @@ async function connectClient(
     }),
   );
   await connectPromise;
-
-  return { client, ws };
+  return ws;
 }
 
 function acknowledgeObservation(ws: FakeWebSocket, subscriptionId: string): void {
@@ -281,7 +287,6 @@ function createAgent(input: Partial<PaseoAgent> = {}): PaseoAgent {
     ...input,
   };
 }
-
 test("createPaseoClient exposes workspace list through the daemon client", async () => {
   const { client, ws } = await connectClient();
 
@@ -355,7 +360,6 @@ test("createPaseoApi borrows daemon capabilities without exposing connection own
   expect("close" in paseo).toBe(false);
   expect("skills" in paseo.agents).toBe(false);
 });
-
 test("agent handles send permission responses for their agent", async () => {
   const { client, ws } = await connectClient();
 

@@ -103,11 +103,7 @@ export function getAgentAttachmentPillContent(
         subtitle: getTextAttachmentSubtitle(attachment, t),
       };
     case "uploaded_file":
-      return {
-        icon: attachmentFileIcon,
-        title: attachment.fileName,
-        subtitle: getFileTypeLabel(attachment.fileName) ?? t("message.attachments.file"),
-      };
+      return getFilePillContent(attachment.fileName, t);
   }
 }
 
@@ -143,7 +139,8 @@ export function getWorkspaceAttachmentPillContent(
   };
 }
 
-/** An uploaded file: its name over its type. */
+/** An uploaded file: its name over its type. Also a host file known by name alone, when a
+ * message is read back from history. */
 export function getFilePillContent(fileName: string, t: TFunction): AttachmentPillContent {
   return {
     icon: attachmentFileIcon,

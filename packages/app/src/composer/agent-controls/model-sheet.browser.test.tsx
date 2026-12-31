@@ -42,7 +42,7 @@ const SAFE_AREA = {
 };
 const GESTURE_ROOT_STYLE = { flex: 1 } as const;
 const PRESENTATION = resolveComposerControlPresentation("compact");
-const GLYPHS = composerToolbarGeometry("touch").glyphs;
+const GLYPHS = composerToolbarGeometry("touch", false).glyphs;
 const PROVIDERS: ProviderSelectorProvider[] = [
   {
     id: "claude",
@@ -756,7 +756,6 @@ describe("lazy AgentSettingsDrawer and compact AgentControls", () => {
             isCommandCenterTarget={false}
           >
             <DraftAgentControls
-              showToolbar
               isCompactLayout
               draftId={draftId}
               serverId="srv-draft-lazy"
@@ -887,7 +886,7 @@ describe("lazy AgentSettingsDrawer and compact AgentControls", () => {
       <driver.Provider>
         <CommandCenterProvider>
           <ComposerKeyboardScopeProvider isPaneFocused isActiveComposer isCommandCenterTarget>
-            <AgentControls serverId={serverId} agentId={agentId} showToolbar isCompactLayout />
+            <AgentControls serverId={serverId} agentId={agentId} isCompactLayout />
             <CommandProbe />
           </ComposerKeyboardScopeProvider>
         </CommandCenterProvider>

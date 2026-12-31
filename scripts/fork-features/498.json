@@ -1,0 +1,10 @@
+{
+  "pr": 498,
+  "title": "feat(app): show what 1% of a week limit buys on Agent usage",
+  "tests": [
+    "packages/app/src/usage-store/limit-value.test.ts",
+    "packages/server/src/server/usage-store/limit-value.test.ts",
+    "packages/server/src/server/usage-store/reader.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/limit-value.spec.ts"]
+}

@@ -154,7 +154,8 @@ export function SidebarSectionHeader({
 const styles = StyleSheet.create((theme) => {
   const metrics = sidebarMetrics(theme.fontSize.base);
   const header = {
-    height: metrics.sectionHeight,
+    // A least height, so the phone's own big text is not cut at the bottom.
+    minHeight: metrics.sectionHeight,
     marginHorizontal: -LIST_INSET,
     flexDirection: "row",
     alignItems: "center",
@@ -175,13 +176,13 @@ const styles = StyleSheet.create((theme) => {
     header,
     ruledHeader: {
       ...header,
-      height: metrics.ruledHeight,
+      minHeight: metrics.ruledHeight,
       borderTopWidth: SIDEBAR_SECTION_RULE,
       borderTopColor: theme.colors.border,
     },
     ruledHeaderQuiet: {
       ...header,
-      height: metrics.ruledHeight,
+      minHeight: metrics.ruledHeight,
       borderTopWidth: SIDEBAR_SECTION_RULE,
       borderTopColor: "transparent",
     },

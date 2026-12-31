@@ -1,0 +1,11 @@
+{
+  "pr": 340,
+  "title": "Phone update progress on the card and menu button; download strip pushes content down",
+  "tests": [
+    "packages/app/src/fork-updates/model.test.ts",
+    "packages/app/src/fork-updates/store.test.ts",
+    "packages/app/src/fork-updates/card-progress.browser.test.tsx",
+    "packages/app/src/components/download-bar.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/download-bar.spec.ts"]
+}

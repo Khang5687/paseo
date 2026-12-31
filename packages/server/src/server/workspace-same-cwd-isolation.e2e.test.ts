@@ -134,16 +134,20 @@ async function createSnapshotStormDaemon(clients: SnapshotStormProviderClient[])
 
 function collectProviderSnapshotUpdateBytes(client: DaemonClient): {
   sizes: number[];
+  /** Providers still loading in the last update; null before the first one. */
+  loadingInLast: () => number | null;
   unsubscribe: () => void;
 } {
   const sizes: number[] = [];
+  let loading: number | null = null;
   const unsubscribe = client.subscribeRawMessages((message) => {
     if (message.type !== "providers_snapshot_update") {
       return;
     }
     sizes.push(JSON.stringify({ type: "session", message }).length);
+    loading = message.payload.entries.filter((entry) => entry.status === "loading").length;
   });
-  return { sizes, unsubscribe };
+  return { sizes, loadingInLast: () => loading, unsubscribe };
 }
 
 // Seed two active workspaces that share one cwd, so we can prove agent
@@ -289,8 +293,9 @@ test("daemon bootstrap migrates cwd-only legacy agents before same-cwd workspace
   try {
     await client.connect();
     expect(await legacyAgentWorkspaceId(client)).toBe(LEGACY_OWNER_WORKSPACE);
+    // The start cut its turn off, and without a saved session nothing resumes it.
     expect(await statusByWorkspaceId(client)).toEqual(
-      new Map([[LEGACY_OWNER_WORKSPACE, "running"]]),
+      new Map([[LEGACY_OWNER_WORKSPACE, "failed"]]),
     );
 
     const created = await client.createWorkspace({
@@ -312,7 +317,7 @@ test("daemon bootstrap migrates cwd-only legacy agents before same-cwd workspace
     expect(await agentIdsOwnedByWorkspace(client, createdWorkspaceId)).toEqual([]);
     expect(await statusByWorkspaceId(client)).toEqual(
       new Map([
-        [LEGACY_OWNER_WORKSPACE, "running"],
+        [LEGACY_OWNER_WORKSPACE, "failed"],
         [createdWorkspaceId, "done"],
       ]),
     );
@@ -384,6 +389,8 @@ test("local workspace auto-title does not broadcast provider snapshot warm-up to
         { timeout: 10_000 },
       )
       .toBe(0);
+    // The update that says so can come after the answer that does.
+    await expect.poll(snapshotUpdates.loadingInLast, { timeout: 10_000 }).toBe(0);
     snapshotUpdates.sizes.length = 0;
 
     const created = await client.createWorkspace({
@@ -413,6 +420,7 @@ test("local workspace auto-title does not broadcast provider snapshot warm-up to
 test("create_agent_request with workspaceId does not retitle an existing workspace", async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), "paseo-agent-submit-title-"));
   const daemon = await createTestPaseoDaemon({
+    isDev: true,
     agentClients: { mock: new MockLoadTestAgentClient() },
   });
   const client = new DaemonClient({
@@ -456,6 +464,7 @@ test("create_agent_request with workspaceId does not retitle an existing workspa
 test("creating another same-cwd local workspace keeps running status on the owning workspace only", async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), "paseo-running-same-cwd-create-"));
   const daemon = await createTestPaseoDaemon({
+    isDev: true,
     agentClients: { mock: new MockLoadTestAgentClient() },
   });
   const client = new DaemonClient({

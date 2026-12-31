@@ -49,6 +49,8 @@ function slide(fromX: number, toX: number, cycle: ShimmerCycle): IndicatorLoop {
     ],
     durationMs: cycle.durationMs,
     phase: "own",
+    // Left of the label. Over it, a highlight that stands still makes letters hard to read.
+    standsAtMs: 0,
   };
 }
 

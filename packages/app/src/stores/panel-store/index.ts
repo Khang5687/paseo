@@ -75,6 +75,9 @@ export interface PanelState {
 
   // Desktop: independent sidebar toggles
   desktop: DesktopSidebarState;
+  // The docked list is closed only to make room for a file beside the chat. Opening or closing it by
+  // hand ends the fold. Never saved: storage keeps the list as open.
+  agentListFolded: boolean;
 
   // File explorer settings (shared between mobile/desktop)
   expandedPathsByWorkspace: Record<string, string[]>;
@@ -105,6 +108,8 @@ export interface PanelState {
   openDesktopAgentList: () => void;
   closeDesktopAgentList: () => void;
   toggleDesktopAgentList: () => void;
+  foldAgentList: () => void;
+  unfoldAgentList: () => void;
   openAgentListForLayout: (input: PanelLayoutInput) => void;
   closeAgentListForLayout: (input: PanelLayoutInput) => void;
   toggleAgentListForLayout: (input: PanelLayoutInput) => void;
@@ -147,13 +152,20 @@ type PanelPersistedState = Pick<PanelState, (typeof PERSISTED_KEYS)[number]>;
 // unchanged writes before schema validation and serialization.
 function createPersistedStateProjection() {
   let previous: PanelPersistedState | null = null;
+  let previousSource: PanelState | null = null;
   return (source: PanelState): PanelPersistedState => {
-    const last = previous;
-    if (last && PERSISTED_KEYS.every((key) => last[key] === source[key])) {
-      return last;
+    const last = previousSource;
+    if (
+      previous &&
+      last &&
+      last.agentListFolded === source.agentListFolded &&
+      PERSISTED_KEYS.every((key) => last[key] === source[key])
+    ) {
+      return previous;
     }
+    previousSource = source;
     previous = {
-      desktop: source.desktop,
+      desktop: source.agentListFolded ? { ...source.desktop, agentListOpen: true } : source.desktop,
       expandedPathsByWorkspace: source.expandedPathsByWorkspace,
       diffCollapsedFoldersByWorkspace: source.diffCollapsedFoldersByWorkspace,
       collapsedFilePathsByWorkspace: source.collapsedFilePathsByWorkspace,
@@ -176,11 +188,21 @@ function setMobilePanelTargetPatch(
   return mobilePanel === state.mobilePanel ? state : { mobilePanel };
 }
 
-function dockAgentListPatch(state: PanelState): Pick<PanelState, "desktop" | "mobilePanel"> {
+function dockAgentListPatch(
+  state: PanelState,
+): Pick<PanelState, "desktop" | "agentListFolded" | "mobilePanel"> {
   return {
     desktop: { ...state.desktop, agentListOpen: true },
+    agentListFolded: false,
     mobilePanel: dropOverlayAgentList(state.mobilePanel),
   };
+}
+
+function closeDesktopAgentListPatch(
+  state: PanelState,
+): PanelState | Pick<PanelState, "desktop" | "agentListFolded"> {
+  if (!state.desktop.agentListOpen && !state.agentListFolded) return state;
+  return { desktop: { ...state.desktop, agentListOpen: false }, agentListFolded: false };
 }
 
 export function createPanelStore(storage: StateStorage = AsyncStorage) {
@@ -195,6 +217,7 @@ export function createPanelStore(storage: StateStorage = AsyncStorage) {
           agentListOpen: DEFAULT_DESKTOP_OPEN,
           focusModeEnabled: false,
         },
+        agentListFolded: false,
 
         // File explorer defaults
         expandedPathsByWorkspace: {},
@@ -256,20 +279,24 @@ export function createPanelStore(storage: StateStorage = AsyncStorage) {
         openDesktopAgentList: () =>
           set((state) => (state.desktop.agentListOpen ? state : dockAgentListPatch(state))),
 
-        closeDesktopAgentList: () =>
-          set((state) => {
-            if (!state.desktop.agentListOpen) {
-              return state;
-            }
-            return { desktop: { ...state.desktop, agentListOpen: false } };
-          }),
+        closeDesktopAgentList: () => set(closeDesktopAgentListPatch),
 
         toggleDesktopAgentList: () =>
           set((state) =>
             state.desktop.agentListOpen
-              ? { desktop: { ...state.desktop, agentListOpen: false } }
+              ? closeDesktopAgentListPatch(state)
               : dockAgentListPatch(state),
           ),
+
+        foldAgentList: () =>
+          set((state) =>
+            state.desktop.agentListOpen
+              ? { desktop: { ...state.desktop, agentListOpen: false }, agentListFolded: true }
+              : state,
+          ),
+
+        unfoldAgentList: () =>
+          set((state) => (state.agentListFolded ? dockAgentListPatch(state) : state)),
 
         openAgentListForLayout: ({ isCompact }) =>
           set((state) => {
@@ -284,9 +311,7 @@ export function createPanelStore(storage: StateStorage = AsyncStorage) {
             if (isCompact) {
               return setMobilePanelTargetPatch(state, "agent");
             }
-            return state.desktop.agentListOpen
-              ? { desktop: { ...state.desktop, agentListOpen: false } }
-              : state;
+            return closeDesktopAgentListPatch(state);
           }),
 
         toggleAgentListForLayout: ({ isCompact }) =>
@@ -298,7 +323,7 @@ export function createPanelStore(storage: StateStorage = AsyncStorage) {
               );
             }
             return state.desktop.agentListOpen
-              ? { desktop: { ...state.desktop, agentListOpen: false } }
+              ? closeDesktopAgentListPatch(state)
               : dockAgentListPatch(state);
           }),
 

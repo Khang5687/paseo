@@ -1,0 +1,14 @@
+{
+  "pr": 391,
+  "title": "feat(app): dot colours setting and a teal dot for waiting commands",
+  "tests": [
+    "packages/app/src/utils/status-dot-color.test.ts",
+    "packages/app/src/appearance/apply.test.ts",
+    "packages/app/src/hooks/use-settings/storage.test.ts",
+    "packages/app/src/hooks/sidebar-workspaces-view-model.test.ts",
+    "packages/app/src/components/sidebar/project-strip-model.test.ts",
+    "packages/protocol/src/agent-state-bucket.test.ts",
+    "packages/server/src/server/workspace-directory.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/chat-waiting-status.spec.ts"]
+}

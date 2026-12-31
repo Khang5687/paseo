@@ -1,0 +1,5 @@
+{
+  "pr": 708,
+  "title": "fix(desktop): check a Mac window for a freeze when a display may have woken",
+  "tests": ["packages/desktop/src/window/compositor-watchdog/index.test.ts"]
+}

@@ -1,0 +1,5 @@
+{
+  "pr": 367,
+  "title": "fix(scripts): fork-sync refuses to reset hand-made work in the sync worktree",
+  "tests": ["scripts/fork-sync.test.mjs", "scripts/fork-build-lib.test.mjs"]
+}

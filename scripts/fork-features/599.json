@@ -1,0 +1,6 @@
+{
+  "pr": 599,
+  "title": "feat(app): a message with no answer says it is still sending",
+  "tests": ["packages/app/src/composer/outbox/outbox.test.ts"],
+  "e2e": ["packages/app/e2e/browser/messages-offline.spec.ts"]
+}

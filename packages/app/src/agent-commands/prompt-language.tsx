@@ -17,6 +17,8 @@ export interface PromptCatalog {
   commands: readonly AgentSlashCommand[];
   pluginCommands: readonly PluginClientSlashCommand[];
   isDraftContext: boolean;
+  /** Fork: /fork has a name only on a host that can fork an agent. */
+  supportsAgentFork: boolean;
 }
 
 const NO_COMMANDS: PromptCommands = { atStart: [], inline: [] };
@@ -41,13 +43,16 @@ export function useCompiledPromptLanguage(catalog: PromptCatalog | null): Prompt
   const commands = catalog?.commands;
   const pluginCommands = catalog?.pluginCommands;
   const isDraftContext = catalog?.isDraftContext ?? false;
+  const supportsAgentFork = catalog?.supportsAgentFork ?? false;
   const { key, named } = useMemo(() => {
     const names =
       commands && pluginCommands
-        ? promptCommandsOf(availableCommandsOf({ commands, pluginCommands, isDraftContext }))
+        ? promptCommandsOf(
+            availableCommandsOf({ commands, pluginCommands, isDraftContext, supportsAgentFork }),
+          )
         : NO_COMMANDS;
     return { key: namesKey(names), named: names };
-  }, [commands, isDraftContext, pluginCommands]);
+  }, [commands, isDraftContext, pluginCommands, supportsAgentFork]);
   const compile = () => ({
     key,
     language: key === NO_COMMANDS_KEY ? FILES_ONLY : createPromptLanguage(named),

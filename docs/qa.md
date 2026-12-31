@@ -17,7 +17,7 @@ Submit raw evidence another reader can inspect: pasted commands with output, tes
 
 The two UI failures that recur most often are **layout shift** (watch slow connections and first load, not only warm state) and **alignment** (align to glyphs, not touch targets). See [design.md](design.md).
 
-Check neighboring surfaces that share state with your change. What feels instant on desktop dev can be visibly slow on a phone, so submit before/after numbers for hot paths (terminal, message list, git polling). See [terminal.md](terminal.md) and [development.md](development.md).
+Check neighboring surfaces that share state with your change. What feels instant on desktop dev can be visibly slow on a phone, so submit before/after numbers for hot paths (terminal, message list, git polling). See [terminal.md](terminal.md) and [development.md](development.md). For processor time and battery of the desktop app, run the [battery meter](battery-meter.md).
 
 ## Platform matrix
 
@@ -41,3 +41,9 @@ Check bidirectional app/daemon version drift against [protocol-compatibility.md]
 - Agent provider work requires manual verification against the real provider; fixtures prove parsing only.
 
 See [testing.md](testing.md), [mobile-testing.md](mobile-testing.md), and [browser-capture-harness.md](browser-capture-harness.md).
+
+## In the fork
+
+### Every platform it affects
+
+Without a phone, look at the web app at 360×792, with Interface size 15 and Content size 16 in Settings > Appearance. That is a OnePlus 12 (1080×2376 at 3x) with the app's defaults for phones; the web's are 14 and 15. Then look once more with both at 18. At 390×844 and size 14 a card looked fine that did not fit on that phone. Tests that set their own size keep it.

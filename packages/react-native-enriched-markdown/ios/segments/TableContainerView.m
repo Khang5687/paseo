@@ -237,11 +237,15 @@ static void ENRMTableComputeLayout(NSArray<NSArray<TableCellData *> *> *rows, NS
 }
 
 #if !TARGET_OS_OSX
-@interface TableContainerView () <UIContextMenuInteractionDelegate>
+@interface TableContainerView () <UIContextMenuInteractionDelegate, UIScrollViewDelegate>
 @end
 #else
 @interface TableContainerView ()
 @end
+#endif
+
+#if !TARGET_OS_OSX
+static const CGFloat kEdgeFadeWidth = 28;
 #endif
 
 @implementation TableContainerView {
@@ -264,6 +268,9 @@ static void ENRMTableComputeLayout(NSArray<NSArray<TableCellData *> *> *rows, NS
   CGRect _linkMenuFrame;
 #if !TARGET_OS_OSX
   ENRMLinkMenuLift *_linkMenuLift;
+  // The edges with more columns past them. Nil mask while neither has any.
+  BOOL _fadesLeft;
+  BOOL _fadesRight;
 #endif
 }
 
@@ -292,6 +299,7 @@ static void ENRMTableComputeLayout(NSArray<NSArray<TableCellData *> *> *rows, NS
   _scrollView.alwaysBounceHorizontal = NO;
   _scrollView.isAccessibilityElement = NO;
   _scrollView.accessibilityElementsHidden = YES;
+  _scrollView.delegate = self;
 #endif
   [self addSubview:_scrollView];
 
@@ -784,6 +792,51 @@ static void ENRMTableComputeLayout(NSArray<NSArray<TableCellData *> *> *rows, NS
   return 0;
 }
 
+#if !TARGET_OS_OSX
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView
+{
+  [self updateEdgeFade];
+}
+
+// Fades the edge that has more columns past it, since a table can be cut right between two columns.
+// The mask sits on this view, which does not scroll, and changes only with an edge or the size.
+- (void)updateEdgeFade
+{
+  UIEdgeInsets inset = _scrollView.contentInset;
+  CGFloat left = _scrollView.contentOffset.x + inset.left;
+  CGFloat hidden = _scrollView.contentSize.width + inset.left + inset.right - _scrollView.bounds.size.width;
+  BOOL fadesLeft = hidden > 1 && left > 1;
+  BOOL fadesRight = hidden > 1 && hidden - left > 1;
+  CGRect bounds = self.bounds;
+  if (!fadesLeft && !fadesRight) {
+    if (self.layer.mask)
+      self.layer.mask = nil;
+    return;
+  }
+  CAGradientLayer *mask = (CAGradientLayer *)self.layer.mask;
+  if (mask && fadesLeft == _fadesLeft && fadesRight == _fadesRight && CGRectEqualToRect(mask.frame, bounds))
+    return;
+
+  _fadesLeft = fadesLeft;
+  _fadesRight = fadesRight;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (!mask) {
+    mask = [CAGradientLayer layer];
+    mask.startPoint = CGPointMake(0, 0.5);
+    mask.endPoint = CGPointMake(1, 0.5);
+    self.layer.mask = mask;
+  }
+  id clear = (id)UIColor.clearColor.CGColor;
+  id opaque = (id)UIColor.blackColor.CGColor;
+  CGFloat share = MIN(kEdgeFadeWidth / MAX(bounds.size.width, 1), 0.5);
+  mask.frame = bounds;
+  mask.colors = @[ fadesLeft ? clear : opaque, opaque, opaque, fadesRight ? clear : opaque ];
+  mask.locations = @[ @0, @(share), @(1 - share), @1 ];
+  [CATransaction commit];
+}
+#endif
+
 - (void)layoutSubviews
 {
   [super layoutSubviews];
@@ -810,6 +863,7 @@ static void ENRMTableComputeLayout(NSArray<NSArray<TableCellData *> *> *rows, NS
     _scrollView.scrollEnabled = (_totalTableWidth > containerWidth);
     _gridContainer.frame = CGRectMake(overhang + alignOffset, 0, _totalTableWidth, _totalTableHeight);
   }
+  [self updateEdgeFade];
 #else
   CGFloat overhang = MAX(self.config.tableHorizontalOverflow, 0);
   CGFloat containerWidth = self.bounds.size.width;

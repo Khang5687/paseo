@@ -28,7 +28,8 @@ export default defineConfig({
   // Playwright's shared transform cache without locking. A worker that reads an
   // entry mid-write loads an empty module and fails with "does not provide an
   // export named".
-  build: { external: ["**/packages/*/dist/**"] },
+  // property-tests.mjs is an ES module; Playwright's CommonJS copy of it does not load.
+  build: { external: ["**/packages/*/dist/**", "**/scripts/property-tests.mjs"] },
   retries: process.env.CI ? 1 : 0,
   reporter: [["list"]],
   use: {

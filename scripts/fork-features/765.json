@@ -1,0 +1,6 @@
+{
+  "pr": 765,
+  "title": "fix(app): the keyboard stays in the waiting box when the Command Center closes",
+  "tests": ["packages/app/src/waiting-focus/index.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/sidebar-jump-keys.spec.ts"]
+}

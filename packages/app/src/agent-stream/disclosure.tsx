@@ -4,7 +4,7 @@ import type { DisclosureTriggerEdge, StreamViewportHandle } from "./strategy";
 /**
  * Runs a disclosure's state change. Inside a timeline row, the trigger keeps its screen
  * position through the change; elsewhere `apply` runs as is. A trigger below the content it
- * opens passes `triggerEdge: "bottom"`.
+ * closes passes `triggerEdge: "bottom"`.
  */
 export type DisclosureHold = (
   apply: () => void,

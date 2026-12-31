@@ -2,13 +2,14 @@ import { expect, test } from "../support/fixtures";
 import {
   apiKeyInput,
   baseUrlInput,
+  chooseProvider,
   clearApiKeyButton,
   expectSheetClosed,
   expectSpeechSiteSummary,
   keepApiKeyButton,
   openSpeechSite,
   openVoiceSettings,
-  providerOption,
+  providerDropdown,
   readPersistedSpeechSite,
   readSpeechSite,
   resetSpeechSite,
@@ -37,8 +38,7 @@ test("configures custom STT model, clears saved key, avoids missing-key warning,
     const sheet = await test.step("the env var decides the provider", async () => {
       const opened = await openSpeechSite(page, "Listening");
       await expect(opened.getByText("Set by PASEO_VOICE_STT_PROVIDER")).toBeVisible();
-      await expect(providerOption(opened, "Local")).toBeDisabled();
-      await expect(providerOption(opened, "OpenAI")).toHaveAttribute("aria-selected", "true");
+      await expect(providerDropdown(opened, "OpenAI")).toBeDisabled();
       await expect(opened.getByText("Set by OPENAI_API_KEY")).toBeVisible();
       return opened;
     });
@@ -136,10 +136,7 @@ test("warns on legacy OpenAI TTS, validates Base URL, keeps failed input, and sa
     const sheet =
       await test.step("shows the warning banner and rejects empty or api.openai.com URLs", async () => {
         const opened = await openSpeechSite(page, "Speaking");
-        await expect(providerOption(opened, "OpenAI-compatible")).toHaveAttribute(
-          "aria-selected",
-          "true",
-        );
+        await expect(providerDropdown(opened, "OpenAI-compatible")).toBeVisible();
         await expect(opened.getByTestId("voice-tts-discontinued-banner")).toContainText(
           DISCONTINUED_MESSAGE,
         );
@@ -223,7 +220,7 @@ test("opens an unknown provider sheet and lets the user switch back to Local", a
   );
   await expect(sheet.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 
-  await providerOption(sheet, "Local").click();
+  await chooseProvider(page, sheet, { from: "acme-speech", to: "Local" });
   await expect(sheet.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   await saveSpeechSite(sheet);
   await expectSheetClosed(page);

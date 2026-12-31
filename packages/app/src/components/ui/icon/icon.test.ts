@@ -31,6 +31,11 @@ describe("icon registry", () => {
       usage: "gauge.with.needle",
       "chevron-up": "chevron.up",
       tabs: "square",
+      notes: null,
+      spend: null,
+      "agent-usage": null,
+      saved: null,
+      board: null,
     });
     for (const [name, spec] of Object.entries(ICONS)) {
       expect(spec.lucide, name).toBeTruthy();
@@ -52,8 +57,8 @@ describe("symbolFrame", () => {
     // @ts-expect-error -- `bolt` has no extent, so it would draw at no size.
     const unmeasured: IconSpec = { lucide: Settings, sfSymbol: "bolt" };
     expect(SYMBOL_EXTENTS).not.toHaveProperty(unmeasured.sfSymbol!);
-    for (const { sfSymbol } of Object.values(ICONS)) {
-      expect(SYMBOL_EXTENTS).toHaveProperty([sfSymbol]);
+    for (const { sfSymbol } of Object.values<IconSpec>(ICONS)) {
+      if (sfSymbol) expect(SYMBOL_EXTENTS).toHaveProperty([sfSymbol]);
     }
   });
 

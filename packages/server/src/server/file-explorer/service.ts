@@ -27,6 +27,11 @@ export interface ReadFileParams {
   relativePath: string;
 }
 
+export interface FileRange {
+  offset: number;
+  length: number;
+}
+
 export interface WriteFileParams extends ReadFileParams {
   content: string;
   /** `base64` writes the decoded bytes, so binary files can be written too. */
@@ -104,12 +109,21 @@ const TEXT_MIME_TYPES: Record<string, string> = {
   ".json": "application/json",
 };
 
+/** Files the explorer never reads as text. Media types here let panels preview and play them. */
 const BINARY_MIME_TYPES: Record<string, string> = {
   ".pdf": "application/pdf",
   ".zip": "application/zip",
   ".gz": "application/gzip",
   ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
   ".mp4": "video/mp4",
+  ".m4v": "video/x-m4v",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
   ".woff2": "font/woff2",
 };
 
@@ -320,8 +334,12 @@ export async function readExplorerFileBytes({
   }
 }
 
+/**
+ * Reads a file in chunks. With `range` it reads only that part, cut at the end of the file, and
+ * `size` is the size of the part. `revision` is always the whole file's.
+ */
 export async function streamExplorerFile(
-  { root, relativePath }: ReadFileParams,
+  { root, relativePath, range }: ReadFileParams & { range?: FileRange },
   consume: (file: FileExplorerFileStream) => Promise<void>,
 ): Promise<void> {
   const filePath = await resolveScopedPath({ root, relativePath });
@@ -336,6 +354,21 @@ export async function streamExplorerFile(
     const advertisedSize = Number(stats.size);
     const advertisedRevision = fileRevision(stats);
     const ext = path.extname(filePath.resolvedPath).toLowerCase();
+    if (range) {
+      if (range.offset >= advertisedSize) throw new Error("Requested range is outside the file");
+      const type = await sniffFileType(handle, ext);
+      const size = Math.min(range.length, advertisedSize - range.offset);
+      await consume({
+        path: normalizeRelativePath({ root, targetPath: filePath.requestedPath }),
+        ...type,
+        encoding: "binary",
+        size,
+        modifiedAt: stats.mtime.toISOString(),
+        revision: advertisedRevision,
+        chunks: readFileHandleChunks(handle, range.offset, size, advertisedRevision),
+      });
+      return;
+    }
     const isImage = ext in IMAGE_MIME_TYPES;
     const isBinary =
       isImage || ext in BINARY_MIME_TYPES || (await isFileHandleBinary(handle, advertisedSize));
@@ -357,7 +390,7 @@ export async function streamExplorerFile(
       size: advertisedSize,
       modifiedAt: stats.mtime.toISOString(),
       revision: advertisedRevision,
-      chunks: readFileHandleChunks(handle, advertisedSize, advertisedRevision),
+      chunks: readFileHandleChunks(handle, 0, advertisedSize, advertisedRevision),
     });
   } finally {
     await handle.close();
@@ -402,14 +435,14 @@ async function isFileHandleBinary(handle: FileHandle, advertisedSize: number): P
 
 async function* readFileHandleChunks(
   handle: FileHandle,
-  advertisedSize: number,
+  start: number,
+  size: number,
   advertisedRevision: string,
 ): AsyncIterable<Uint8Array> {
-  let position = 0;
-  while (position < advertisedSize) {
-    const chunk = Buffer.allocUnsafe(
-      Math.min(FILE_EXPLORER_STREAM_CHUNK_BYTES, advertisedSize - position),
-    );
+  let position = start;
+  const end = start + size;
+  while (position < end) {
+    const chunk = Buffer.allocUnsafe(Math.min(FILE_EXPLORER_STREAM_CHUNK_BYTES, end - position));
     const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, position);
     if (bytesRead === 0) {
       throw new Error("File changed during transfer");

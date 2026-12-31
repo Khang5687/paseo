@@ -40,9 +40,20 @@ export async function resizeTo(element: HTMLElement, width: number): Promise<voi
   await nextFrames();
 }
 
+/** Where a point in the test page is for CDP: vitest runs the page inside a scaled iframe. */
+function toBrowserPoint(x: number, y: number): { x: number; y: number } {
+  const frame = window.frameElement?.getBoundingClientRect();
+  const scaleX = frame ? frame.width / window.innerWidth : 1;
+  const scaleY = frame ? frame.height / window.innerHeight : 1;
+  return {
+    x: Math.round((frame?.left ?? 0) + x * scaleX),
+    y: Math.round((frame?.top ?? 0) + y * scaleY),
+  };
+}
+
 /**
- * A real mouse event at a point in the test page, which vitest runs inside a scaled iframe.
- * `buttons` is what is held during the event: pass 0 to move without dragging.
+ * A real mouse event at a point in the test page. `buttons` is what is held during the event: pass
+ * 0 to move without dragging.
  */
 export async function mouse(
   type: "mousePressed" | "mouseMoved" | "mouseReleased",
@@ -50,15 +61,23 @@ export async function mouse(
   y: number,
   buttons = type === "mouseReleased" ? 0 : 1,
 ): Promise<void> {
-  const frame = window.frameElement?.getBoundingClientRect();
-  const scaleX = frame ? frame.width / window.innerWidth : 1;
-  const scaleY = frame ? frame.height / window.innerHeight : 1;
   await cdp().send("Input.dispatchMouseEvent", {
     type,
-    x: Math.round((frame?.left ?? 0) + x * scaleX),
-    y: Math.round((frame?.top ?? 0) + y * scaleY),
+    ...toBrowserPoint(x, y),
     button: "left",
     buttons,
     clickCount: 1,
   });
+}
+
+/** A real finger that lands on the first point, passes through the others and lifts. */
+export async function swipe(points: readonly { x: number; y: number }[]): Promise<void> {
+  for (const [index, point] of points.entries()) {
+    await cdp().send("Input.dispatchTouchEvent", {
+      type: index === 0 ? "touchStart" : "touchMove",
+      touchPoints: [toBrowserPoint(point.x, point.y)],
+    });
+    await nextFrames(1);
+  }
+  await cdp().send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }

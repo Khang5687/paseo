@@ -17,7 +17,7 @@ const UNMEASURED_ROW_SIZE: LabelRowSize = { width: 0, height: 0 };
 const UNMEASURED_SPAN: LabelSpan = { x: 0, width: 0 };
 
 // Layout reports sub-pixel noise; a measurement that moved less than half a pixel is the same one.
-function isSameMeasurement(previous: number, next: number): boolean {
+export function isSameMeasurement(previous: number, next: number): boolean {
   return Math.abs(previous - next) <= 0.5;
 }
 

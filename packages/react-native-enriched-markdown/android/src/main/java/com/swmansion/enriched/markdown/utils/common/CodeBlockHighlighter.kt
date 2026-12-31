@@ -65,8 +65,21 @@ object CodeBlockHighlighter {
     style: CodeBlockStyle,
     offset: Int = 0,
   ) {
-    val tokens = tokens(code, language.orEmpty(), sourceFile = false) ?: return
+    applyTokens(target, blockTokens(code, language) ?: return, style, offset)
+  }
 
+  /** Tokens for a code block, for [applyTokens]. */
+  fun blockTokens(
+    code: String,
+    language: String?,
+  ): IntArray? = tokens(code, language.orEmpty(), sourceFile = false)
+
+  fun applyTokens(
+    target: Spannable,
+    tokens: IntArray,
+    style: CodeBlockStyle,
+    offset: Int = 0,
+  ) {
     var i = 0
     while (i + 2 < tokens.size) {
       val start = offset + tokens[i]

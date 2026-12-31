@@ -1,4 +1,8 @@
-import type { AgentTimelineItem, ToolCallTimelineItem } from "./agent-sdk-types.js";
+import type {
+  AgentTimelineItem,
+  CompactionTimelineItem,
+  ToolCallTimelineItem,
+} from "./agent-sdk-types.js";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import { isLikelyExternalToolName } from "@getpaseo/protocol/tool-name-normalization";
 import { legacyAgentNotificationToolCall } from "@getpaseo/protocol/paseo-tool-presentation/index";
@@ -227,7 +231,7 @@ export function curateProjectedActivityEntries(
         break;
       case "compaction":
         // A compaction opens a marker when it starts and closes it when it ends.
-        if (item.status === "completed") entries.push(activityEntry("[Compacted]"));
+        if (item.status === "completed") entries.push(activityEntry(describeCompaction(item)));
         break;
       case "provider_switch":
         entries.push(
@@ -390,6 +394,14 @@ function forkItemAtBoundary(
   return toolCallAtCheckpoint(row.item);
 }
 
+function describeCompaction(item: CompactionTimelineItem): string {
+  if (item.outcome === "canceled") return "[Compaction canceled]";
+  if (item.outcome === "failed") {
+    return item.reason ? `[Compaction failed: ${item.reason}]` : "[Compaction failed]";
+  }
+  return "[Compacted]";
+}
+
 function trimContextMetadata(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed.slice(0, MAX_FORK_METADATA_CHARS) : null;
@@ -538,6 +550,101 @@ class ForkBoundaryState {
   }
 }
 
+function openForkBoundary(input: {
+  cursorBoundary?: ForkCursorBoundary | null;
+  boundaryMessageId?: string | null;
+}): ForkBoundaryState {
+  const { cursorBoundary } = input;
+  if (cursorBoundary && cursorBoundary.cursor.epoch !== cursorBoundary.timelineEpoch) {
+    throw new Error("Selected timeline position is no longer available.");
+  }
+  return new ForkBoundaryState(
+    cursorBoundary?.cursor ?? null,
+    input.boundaryMessageId?.trim() || null,
+  );
+}
+
+function requireForkBoundary(boundary: ForkBoundaryState): void {
+  if (boundary.found) return;
+  throw new Error(
+    boundary.cursor
+      ? "Selected timeline position is no longer available."
+      : "Selected assistant message is no longer available.",
+  );
+}
+
+/** Finds the first user message after a fork boundary and the compaction that ends before it. */
+class ForkCutScan {
+  /** User messages newer than the row being visited, newest first. */
+  private readonly laterPrompts: ProjectedTimelineRow[] = [];
+  private compactionSeq: number | null = null;
+
+  constructor(private readonly boundary: ForkBoundaryState) {}
+
+  /** Rows come newest first. Returns false once no older row can change the result. */
+  visit(row: ProjectedTimelineRow): boolean {
+    this.boundary.visit(row, false);
+    if (row.item.type === "user_message") this.laterPrompts.push(row);
+    const { boundarySeq, found } = this.boundary;
+    if (
+      this.compactionSeq === null &&
+      row.item.type === "compaction" &&
+      row.item.status === "completed" &&
+      // One that failed or was stopped folded nothing away.
+      !row.item.outcome &&
+      (boundarySeq === null ? found : row.seqEnd <= boundarySeq)
+    ) {
+      this.compactionSeq = row.seqStart;
+    }
+    return !found || this.compactionSeq === null;
+  }
+
+  result(): { cutBeforeMessageId: string | null; compactedBeforeSeq: number | null } {
+    return {
+      cutBeforeMessageId: this.cutBeforeMessageId(),
+      compactedBeforeSeq: this.compactionSeq,
+    };
+  }
+
+  private cutBeforeMessageId(): string | null {
+    const { boundarySeq } = this.boundary;
+    if (boundarySeq === null) return null;
+    const next = this.laterPrompts.findLast((row) => row.seqStart > boundarySeq);
+    if (next?.item.type !== "user_message") return null;
+    const submittedByPaseo = next.item.clientMessageId === next.item.messageId;
+    if (submittedByPaseo && !next.providerMessageId) {
+      throw new Error("The provider has not acknowledged the message after this point yet.");
+    }
+    const messageId = next.providerMessageId ?? next.item.messageId ?? null;
+    if (!messageId) {
+      throw new Error("The message after this point has no provider message id.");
+    }
+    return messageId;
+  }
+}
+
+/**
+ * Where a native fork cuts the provider session for a fork boundary. The cut is the first user
+ * message after the boundary (null keeps the whole session). `compactedBeforeSeq` is where the
+ * source's last completed compaction starts (null without one): a fork of the provider session no
+ * longer carries the rows before it verbatim.
+ */
+export async function resolveForkCutPoint(input: {
+  walkBack: (options?: TimelineWalkBackOptions) => AsyncIterable<ProjectedTimelineRow>;
+  cursorBoundary?: ForkCursorBoundary | null;
+  boundaryMessageId?: string | null;
+}): Promise<{ cutBeforeMessageId: string | null; compactedBeforeSeq: number | null }> {
+  const boundary = openForkBoundary(input);
+  const scan = new ForkCutScan(boundary);
+  // The message after the boundary decides the cut, so the walk starts at the newest row.
+  const { head } = input.cursorBoundary ?? {};
+  for await (const row of input.walkBack(head ? { expected: head } : {})) {
+    if (!scan.visit(row)) break;
+  }
+  requireForkBoundary(boundary);
+  return scan.result();
+}
+
 export async function buildAgentForkContextAttachment(input: {
   walkBack: (options?: TimelineWalkBackOptions) => AsyncIterable<ProjectedTimelineRow>;
   cursorBoundary?: ForkCursorBoundary | null;
@@ -550,20 +657,13 @@ export async function buildAgentForkContextAttachment(input: {
   boundaryCursor: { epoch: string; seq: number } | null;
   boundaryMessageId: string | null;
 }> {
-  const boundaryCursor = input.cursorBoundary?.cursor ?? null;
-  const boundaryMessageId = input.boundaryMessageId?.trim() || null;
-  if (
-    input.cursorBoundary &&
-    input.cursorBoundary.cursor.epoch !== input.cursorBoundary.timelineEpoch
-  ) {
-    throw new Error("Selected timeline position is no longer available.");
-  }
+  const boundary = openForkBoundary(input);
+  const { cursor: boundaryCursor, messageId: boundaryMessageId } = boundary;
 
   const metadata = { agentTitle: input.agentTitle, cwd: input.cwd };
   const budget = new ForkContextBudget(
     MAX_FORK_CONTEXT_CHARS - buildForkContextText({ body: "", ...metadata }).length,
   );
-  const boundary = new ForkBoundaryState(boundaryCursor, boundaryMessageId);
 
   const walkOptions: TimelineWalkBackOptions = {
     ...(boundaryCursor ? { beforeSeq: boundaryCursor.seq + 1 } : {}),
@@ -584,13 +684,7 @@ export async function buildAgentForkContextAttachment(input: {
     }
   }
 
-  if (!boundary.found) {
-    throw new Error(
-      boundaryCursor
-        ? "Selected timeline position is no longer available."
-        : "Selected assistant message is no longer available.",
-    );
-  }
+  requireForkBoundary(boundary);
 
   return {
     attachment: {

@@ -1,0 +1,5 @@
+{
+  "pr": 194,
+  "title": "fix(fork): bundle the browser web app into each remote daemon build",
+  "tests": ["scripts/fork-remote-daemon.test.mjs"]
+}

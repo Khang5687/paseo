@@ -3,6 +3,7 @@ import {
   ProviderLineReader,
   ProviderStreamLimitError,
 } from "@getpaseo/protocol/provider-line-reader";
+import { noteWork } from "../../stop-recorder.js";
 
 export { JSONL_PROVIDER_LINE_BYTES, ProviderLineReader, ProviderStreamLimitError };
 
@@ -109,7 +110,9 @@ export class JsonlFrameDecoder {
   }
 
   write(chunk: Buffer | string): void {
+    const startedAt = performance.now();
     this.lines.write(chunk);
+    noteWork("providerOutput", startedAt, "jsonl");
   }
 
   private consumeLine(line: string): void {

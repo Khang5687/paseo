@@ -35,8 +35,10 @@ export function createTestAgentMessages(params: {
         onAccepted,
       ),
     isRunning: (agentId) => params.agentManager.hasInFlightRun(agentId),
+    isCompacting: (agentId) => params.agentManager.isCompacting(agentId),
     canSteer: (agentId) => params.agentManager.canSteer(agentId),
     hasPendingPermission: (agentId) => params.agentManager.hasPendingPermissions(agentId),
+    isPaused: (agentId) => Boolean(params.agentManager.getAgent(agentId)?.pausedAt),
     subscribe: (notify) =>
       params.agentManager.subscribe(
         (event) => {
@@ -48,8 +50,9 @@ export function createTestAgentMessages(params: {
     schedule:
       params.schedule ??
       ((delayMs, callback, kind) => {
-        // Fast-forward quiet-window and collecting timers; keep the immediate-dispatch deadline real.
-        const timer = setTimeout(callback, kind === "dispatch_deadline" ? delayMs : 0);
+        // Fast-forward quiet-window and collecting timers; keep the deadlines real.
+        const isDeadline = kind === "dispatch_deadline" || kind === "not_started";
+        const timer = setTimeout(callback, isDeadline ? delayMs : 0);
         return () => clearTimeout(timer);
       }),
     dispatch: async (request) => {
@@ -66,6 +69,7 @@ export function createTestAgentMessages(params: {
         admit: request.admit,
         clearPendingPermissions: request.clearPendingPermissions,
         runOptions: { clientMessageId: request.messageIds[0] },
+        keptBy: "queue",
       });
       if (result.disposition === "turn_started")
         await waitForQueuedRunStart(params.agentManager, request.recipientId, result.started);

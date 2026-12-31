@@ -8,12 +8,20 @@ import {
   waitForGitCommandMetricsIdle,
 } from "../utils/run-git-command.js";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import type { Worker } from "node:worker_threads";
 import pino from "pino";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createTempDir, createTempDirSync, removeTempDir } from "../test-utils/temp-dir.js";
@@ -773,6 +781,53 @@ test("Git event identity retains a symlink's literal target before canonicalizin
   }
 });
 
+test.skipIf(process.platform !== "linux").each([
+  { way: "deleted and made again", isMoved: false },
+  { way: "moved away and made again", isMoved: true },
+])(
+  "a folder that was $way while its watch was unused is watched, not the one that is gone",
+  async ({ isMoved }) => {
+    const root = createTempDirSync("workspace-git-remade-");
+    const cwd = path.join(root, "repo");
+    const makeRepo = (source: string) => {
+      mkdirSync(path.join(cwd, source), { recursive: true });
+      execFileSync("git", ["init", "-b", "main"], { cwd, stdio: "pipe" });
+    };
+    makeRepo("old");
+    const service = new WorkspaceGitServiceImpl({
+      logger: pino({ enabled: false }),
+      paseoHome: path.join(root, "home"),
+    });
+    cleanup.push(async () => {
+      await service.dispose();
+      await removeTempDir(root);
+    });
+    const first = await service.requestWorkingTreeWatch(cwd, () => {});
+    first.unsubscribe();
+    expect(service.getMetrics().workingTreeWatchTargetCount).toBe(1);
+
+    if (isMoved) renameSync(cwd, path.join(root, "elsewhere"));
+    else await removeTempDir(cwd);
+    // The old watch has heard what it will hear of this.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    makeRepo("new");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const listener = vi.fn();
+    const second = await service.requestWorkingTreeWatch(cwd, listener);
+    await expect
+      .poll(
+        () => {
+          writeFileSync(path.join(cwd, "new", "file.txt"), `${Date.now()}`);
+          return listener.mock.calls.length;
+        },
+        { timeout: 10_000, interval: 200 },
+      )
+      .toBeGreaterThan(0);
+    second.unsubscribe();
+  },
+);
+
 test.skipIf(process.platform !== "linux")(
   "missing folders stop degraded Git polling and explicit refreshes, then recover",
   async () => {
@@ -1003,6 +1058,79 @@ test("an edit made before the working-tree watcher starts still reaches the cach
     })
     .toBe(true);
 }, 30_000);
+
+/** A clean repository with 200 folders, on a service that watches it the way the daemon does. */
+function createWatchedRepo(name: string, onWatchAsked: (trackedPath: string) => void = () => {}) {
+  const root = createTempDirSync(name);
+  const repo = path.join(root, "repo");
+  const trackedPath = path.join(repo, "dir-199", "tracked.txt");
+  for (let index = 0; index < 200; index += 1) {
+    mkdirSync(path.join(repo, `dir-${index}`), { recursive: true });
+  }
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+  git("init", "-b", "main");
+  writeFileSync(trackedPath, "base\n");
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-m", "base");
+  const lost = Promise.withResolvers<Error>();
+  const observer = createFileObserver({ largeTrees: true, onThreadLost: lost.resolve });
+  const watched = Promise.withResolvers<void>();
+  const service = new WorkspaceGitServiceImpl({
+    logger: pino({ enabled: false }),
+    paseoHome: path.join(root, "home"),
+    deps: {
+      subscribe: async (directory, callback, options) => {
+        const subscription = observer.subscribe(directory, callback, options);
+        if (directory === repo) {
+          onWatchAsked(trackedPath);
+          void subscription.then(() => watched.resolve(), watched.reject);
+        }
+        return subscription;
+      },
+    },
+  });
+  const subscription = service.registerWorkspace({ cwd: repo }, () => {});
+  cleanup.push(async () => {
+    subscription.unsubscribe();
+    await service.dispose();
+    await observer.close();
+  });
+  const isDirty = async () =>
+    (await service.getSnapshot(repo, { includeForge: false })).git.isDirty;
+  return { trackedPath, isDirty, lost: lost.promise, watched: watched.promise };
+}
+
+test("an edit made while the watch is being set up still reaches the cached snapshot", async () => {
+  let edited = false;
+  const repo = createWatchedRepo("paseo-git-watch-setup-", (trackedPath) => {
+    writeFileSync(trackedPath, "edited while the watcher started\n");
+    edited = true;
+  });
+
+  await repo.isDirty();
+  await expect.poll(() => edited, { timeout: 10_000 }).toBe(true);
+  await expect.poll(repo.isDirty, { timeout: 10_000 }).toBe(true);
+}, 30_000);
+
+test.skipIf(process.platform !== "linux")(
+  "an edit made after the file observer's thread died still reaches the cached snapshot",
+  async () => {
+    const thread = Promise.withResolvers<Worker>();
+    process.once("worker", thread.resolve);
+    const repo = createWatchedRepo("paseo-git-thread-lost-");
+    expect(await repo.isDirty()).toBe(false);
+    await repo.watched;
+
+    await (await thread.promise).terminate();
+    expect(await repo.lost).toBeInstanceOf(Error);
+    // Past the refresh that the loss itself asks for.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(await repo.isDirty()).toBe(false);
+    writeFileSync(repo.trackedPath, "edited without a watcher\n");
+    await expect.poll(repo.isDirty, { timeout: 20_000 }).toBe(true);
+  },
+  40_000,
+);
 
 test("a branch switch made before the Git metadata watcher starts still reaches the cached snapshot", async () => {
   const root = createTempDirSync("paseo-git-metadata-gap-");

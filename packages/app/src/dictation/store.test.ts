@@ -37,6 +37,20 @@ function transcribingDaemon(text: string, failures = 0): FakeDictationDaemon {
 }
 
 describe("the shared microphone", () => {
+  it("keeps the words in the box when the send is taken back while they are written", async () => {
+    const { store, microphone, input } = createDictationStoreHarness(transcribingDaemon("from A"));
+    const composer = openComposer(store, dictationTarget("A"));
+    await store.start(input("A"));
+    microphone.emitPcm(PCM);
+
+    const confirmed = store.confirm("A", { autoSend: true });
+    expect(statusOf(store, "A")).toBe("uploading");
+    store.keepInBox("A");
+    await confirmed;
+    await whenStatus(store, "A", "idle");
+    expect(composer.received).toEqual([{ text: "from A", autoSend: false }]);
+  });
+
   it("refuses a second dictation while another target records, and leaves that one recording", async () => {
     const { store, microphone, notices, input } = createDictationStoreHarness(
       transcribingDaemon("from A"),

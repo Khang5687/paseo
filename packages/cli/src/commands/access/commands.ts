@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import {
   ACCESS_PERMISSION_PRESETS,
   classifyHumanAccountRole,
+  isServiceAccount,
   type AccessAccountEntry,
   type AccessInvitationSummary,
   type AccessPermissionPreset,
@@ -123,7 +124,11 @@ function toPolicyView(input: {
     mode: state.policy.mode,
     relayRequiresAuth: state.policy.relayRequiresAuth,
     updatedAt: state.policy.updatedAt,
-    account: { id: state.account.id, service: state.account.service, label: state.account.label },
+    account: {
+      id: state.account.id,
+      service: isServiceAccount(state.account),
+      label: state.account.label,
+    },
     offline: control.offline,
     ...(disconnectedSessionCount !== undefined ? { disconnectedSessionCount } : {}),
   };
@@ -333,9 +338,9 @@ export interface AccessListView {
 }
 
 function resolveAccountRole(
-  account: Pick<AccessAccountEntry, "id" | "service" | "permissions">,
+  account: Pick<AccessAccountEntry, "id" | "service" | "kind" | "permissions">,
 ): AccessListRole {
-  if (account.service) {
+  if (isServiceAccount(account)) {
     return "service";
   }
   return classifyHumanAccountRole(account);
@@ -350,7 +355,7 @@ function toListView(snapshot: {
       id: account.id,
       label: account.label,
       role: resolveAccountRole(account),
-      service: account.service,
+      service: isServiceAccount(account),
       devices: (account.credentials ?? []).map((device) => ({
         id: device.id,
         label: device.label,

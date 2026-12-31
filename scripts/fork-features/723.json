@@ -1,0 +1,8 @@
+{
+  "pr": 723,
+  "title": "perf(app): reveal a reply in thirty steps a second",
+  "tests": [
+    "packages/app/src/agent-stream/text-reveal.test.ts",
+    "packages/app/src/hooks/use-revealed-text.browser.test.tsx"
+  ]
+}

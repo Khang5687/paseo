@@ -89,10 +89,6 @@ import {
   waitForWorkspaceInSidebar,
 } from "../support/helpers/workspace-ui";
 
-function acceptNextDialogIfShown(page: Page): void {
-  page.once("dialog", (dialog) => void dialog.accept());
-}
-
 async function archiveWorkspaceOutsideTheApp(workspace: SeededWorkspace): Promise<void> {
   const result = await workspace.client.archiveWorkspace(workspace.workspaceId);
   expect(result.error).toBeNull();
@@ -390,7 +386,6 @@ test.describe("Workspace archive undo", () => {
       await page.keyboard.press("ControlOrMeta+b");
       await expect(workspaceRow(page, worktree.workspaceId)).not.toBeInViewport();
 
-      acceptNextDialogIfShown(page);
       await pressArchiveShortcut(page);
 
       const toast = page.getByTestId("workspace-archived-toast");
@@ -415,6 +410,20 @@ test.describe("Workspace archive undo", () => {
     await expect(page.getByTestId("app-toast-message")).toHaveText(
       "Workspace not found: workspace-the-daemon-never-had",
     );
+  });
+
+  test("Undo goes back to the workspace the archive closed", async ({ page }) => {
+    const worktree = await seedWorktree(page, "archive-undo-return");
+    const workspacePage = buildHostWorkspaceRoute(getServerId(), worktree.workspaceId);
+    await workspaceRow(page, worktree.workspaceId).click();
+    await expect(page).toHaveURL((url) => url.pathname === workspacePage);
+
+    await archiveFromRowButton(page, worktree.workspaceId);
+    await expect(page).toHaveURL(/\/new/);
+    await undoButton(page).click();
+
+    await expect(page).toHaveURL((url) => url.pathname === workspacePage);
+    await expectHostWorkspaceSettledActive(client, worktree.workspaceId);
   });
 
   test("hovering Undo keeps the toast open past its deadline, and its close ends the undo", async ({
@@ -575,6 +584,10 @@ test.describe("Workspace archive undo", () => {
 
       const desktopViewport = page.viewportSize() ?? { width: 1280, height: 720 };
       await page.setViewportSize({ width: 390, height: 720 });
+      // Back shows the Archived list the chat was picked from; the menu is there after that.
+      await page.getByTestId("header-back-button").click();
+      await page.getByTestId("command-center-panel").waitFor();
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Open menu", exact: true }).first().click();
       const sidebarMore = page.locator('[data-testid="sidebar-more"]:visible');
       await expect(sidebarMore).toBeVisible();
@@ -739,6 +752,30 @@ test.describe("Workspace archived agents", () => {
       await expandArchivedAgents(panel, ARCHIVED_AGENTS_PREVIEW_LIMIT);
       await scrollArchivedAgentsUntil(panel, pelican.id);
     });
+  });
+
+  test("a header menu opened on a first visit stays open when the tabs arrive", async ({
+    page,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    // The tabs of a first visit wait for the terminals, which come as a reply and as an update.
+    const terminals = gate.routeClientRequests(
+      ({ type }) =>
+        type === "list_terminals_request" || type === "subscribe_terminals_request" ? "hold" : null,
+      "Terminals held",
+    );
+    await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
+    await terminals.waitForHeldRequest();
+    await expect(page.getByTestId("workspace-loading")).toBeVisible();
+
+    await page.getByTestId("workspace-header-menu-trigger").filter({ visible: true }).click();
+    const menu = page.getByTestId("workspace-header-menu");
+    await expect(menu).toBeVisible();
+
+    terminals.remove();
+    terminals.release();
+    await expect(page.locator('[data-testid^="workspace-tab-"]:visible').first()).toBeVisible();
+    await expect(menu).toBeVisible();
   });
 
   test("the list stays through a failed refresh and catches up on the retry", async ({ page }) => {
@@ -1119,14 +1156,16 @@ test.describe("Workspace multiplicity creation flow", () => {
         const worktree = await createWorkspaceViaUi(page, {
           project,
           isolation: "worktree",
-          previousWorkspaceId: second.workspaceId,
+          // The page it leaves: on the way out the router steps back in the browser history, so the
+          // address names this workspace again for a moment.
+          previousWorkspaceId: seeded.workspaceId,
           client,
         });
 
         await expect(page.getByTestId(workspaceRowTestId(worktree.workspaceId))).toBeVisible({
           timeout: 30_000,
         });
-        expect(worktree.workspaceId).not.toBe(seeded.workspaceId);
+        expect(worktree.workspaceId).not.toBe(second.workspaceId);
         expect(worktree.workspaceDirectory).not.toBe(seeded.workspaceDirectory);
 
         const descriptor = await fetchWorkspaceDescriptor(client, worktree.workspaceId);

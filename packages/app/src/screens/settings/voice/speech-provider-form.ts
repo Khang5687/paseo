@@ -5,10 +5,13 @@ import {
   buildSpeechSitePatch,
   hasCustomOpenAiBaseUrl,
   hasOpenAiHostChanged,
+  resolveMistralVoice,
   resolveOpenAiModel,
   resolveOpenAiVoice,
+  resolveOpenRouterVoice,
   speechSiteFieldPath,
   validateOpenAiTtsBaseUrl,
+  type ElevenLabsRoute,
   type SpeechModelKind,
   type SpeechProvider,
   type SpeechSite,
@@ -61,6 +64,16 @@ export interface SpeechProviderFormState {
   openAiModel: string;
   language: string;
   voice: string;
+  /** The ElevenLabs voice: an id on the direct route, a voice name on the OpenRouter route; empty keeps the host's default voice. */
+  elevenLabsVoice: string;
+  /** Which key the host found for ElevenLabs; undefined until ElevenLabs is the saved provider. */
+  elevenLabsRoute: ElevenLabsRoute | undefined;
+  /** The host is set to ElevenLabs but has neither ELEVENLABS_API_KEY nor OPENROUTER_API_KEY. */
+  elevenLabsKeyMissing: boolean;
+  /** The host is set to Mistral but has no MISTRAL_VIBE_API_KEY. */
+  mistralKeyMissing: boolean;
+  /** The Voxtral voice read-back speaks in. */
+  mistralVoice: string;
   fields: Record<SpeechProviderField, SpeechProviderFieldSource>;
   isDiscontinuedTts: boolean;
   baseUrlError: TtsBaseUrlError | null;
@@ -86,6 +99,8 @@ export interface SpeechProviderFormModel {
   setOpenAiModel: (value: string) => void;
   setLanguage: (value: string) => void;
   setVoice: (value: string) => void;
+  setElevenLabsVoice: (value: string) => void;
+  setMistralVoice: (value: string) => void;
   /** Sends the changed fields through `save`; the inputs survive a failed save. */
   save: (
     save: (patch: SpeechSettingsPatch) => Promise<unknown>,
@@ -97,17 +112,46 @@ interface OpenAiValues {
   voice: string;
 }
 
-export function openSpeechProviderForm(
-  snapshot: SpeechProviderFormSnapshot,
-): SpeechProviderFormModel {
-  const { siteId, site, envOverrides } = snapshot;
-  const kind = SPEECH_SITE_KIND[siteId];
+/** Following voice mode, and Voxtral when it listens, have nothing to fill in. */
+function hasNoFields(provider: SpeechProvider, kind: SpeechModelKind): boolean {
+  return provider === "voice" || (provider === "mistral" && kind === "stt");
+}
+
+/** What the site holds now, as the fields show it before anything is typed. */
+function readSavedValues(site: SpeechSite) {
   const savedOpenAi = site.provider === "openai" ? site : undefined;
   const initialOpenAi: OpenAiValues = {
     baseUrl: savedOpenAi?.baseUrl ?? "",
     voice: resolveOpenAiVoice(savedOpenAi?.voice),
   };
-  const initialLanguage = site.provider === "unknown" ? "" : (site.language ?? "");
+  const savedElevenLabs = site.provider === "elevenlabs" ? site : undefined;
+  return {
+    savedOpenAi,
+    initialOpenAi,
+    initialLanguage: site.provider === "unknown" ? "" : (site.language ?? ""),
+    savedElevenLabs,
+    // The OpenRouter route picks from a list of voice names; the direct route takes a free voice id.
+    initialElevenLabsVoice:
+      savedElevenLabs?.route === "openrouter"
+        ? resolveOpenRouterVoice(savedElevenLabs.voice)
+        : (savedElevenLabs?.voice ?? ""),
+    initialMistralVoice: resolveMistralVoice(site.provider === "mistral" ? site.voice : undefined),
+  };
+}
+
+export function openSpeechProviderForm(
+  snapshot: SpeechProviderFormSnapshot,
+): SpeechProviderFormModel {
+  const { siteId, site, envOverrides } = snapshot;
+  const kind = SPEECH_SITE_KIND[siteId];
+  const {
+    savedOpenAi,
+    initialOpenAi,
+    initialLanguage,
+    savedElevenLabs,
+    initialElevenLabsVoice,
+    initialMistralVoice,
+  } = readSavedValues(site);
   // The daemon reports env vars for the provider that is in effect, so they only describe the
   // provider-specific fields while that provider is selected. Language applies to either STT provider.
   const savedFields = buildFieldSources(siteId, envOverrides);
@@ -144,6 +188,11 @@ export function openSpeechProviderForm(
     baseUrl: initialOpenAi.baseUrl,
     isCustomBaseUrl: false,
     openAiModel: resolveOpenAiModel(kind, savedOpenAi?.model),
+    elevenLabsVoice: initialElevenLabsVoice,
+    elevenLabsRoute: savedElevenLabs?.route,
+    elevenLabsKeyMissing: savedElevenLabs !== undefined && !savedElevenLabs.hasApiKey,
+    mistralKeyMissing: site.provider === "mistral" && !site.hasApiKey,
+    mistralVoice: initialMistralVoice,
     language: initialLanguage,
     voice: initialOpenAi.voice,
     fields: savedFields,
@@ -228,8 +277,12 @@ export function openSpeechProviderForm(
 
   function isChanged(next: SpeechProviderFormState): boolean {
     if (next.provider !== site.provider) return true;
-    if (next.provider === "unknown") return false;
+    if (next.provider === "unknown" || hasNoFields(next.provider, kind)) return false;
     if (kind === "stt" && next.language.trim() !== initialLanguage) return true;
+    if (next.provider === "elevenlabs") {
+      return next.elevenLabsVoice.trim() !== initialElevenLabsVoice;
+    }
+    if (next.provider === "mistral") return next.mistralVoice !== initialMistralVoice;
     if (next.provider === "local") {
       return next.localModel !== null && next.localModel !== next.savedLocalModel;
     }
@@ -249,26 +302,22 @@ export function openSpeechProviderForm(
     return keys.filter((key) => next[key].trim() !== initialOpenAi[key]);
   }
 
-  function buildSitePatch(next: SpeechProviderFormState): SpeechSitePatch {
-    const language = next.language.trim();
-    const languagePatch: Record<string, string | null> =
-      kind === "stt" &&
-      !next.fields.language.readOnly &&
-      (language !== initialLanguage || (next.provider !== site.provider && language.length > 0))
-        ? { language: language || null }
-        : {};
-    if (next.provider === "local") {
-      return {
-        provider: "local",
-        ...languagePatch,
-        ...(next.localModel !== null && !next.fields.model.readOnly
-          ? { model: next.localModel }
-          : {}),
-      };
-    }
-    if (next.provider !== "openai") {
-      throw new Error(`Cannot build save patch for unsupported speech provider: ${next.provider}`);
-    }
+  /** ElevenLabs and Voxtral send the voice when it changed; an empty one clears it. */
+  function buildVoiceOnlyPatch(
+    provider: "elevenlabs" | "mistral",
+    next: SpeechProviderFormState,
+    value: string,
+    initial: string,
+  ): SpeechSitePatch {
+    const voice = value.trim();
+    const changed = !next.fields.voice.readOnly && voice !== initial;
+    return { provider, ...(changed ? { voice: voice || null } : {}) };
+  }
+
+  function buildOpenAiPatch(
+    next: SpeechProviderFormState,
+    languagePatch: Record<string, string | null>,
+  ): SpeechSitePatch {
     const patch: Record<string, string | null> = { provider: "openai", ...languagePatch };
     const apiKey = next.apiKey.trim();
     if (apiKey) {
@@ -284,6 +333,39 @@ export function openSpeechProviderForm(
       patch[key] = next[key].trim() || null;
     }
     return patch as SpeechSitePatch;
+  }
+
+  function buildSitePatch(next: SpeechProviderFormState): SpeechSitePatch {
+    const { provider } = next;
+    if (provider === "unknown") {
+      throw new Error("Cannot build a save patch for an unknown speech provider");
+    }
+    // A language typed for another provider is not carried over to Voxtral: it would stop it
+    // picking between its two.
+    if (hasNoFields(provider, kind)) return { provider };
+    const language = next.language.trim();
+    const languagePatch: Record<string, string | null> =
+      kind === "stt" &&
+      !next.fields.language.readOnly &&
+      (language !== initialLanguage || (provider !== site.provider && language.length > 0))
+        ? { language: language || null }
+        : {};
+    if (provider === "local") {
+      return {
+        provider: "local",
+        ...languagePatch,
+        ...(next.localModel !== null && !next.fields.model.readOnly
+          ? { model: next.localModel }
+          : {}),
+      };
+    }
+    if (provider === "elevenlabs") {
+      return buildVoiceOnlyPatch(provider, next, next.elevenLabsVoice, initialElevenLabsVoice);
+    }
+    if (provider === "mistral") {
+      return buildVoiceOnlyPatch(provider, next, next.mistralVoice, initialMistralVoice);
+    }
+    return buildOpenAiPatch(next, languagePatch);
   }
 
   function publish(next: SpeechProviderFormState): void {
@@ -337,6 +419,8 @@ export function openSpeechProviderForm(
     },
     setLanguage: (language) => edit({ language }),
     setVoice: (voice) => edit({ voice }),
+    setElevenLabsVoice: (elevenLabsVoice) => edit({ elevenLabsVoice }),
+    setMistralVoice: (mistralVoice) => edit({ mistralVoice }),
     async save(save) {
       if (!state.canSave) return { status: "skipped" };
       const patch = buildSpeechSitePatch(siteId, buildSitePatch(state));

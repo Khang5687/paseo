@@ -1,0 +1,6 @@
+{
+  "pr": 800,
+  "title": "fix(app): the waiting command's buttons stand under its text",
+  "tests": ["packages/app/src/needs-you/skip-todo.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/owner-todos.spec.ts"]
+}

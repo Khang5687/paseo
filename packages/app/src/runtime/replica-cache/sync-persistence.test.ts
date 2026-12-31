@@ -162,6 +162,30 @@ describe("ReplicaCache sync persistence", () => {
     });
   });
 
+  it("answers at once from memory for a list saved in this session, only for the account that saved it", () => {
+    const store = createIndexedDbReplicaRowStore({
+      databaseName: `sync-persist-recent-${crypto.randomUUID()}`,
+      schemaVersion: REPLICA_ROW_STORE_SCHEMA_VERSION,
+    });
+    let accountId: string | null = "acc_owner";
+    const adapter = createReplicaSyncPersistence({
+      replicaCache: createCache(store),
+      getServerId: () => "srv-1",
+      getAccountId: () => accountId,
+    });
+    const { cursor, state, hasOlder } = makeQueueEntry(["m1"]);
+    const key = queueKey("agent-1");
+    adapter.save(key, { cursor, state, hasOlder });
+    expect(adapter.load(key)).toEqual({ cursor, state, hasOlder });
+
+    accountId = "acc_other";
+    expect(adapter.load(key)).toBeInstanceOf(Promise);
+
+    accountId = "acc_owner";
+    adapter.delete(key);
+    expect(adapter.load(key)).toBeInstanceOf(Promise);
+  });
+
   it("ignores unlisted prefixes on write, purges them on index load, and deletes them on read", async () => {
     const store = sqliteStore();
     await store.open();

@@ -12,7 +12,6 @@ import {
  * (`sidebar/workspaces`). One copy of the rule
  * here rather than three ternaries beside three stylesheets: drifting from them is how the badge
  * ends up with a halo, and a halo in one grouping mode but not the other is worse than either.
- *
  */
 export function getSidebarRowBackdrop({
   surface = "surfaceSidebar",
@@ -21,6 +20,7 @@ export function getSidebarRowBackdrop({
   selected = false,
   isHovered = false,
 }: {
+  /** `useSidebarSurface()`, whose base a row at rest shows. */
   surface?: SidebarSurface;
   isDragging?: boolean;
   /** The press highlight is painting the row's pressed fill. */

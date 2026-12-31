@@ -24,7 +24,11 @@ import {
   showAllArchivedAgents,
 } from "../support/helpers/archived-agents";
 import { expectCommandCenterTab } from "../support/helpers/command-center";
-import { openCompactWorkspaceMenu } from "../support/helpers/compact-workspace-scripts";
+import {
+  openCompactWorkspaceMenu,
+  openTabFromCompactMenu,
+  toolsMenuRow,
+} from "../support/helpers/compact-workspace-scripts";
 import { expectComposerVisible, submitMessage } from "../support/helpers/composer";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { openFileExplorer, openFileFromExplorer } from "../support/helpers/file-explorer";
@@ -46,6 +50,7 @@ import { getServerId } from "../support/helpers/server-id";
 import {
   expectNoSheetOpen,
   expectOneSheetOpen,
+  expectOnlyChatOpen,
   openTabSwitcher,
   selectTabFromSwitcher,
   tapSheetBackdrop,
@@ -170,7 +175,7 @@ async function expectAgentTabTooltip(
   page: Page,
   agent: { id: string; tabName: string; tooltipTitle: string },
 ): Promise<void> {
-  await page.getByRole("button", { name: agent.tabName, exact: true }).hover();
+  await page.getByRole("tab", { name: agent.tabName, exact: true }).hover();
   const tooltip = page.getByTestId(`workspace-tab-tooltip-agent_${agent.id}`);
   await expect(tooltip).toBeVisible();
   await expect(tooltip.getByText(agent.tooltipTitle, { exact: true })).toBeVisible();
@@ -297,15 +302,9 @@ async function readLauncherNames(panel: Locator): Promise<string[]> {
     .getByTestId("workspace-new-tab-launchers")
     .getByRole("button")
     .and(panel.locator('[data-new-tab-launcher-row="true"]'));
-  await expect(rows.nth(2)).toBeVisible();
-  const count = await rows.count();
-  const names: string[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const row = rows.nth(index);
-    await expect(row).toBeVisible();
-    names.push((await row.getAttribute("aria-label")) ?? "");
-  }
-  return names;
+  // Comes in above the others once the host has read the checkout.
+  await expect(rows.and(panel.getByLabel("Diff", { exact: true }))).toBeVisible();
+  return rows.evaluateAll((found) => found.map((row) => row.getAttribute("aria-label") ?? ""));
 }
 
 // Compact tab switcher
@@ -417,7 +416,7 @@ test.describe("Workspace tabs", () => {
         await submitMessage(page, `${promptTitle}\n\nMake the UI state deterministic.`);
         await createdStatus.waitForCreateRequest();
         await createdStatus.waitForDelayedCreatedStatus();
-        await expect(page.getByRole("button", { name: promptTitle }).first()).toBeVisible({
+        await expect(page.getByRole("tab", { name: promptTitle }).first()).toBeVisible({
           timeout: 15_000,
         });
         await expect(loadingTitle).toHaveCount(0);
@@ -440,7 +439,7 @@ test.describe("Workspace tabs", () => {
       await test.step("a daemon title update replaces the prompt title", async () => {
         await workspace.client.updateAgent(agentId, { name: generatedTitle });
         await expectAgentTitle(workspace.client, agentId, generatedTitle);
-        await expect(page.getByRole("button", { name: generatedTitle }).first()).toBeVisible({
+        await expect(page.getByRole("tab", { name: generatedTitle }).first()).toBeVisible({
           timeout: 15_000,
         });
       });
@@ -545,7 +544,7 @@ test.describe("Workspace tabs", () => {
       await second.focus();
       await openNewTabMenuWithShortcut(page);
       const blankTab = page
-        .getByRole("button", { name: "New tab", exact: true })
+        .getByRole("tab", { name: "New tab", exact: true })
         .and(page.locator('[aria-selected="true"]'));
       await middleClickWithoutDefaultMouseUp(blankTab);
       await expect(terminalInput).toBeFocused();
@@ -768,6 +767,9 @@ test.describe("Workspace tab recovery", () => {
     page,
   }) => {
     test.setTimeout(90_000);
+    // Closing an agent tab asks "Archive …?" for every agent, not only running ones.
+    // Accept each prompt so the bursts exercise the same close and reopen path.
+    page.on("dialog", (dialog) => void dialog.accept());
     const workspace = await seedWorkspace({ repoPrefix: "tab-rapid-reconcile-" });
     try {
       const gate = await installDaemonWebSocketGate(page);
@@ -996,10 +998,17 @@ test.describe("Workspace tabs on a phone", () => {
 
     try {
       await openAgentRoute(page, session);
-      await expect(page.getByTestId("workspace-tab-switcher-trigger")).toBeVisible({
+      await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible({
         timeout: 30_000,
       });
-      await expectTabCount(page, 1);
+      await expectOnlyChatOpen(page);
+
+      await test.step("with one chat open, the header menu opens the next tab", async () => {
+        await openTabFromCompactMenu(page, "new-terminal");
+        await expectTabCount(page, 2);
+        await expect(page.getByTestId("terminal-surface").filter({ visible: true })).toHaveCount(1);
+        await selectTabFromSwitcher(page, initialTitle);
+      });
 
       await test.step("rename the agent from its actions sheet", async () => {
         await openTabSwitcher(page);
@@ -1011,11 +1020,13 @@ test.describe("Workspace tabs on a phone", () => {
           title: renamed,
           expectedCurrentTitle: initialTitle,
         });
-        await expect(page.getByText(renamed, { exact: true })).toBeVisible();
-        await expectTabCount(page, 1);
+        // The one chat of a workspace names the workspace too: the title at the top and the tab.
+        await expect(page.getByTestId("workspace-header-title")).toHaveText(renamed);
+        await expect(page.getByText(renamed, { exact: true })).toHaveCount(2);
+        await expectTabCount(page, 2);
         await expectAgentTitle(session.client, session.agentId, renamed);
         await expectOneSheetOpen(page);
-        await expect(page.getByText("Rename agent", { exact: true })).toBeHidden();
+        await expect(page.getByText("Rename chat", { exact: true })).toBeHidden();
       });
 
       await test.step("closing the only agent shows an Undo toast and Reopen closed tab brings it back", async () => {
@@ -1024,7 +1035,10 @@ test.describe("Workspace tabs on a phone", () => {
           .getByRole("button", { name: `Open menu for ${renamed}` })
           .first()
           .click();
-        await tapSettledRow(page.getByRole("menuitem", { name: "Close", exact: true }));
+        // Closing a root agent's tab archives it, which asks first.
+        const confirmed = acceptNextDialog(page);
+        await tapSettledRow(page.getByRole("menuitem", { name: "Archive chat", exact: true }));
+        await confirmed;
 
         await expect(page.getByText("Agent archived", { exact: true })).toBeVisible();
         await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveText("Undo");
@@ -1035,32 +1049,34 @@ test.describe("Workspace tabs on a phone", () => {
         await tapSheetBackdrop(page);
         await expectNoSheetOpen(page);
         await openCompactWorkspaceMenu(page);
+        // Archived agents is on the menu's first page; Reopen closed tab is under Tabs and tools.
         await expect(page.getByRole("menuitem", { name: /^Archived agents/ })).toBeVisible();
+        await toolsMenuRow(page).click();
         await tapSettledRow(page.getByTestId("workspace-header-reopen-closed-tab"));
         await expectAgentArchivedState(session.client, session.agentId, false);
-        await expectTabCount(page, 1);
+        await expectTabCount(page, 2);
       });
 
       await test.step("the switcher footer creates terminal and draft tabs, then returns to the chat", async () => {
         await openTabSwitcher(page);
         await page.getByRole("button", { name: "New terminal", exact: true }).click();
         await expectNoSheetOpen(page);
-        await expectTabCount(page, 2);
+        await expectTabCount(page, 3);
         await expect(page.getByTestId("terminal-surface").filter({ visible: true })).toHaveCount(1);
 
         await openTabSwitcher(page);
         await page.getByRole("button", { name: "New agent", exact: true }).click();
         await expectNoSheetOpen(page);
-        await expectTabCount(page, 3);
+        await expectTabCount(page, 4);
         await expect(
           page.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }),
         ).toHaveCount(1);
 
         await selectTabFromSwitcher(page, renamed);
-        await expectTabCount(page, 3);
+        await expectTabCount(page, 4);
 
         await openTabSwitcher(page);
-        await expect(page.getByText(renamed, { exact: true })).toBeVisible();
+        await expect(page.getByText(renamed, { exact: true })).toHaveCount(2);
         await page.keyboard.press("Escape");
         await expectNoSheetOpen(page);
       });
@@ -1068,4 +1084,36 @@ test.describe("Workspace tabs on a phone", () => {
       await session.cleanup();
     }
   });
+});
+
+test("Rename chat in the header keeps the typed name when the window goes to Split View", async ({
+  page,
+}) => {
+  const workspace = await seedWorkspace({ repoPrefix: "rename-split-", title: "Before" });
+  try {
+    const agent = await workspace.client.createAgent({
+      provider: "mock",
+      cwd: workspace.repoPath,
+      workspaceId: workspace.workspaceId,
+      title: "Before",
+      modeId: "load-test",
+      model: "e2e-fast-stream",
+    });
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
+    await page.getByTestId("workspace-header-menu-trigger").click();
+    await page.getByTestId("workspace-header-rename-chat").click();
+    const field = renameModalInput(page, `workspace-tab-rename-modal-agent-${agent.id}`);
+    await expect(field).toHaveValue("Before");
+    await field.fill("Plan the trip");
+
+    await page.setViewportSize({ width: 590, height: 820 });
+    await expect(page.getByTestId("compact-shell")).toBeVisible();
+    await expect(field).toHaveValue("Plan the trip");
+    await renameModalSubmit(page, `workspace-tab-rename-modal-agent-${agent.id}`).click();
+    await expect(field).toHaveCount(0);
+    await expect(page.getByTestId("workspace-header-title")).toHaveText("Plan the trip");
+  } finally {
+    await workspace.cleanup();
+  }
 });

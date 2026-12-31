@@ -34,9 +34,30 @@ export async function expectSidebarSection(
   expect(announced.split(title).length - 1).toBe(1);
 }
 
-/** Folds or unfolds a project group by pressing its header, keyed by the seeded project key. */
+/**
+ * Folds or unfolds a project group by pressing its header's chevron, keyed by the seeded project
+ * key. The project's name opens the project page, so a press on the header's center (where a long
+ * name sits) would navigate instead of folding. Touch sizing shows the chevron after the name;
+ * pointer sizing shows it on the header's right edge. Neither takes the press itself, so the press
+ * lands on the header, as a person's does.
+ */
 export async function toggleProjectGroup(page: Page, projectKey: string): Promise<void> {
-  await page.getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(projectKey)}`).click();
+  const viewKey = projectEquivalenceViewKey(projectKey);
+  const header = page.getByTestId(`sidebar-project-row-${viewKey}`).first();
+  const chevron = header
+    .locator(
+      `[data-testid="sidebar-project-chevron-${viewKey}"], [data-testid="sidebar-group-chevron"]`,
+    )
+    .first();
+  await expect(chevron).toBeVisible({ timeout: 30_000 });
+  const [headerBox, chevronBox] = await Promise.all([header.boundingBox(), chevron.boundingBox()]);
+  if (!headerBox || !chevronBox) throw new Error("project header and chevron must be laid out");
+  await header.click({
+    position: {
+      x: chevronBox.x + chevronBox.width / 2 - headerBox.x,
+      y: chevronBox.y + chevronBox.height / 2 - headerBox.y,
+    },
+  });
 }
 
 /** Folds or unfolds a status group (Running, Waiting, Ready to review, Done…) by its header. */
@@ -53,5 +74,5 @@ export async function expectOpenRowShownOnce(page: Page, workspaceId: string): P
   const row = sidebarRow(page, workspaceId);
   await expect(row).toHaveCount(1, { timeout: 30_000 });
   await expect(row).toBeVisible();
-  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(row).toHaveAttribute("aria-current", "page");
 }

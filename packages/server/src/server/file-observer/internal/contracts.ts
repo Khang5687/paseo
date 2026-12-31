@@ -21,7 +21,8 @@ export interface BackendDiagnostics {
 
 export interface ObservationBackend {
   start(): Promise<void>;
-  updateIgnore(): Promise<void>;
+  /** `readmitted` are the roots the host no longer ignores. */
+  updateIgnore(readmitted: string[]): Promise<void>;
   close(): Promise<void>;
   getDiagnostics(): BackendDiagnostics;
 }

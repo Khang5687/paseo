@@ -1,0 +1,6 @@
+{
+  "pr": 418,
+  "title": "fix(android): stop a crash on cold start from two threads creating one screen listener",
+  "untested": "native Android C++ patch in react-native-screens; every npm ci fails if it no longer applies, and the crash itself needs the 60 cold starts in the PR body",
+  "tests": []
+}

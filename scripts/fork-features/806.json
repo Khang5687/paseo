@@ -1,0 +1,5 @@
+{
+  "pr": 806,
+  "title": "feat(fork): the Omen's second account gets and starts Paseo builds by itself",
+  "tests": ["scripts/fork-guest-switch.test.mjs", "scripts/fork-remote-daemon.test.mjs"]
+}

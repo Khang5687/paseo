@@ -8,7 +8,12 @@ import { selectIsAgentListOpen, usePanelStore } from "@/stores/panel-store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import { useHasWindowChromeObstruction, useOwnsWindowChromeCorner } from "@/utils/desktop-window";
-import { useEffectiveOverlay, useLeadingPresentation } from "@/shell-layout/provider";
+import {
+  useAgentListOverlays,
+  useEffectiveOverlay,
+  useLeadingPresentation,
+} from "@/shell-layout/provider";
+import { ForkUpdateMenuMark } from "@/fork-updates/menu-mark";
 import { Icon } from "@/components/ui/icon";
 import { useIconButtonChromeScope } from "@/components/ui/icon-button-chrome";
 import { ToolbarPill } from "@/components/ui/toolbar-chrome";
@@ -38,7 +43,10 @@ function SidebarMenuToggleButton({
   dataSet?: Record<string, string>;
 }) {
   const { t } = useTranslation();
-  const isOpen = usePanelStore((state) => selectIsAgentListOpen(state, { isCompact: isMobile }));
+  const listOverlays = useAgentListOverlays();
+  const isOpen = usePanelStore((state) =>
+    selectIsAgentListOpen(state, { isCompact: listOverlays }),
+  );
   const toggleAgentListForLayout = usePanelStore((state) => state.toggleAgentListForLayout);
   const toggleShortcutKeys = useMemo(
     () => (getShortcutOs() === "mac" ? ["mod", "B"] : ["mod", "."]),
@@ -46,8 +54,8 @@ function SidebarMenuToggleButton({
   );
 
   const handlePress = useCallback(() => {
-    toggleAgentListForLayout({ isCompact: isMobile });
-  }, [toggleAgentListForLayout, isMobile]);
+    toggleAgentListForLayout({ isCompact: listOverlays });
+  }, [toggleAgentListForLayout, listOverlays]);
 
   const accessibilityState = useMemo(() => ({ expanded: isOpen }), [isOpen]);
 
@@ -70,6 +78,7 @@ function SidebarMenuToggleButton({
         name={isMobile ? "menu" : "sidebar-left"}
         bareTone={extraMutedIdleIcon ? "extraMuted" : undefined}
       />
+      {isMobile ? <ForkUpdateMenuMark /> : null}
     </HeaderToggleButton>
   );
 }
