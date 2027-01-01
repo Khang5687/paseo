@@ -714,6 +714,13 @@ export const ptBR: TranslationResources = {
     rerun: "Executar de novo",
     copyOutput: "Copiar saída",
     copied: "Copiado",
+    copyLink: "Copiar link",
+    copyText: "Copiar {{text}}",
+    copyAll: "Copiar tudo",
+    copyLine: "Copiar linha",
+    selectText: "Selecionar texto",
+    selectHint: "Toque em uma linha ou segure para escolher palavras",
+    showNewOutput: "Mostrar a saída nova",
     noOutput: "Nenhuma saída ainda",
     noOutputFinished: "Nenhuma saída",
     fullScreen:

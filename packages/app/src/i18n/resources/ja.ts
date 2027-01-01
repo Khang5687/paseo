@@ -715,6 +715,13 @@ export const ja: TranslationResources = {
     rerun: "再実行",
     copyOutput: "出力をコピー",
     copied: "コピーしました",
+    copyLink: "リンクをコピー",
+    copyText: "{{text}} をコピー",
+    copyAll: "すべてコピー",
+    copyLine: "行をコピー",
+    selectText: "テキストを選択",
+    selectHint: "行をタップ、または長押しで単語を選択",
+    showNewOutput: "新しい出力を表示",
     noOutput: "まだ出力はありません",
     noOutputFinished: "出力なし",
     fullScreen:
