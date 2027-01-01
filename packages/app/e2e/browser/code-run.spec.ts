@@ -640,6 +640,77 @@ test.describe("send output to agent on a phone", () => {
   });
 });
 
+test.describe("taking a piece of the output on a phone", () => {
+  test.describe.configure({ timeout: 180_000 });
+  const phone = { width: 360, height: 792 };
+  test.use({ viewport: phone, isMobile: true, hasTouch: true });
+
+  test("copies only the code, only the address or only a line", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    // The app's own text sizes for phones.
+    await page.addInitScript(
+      (value) => localStorage.setItem("@paseo:app-settings", JSON.stringify(value)),
+      { uiBaseFontSize: 15, contentFontSize: 16 },
+    );
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+    const agent = await openCommandsChat(
+      page,
+      "run-output-copy-",
+      [
+        "```bash",
+        "echo 'First copy your one-time code: 3F8A-91BC'; echo 'Open https://example.com/login/device'; echo 'Signed in as agentvault'",
+        "```",
+        "",
+        "```bash",
+        "echo 'added 12 packages in 3s'",
+        "```",
+      ],
+      phone,
+    );
+    try {
+      const card = await runNext(page, 0, "tap");
+      await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+      const code = card.getByTestId("code-run-copy-code");
+      const link = card.getByTestId("code-run-copy-link");
+      const select = card.getByTestId("code-run-select");
+      const row = await card.getByTestId("code-run-output-actions").boundingBox();
+      if (!row) throw new Error("Expected the row under the output");
+      for (const button of [code, link, select]) {
+        const box = await button.boundingBox();
+        if (!box) throw new Error("Expected a button in the row");
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width + 1);
+      }
+
+      await expect(code).toHaveText("Copy 3F8A-91BC");
+      await code.tap();
+      await expect(code).toHaveText("Copied");
+      expect(await clipboard()).toBe("3F8A-91BC");
+      await link.tap();
+      await expect.poll(clipboard).toBe("https://example.com/login/device");
+
+      await select.tap();
+      const lines = page.getByTestId("code-run-select-line");
+      await expect(lines).toHaveCount(3);
+      await expect(lines.last()).toBeInViewport({ ratio: 1 });
+      expect((await lines.last().boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await lines.last().tap();
+      await page.getByTestId("code-run-select-copy-line").tap();
+      await expect.poll(clipboard).toBe("Signed in as agentvault");
+      await page.keyboard.press("Escape");
+      await expect(lines).toHaveCount(0);
+
+      const plain = await runNext(page, 1, "tap");
+      await expect(plain.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+      await expect(plain.getByTestId("code-run-select")).toBeVisible();
+      await expect(plain.getByTestId("code-run-copy-code")).toHaveCount(0);
+      await expect(plain.getByTestId("code-run-copy-link")).toHaveCount(0);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+});
+
 test.describe("send output to agent", () => {
   test.describe.configure({ timeout: 180_000 });
 

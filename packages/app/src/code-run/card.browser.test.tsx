@@ -227,3 +227,61 @@ it("opens at the newest line and follows it, until he scrolls up to read", async
   expect(scroller().scrollTop).toBe(60);
   early.mockRestore();
 });
+
+it("keeps selected text selected and in place while the command prints more", async () => {
+  await page.viewport(360, 792);
+  rememberCodeRun(KEY, {
+    terminalId: "term-1",
+    workspaceId: "ws-1",
+    command: "echo hi",
+    nonce: "paseo-run-abc12345",
+    startedAt: 1,
+    exitCode: null,
+    durationSeconds: 0,
+    stopped: false,
+  });
+  const print = (...more: string[]) =>
+    act(() =>
+      setCodeRunLive(KEY, {
+        kind: "output",
+        lines: [...linesUpTo(30), "Your one-time code: ABCD-1234", ...more],
+      }),
+    );
+  print("Waiting |");
+  const { getByTestId, queryByTestId } = render(
+    <CodeRunCard
+      tellMarked={false}
+      runKey={KEY}
+      target={TARGET}
+      openTerminal={noop}
+      chat={CHAT}
+      command="echo hi"
+      onClose={noop}
+    />,
+  );
+  const output = getByTestId("code-run-output");
+  const text = document.createTreeWalker(output, NodeFilter.SHOW_TEXT).nextNode() as Text;
+  const range = document.createRange();
+  const from = text.data.indexOf("ABCD-1234");
+  range.setStart(text, from);
+  range.setEnd(text, from + "ABCD-1234".length);
+  await act(async () => {
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    await settled();
+  });
+  const top = range.getBoundingClientRect().top;
+
+  print("Waiting /", ...linesUpTo(20));
+  await settled();
+  expect(window.getSelection()?.toString()).toBe("ABCD-1234");
+  expect(window.getSelection()?.getRangeAt(0).getBoundingClientRect().top).toBe(top);
+  expect(output.textContent).toContain("Waiting |");
+
+  await act(async () => {
+    getByTestId("code-run-show-new").click();
+    await settled();
+  });
+  expect(output.textContent).toContain("Waiting /");
+  expect(queryByTestId("code-run-show-new")).toBeNull();
+});

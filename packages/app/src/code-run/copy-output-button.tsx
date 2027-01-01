@@ -1,34 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
 import { View } from "react-native";
-import * as Clipboard from "expo-clipboard";
 import Check from "lucide-react-native/icons/check";
 import Copy from "lucide-react-native/icons/copy";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import { useCopied } from "./use-copied";
 
 /** The line height of a command's output. */
 export function outputLineHeight(theme: { fontSize: { code: number } }): number {
   return Math.round(theme.fontSize.code * 1.45);
 }
 
-const COPIED_RESET_MS = 1500;
 const MutedCopy = withUnistyles(Copy, mutedIconColorMapping);
 const MutedCheck = withUnistyles(Check, mutedIconColorMapping);
 
 /** Copies a command's output. Sits in the top right corner of its box, level with the first line. */
 export function CopyOutputButton({ output }: { output: string }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const resetCopied = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(resetCopied.current), []);
-  const copyOutput = useCallback(async () => {
-    await Clipboard.setStringAsync(output);
-    setCopied(true);
-    clearTimeout(resetCopied.current);
-    resetCopied.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-  }, [output]);
+  const { copied, copy } = useCopied();
+  const copyOutput = useCallback(() => copy(output), [copy, output]);
   return (
     <View style={styles.corner}>
       <ToolbarButton

@@ -717,6 +717,13 @@ export const es: TranslationResources = {
     rerun: "Volver a ejecutar",
     copyOutput: "Copiar salida",
     copied: "Copiado",
+    copyLink: "Copiar enlace",
+    copyText: "Copiar {{text}}",
+    copyAll: "Copiar todo",
+    copyLine: "Copiar línea",
+    selectText: "Seleccionar texto",
+    selectHint: "Toca una línea o mantén pulsado para elegir palabras",
+    showNewOutput: "Mostrar la salida nueva",
     noOutput: "Aún no hay salida",
     noOutputFinished: "Sin salida",
     fullScreen:

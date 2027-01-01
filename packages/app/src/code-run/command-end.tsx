@@ -7,6 +7,7 @@ import type { CommandEnd } from "@getpaseo/protocol/run-tells/schemas";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { textLine } from "@/styles/text-line";
 import { CopyOutputButton, outputLineHeight } from "./copy-output-button";
+import { OutputActions } from "./output-actions";
 
 /** `Failed, exit 3, 6s`: how the command of a `command_ended` notice ended (docs/run-tells.md). */
 export function commandEndLabel(end: CommandEnd, t: TFunction): string {
@@ -53,6 +54,7 @@ export function CommandEndDetail({ end }: { end: CommandEnd }) {
             </Text>
             <CopyOutputButton output={output} />
           </View>
+          <OutputActions output={output} />
         </View>
       )}
     </View>

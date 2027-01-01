@@ -706,6 +706,13 @@ export const vi: TranslationResources = {
     rerun: "Chạy lại",
     copyOutput: "Sao chép kết quả",
     copied: "Đã sao chép",
+    copyLink: "Sao chép liên kết",
+    copyText: "Sao chép {{text}}",
+    copyAll: "Sao chép tất cả",
+    copyLine: "Sao chép dòng",
+    selectText: "Chọn văn bản",
+    selectHint: "Chạm vào một dòng, hoặc giữ để chọn từ",
+    showNewOutput: "Hiện kết quả mới",
     noOutput: "Chưa có kết quả",
     noOutputFinished: "Không có kết quả",
     fullScreen:

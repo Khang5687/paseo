@@ -708,6 +708,13 @@ export const en = {
     rerun: "Re-run",
     copyOutput: "Copy output",
     copied: "Copied",
+    copyLink: "Copy link",
+    copyText: "Copy {{text}}",
+    copyAll: "Copy all",
+    copyLine: "Copy line",
+    selectText: "Select text",
+    selectHint: "Tap a line, or hold to pick words",
+    showNewOutput: "Show new output",
     noOutput: "No output yet",
     noOutputFinished: "No output",
     fullScreen:
