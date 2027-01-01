@@ -162,6 +162,27 @@ describe("the stop recorder", () => {
     expect(early.work.database).toMatchObject({ slowest: "before the first statement" });
   });
 
+  it("names a slow commit after the last statement before it", async () => {
+    const connection = new DatabaseSync(":memory:");
+    const exec = connection.exec.bind(connection);
+    connection.exec = (sql) => {
+      if (sql === "COMMIT") burnCpu(300);
+      exec(sql);
+    };
+    const database = new SqliteDaemonDatabase(connection, createTestLogger());
+    const write = () =>
+      database.write((sql) => {
+        sql.exec("CREATE TABLE first (a)");
+        sql.run("INSERT INTO first VALUES (?)", 7_654_321);
+      });
+    const line = await stopLine(record(), write);
+    database.close();
+    expect(line.work.database).toMatchObject({
+      count: 1,
+      slowest: "COMMIT of INSERT INTO first VALUES (?)",
+    });
+  });
+
   it("names a wait for a lock that ends in an error", async () => {
     const directory = createTempDirSync("paseo-stop-recorder-");
     const file = path.join(directory, "locked.db");

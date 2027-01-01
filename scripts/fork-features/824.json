@@ -1,0 +1,5 @@
+{
+  "pr": 824,
+  "title": "feat(server): name the statement behind a slow commit",
+  "tests": ["packages/server/src/server/stop-recorder.test.ts"]
+}
