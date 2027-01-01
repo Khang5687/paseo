@@ -114,31 +114,41 @@ it("opens the output to pick a line, and new output does not change what is open
 });
 
 // A phone's own rules; a browser has no native text to select, so this drives the touches.
-it("holds the output on a phone from a resting finger until a tap", async () => {
+it("holds the output on a phone from the touch that selects until a tap", async () => {
   vi.useFakeTimers();
   try {
     const { result, rerender } = renderHook(({ output }) => useHeldOutput(output), {
       initialProps: { output: "one" },
     });
     const at = (pageY: number) => ({ nativeEvent: { pageX: 10, pageY } }) as never;
-    const { onTouchStart, onTouchMove, onTouchEnd } = result.current.boxProps;
+    const { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel } = result.current.boxProps;
     const print = (output: string) => rerender({ output });
     const rest = () => act(() => vi.advanceTimersByTime(350));
 
-    // A scroll holds nothing.
+    // A scroll holds nothing, whether the finger moves or the scroll view takes the touch.
     act(() => onTouchStart?.(at(10)));
     act(() => onTouchMove?.(at(60)));
     rest();
     act(() => onTouchEnd?.(at(60)));
+    print("one");
+    act(() => onTouchStart?.(at(10)));
+    act(() => onTouchCancel?.(at(10)));
     print("one two");
     expect(result.current).toMatchObject({ shown: "one two", behind: false });
 
-    // A resting finger does, before Android selects at 400 ms, and the hold outlasts the finger.
+    // A line that comes right after the finger lands waits too: it would break the long press.
     act(() => onTouchStart?.(at(10)));
-    rest();
     print("one two three");
+    expect(result.current).toMatchObject({ shown: "one two", behind: false });
+    rest();
+    expect(result.current).toMatchObject({ shown: "one two", behind: true });
     act(() => onTouchEnd?.(at(10)));
     print("one two three four");
+    expect(result.current).toMatchObject({ shown: "one two", behind: true });
+
+    // He scrolls the paused output: his selection stays.
+    act(() => onTouchStart?.(at(10)));
+    act(() => onTouchCancel?.(at(10)));
     expect(result.current).toMatchObject({ shown: "one two", behind: true });
 
     act(() => onTouchStart?.(at(10)));
