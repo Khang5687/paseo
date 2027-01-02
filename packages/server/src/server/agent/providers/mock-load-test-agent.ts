@@ -35,6 +35,7 @@ import type {
 } from "../agent-sdk-types.js";
 import { RewindNotAppliedError } from "../agent-sdk-types.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
+import { ompContinuationItem } from "./omp/continuation.js";
 import { compactionEndEvents, parseCompactCommand, type CompactionEnd } from "./compact-command.js";
 import { getAgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
 
@@ -1203,6 +1204,10 @@ export class MockLoadTestAgentSession implements AgentSession {
       this.emitSettledAssistantTurn(turn, "Done.");
       return true;
     }
+    if (text === "Is it safe to merge? Go on by yourself twice.") {
+      this.emitContinuedTurn(turn);
+      return true;
+    }
     if (text === "Stream separate Thinking paragraphs.") {
       this.emitTurnStarted(turn);
       this.emitTimeline(turn.turnId, { type: "reasoning", text: "Diagnostic first paragraph." });
@@ -1219,6 +1224,36 @@ export class MockLoadTestAgentSession implements AgentSession {
       return true;
     }
     return false;
+  }
+
+  /** Two finished answers the agent goes on after, as OMP does on its to-do reminder. */
+  private emitContinuedTurn(turn: ActiveTurn): void {
+    const shell = (command: string) =>
+      this.emitTimeline(
+        turn.turnId,
+        createToolCall({
+          callId: `${turn.turnId}:${command}`,
+          name: "shell",
+          status: "completed",
+          detail: { type: "shell", command, output: "ok", exitCode: 0 },
+        }),
+      );
+    const answer = (text: string) => {
+      this.emitTimeline(turn.turnId, {
+        type: "assistant_message",
+        text,
+        messageId: randomUUID(),
+      });
+      this.emitTimeline(turn.turnId, ompContinuationItem("2 open to-dos"));
+    };
+    this.emitTurnStarted(turn);
+    shell("npm run check");
+    answer("Yes, it is safe to merge. The check is green and nothing else is open.");
+    answer(
+      "Both open to-dos need you, so I leave them open: the look on your phone first, then the merge, which I do right after it.",
+    );
+    shell("git status --short");
+    this.emitSettledAssistantTurn(turn, "Waiting for your answer.");
   }
 
   async listCommands(): Promise<AgentSlashCommand[]> {

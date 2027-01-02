@@ -72,6 +72,20 @@ export function isTurnTrigger(item: StreamItem): boolean {
   );
 }
 
+/**
+ * Whether the daemon wrote `item` where the agent had finished its answer and went on by itself,
+ * for example on a reminder of open to-dos. The turn goes on, so this is no turn boundary.
+ * The name is the one in `packages/server/src/server/agent/providers/omp/continuation.ts`.
+ */
+export function isTurnContinuation(item: StreamItem): boolean {
+  const source = turnSource(item);
+  return (
+    isAgentToolCallItem(source) &&
+    source.payload.data.name === "turn_continued" &&
+    source.payload.data.metadata?.synthetic === true
+  );
+}
+
 /** Consecutive replacement rows for one prompt represent a single trigger. */
 export function continuesProjectedTrigger(previous: StreamItem, next: StreamItem): boolean {
   return (

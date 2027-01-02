@@ -59,7 +59,7 @@ async function seedAnsweredAgent(title: string) {
   return agent;
 }
 
-/** Chat rows between the latest turn's summary line and its reply, in document order. */
+/** Chat rows between the latest summary line and the reply right after it, in document order. */
 async function rowsBetweenLatestSummaryAndReply(
   page: Page,
   replyTestId = "assistant-message",
@@ -67,7 +67,9 @@ async function rowsBetweenLatestSummaryAndReply(
   return page.evaluate((testId) => {
     const rows = [...document.querySelectorAll("[data-message-id]")];
     const summaryRow = rows.findLastIndex((row) => row.querySelector("[data-testid=turn-summary]"));
-    const replyRow = rows.findLastIndex((row) => row.querySelector(`[data-testid="${testId}"]`));
+    const replyRow = rows.findIndex(
+      (row, index) => index > summaryRow && row.querySelector(`[data-testid="${testId}"]`),
+    );
     return replyRow - summaryRow - 1;
   }, replyTestId);
 }
@@ -91,7 +93,9 @@ async function groupedToolsInsideLatestTurn(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const rows = [...document.querySelectorAll("[data-message-id]")];
     const start = rows.findLastIndex((row) => row.querySelector("[data-testid=turn-summary]"));
-    const end = rows.findLastIndex((row) => row.querySelector("[data-testid=assistant-message]"));
+    const end = rows.findIndex(
+      (row, index) => index > start && row.querySelector("[data-testid=assistant-message]"),
+    );
     return rows
       .slice(start + 1, end)
       .flatMap((row) =>
@@ -190,8 +194,8 @@ export default function contribute(client) {
       await expandAndCollapseLongPrompt(page);
 
       const summary = page.getByTestId("turn-summary").last().getByRole("button");
-      // The line counts the replies folded behind it, then the work.
-      await expect(summary).toHaveText(/^\d+ messages?, edited 1 file/);
+      // The line counts the replies folded behind it, if any, then the work.
+      await expect(summary).toHaveText(/^(?:\d+ messages?, )?(?:edited|read) 1 file/i);
       // Text chunks that stream back to back merge into one message, so the reply holds
       // at least the stream's last chunk.
       await expect(page.getByTestId("assistant-message").last()).toHaveText(
@@ -536,13 +540,12 @@ test("reasoning follows Expand thinking when opening its turn", async ({ page })
       sessionStorage.getItem("e2e-thinking-display") ?? JSON.stringify(initialSettings),
     );
   });
-  const agent = await seedMockAgentWorkspace({
-    repoPrefix: "thinking-group-",
-    title: "Thinking with tools",
-    model: "ten-second-stream",
-    initialPrompt: "Inspect the scroll container",
-  });
+  const agent = await seedCodexCollapseAgent("Thinking with tools");
   try {
+    await agent.client.sendAgentMessage(
+      agent.agentId,
+      "Inspect the scroll container [e2e:thinking-with-tools]",
+    );
     await agent.client.waitForFinish(agent.agentId, 30_000);
     await openAgentRoute(page, agent);
     const reasoning = page
@@ -602,9 +605,9 @@ async function expectThinkingPresentation(page: Page, autoExpandReasoning: boole
     await expect(reasoning).toHaveCount(0);
     const group = page
       .getByTestId("tool-call-group")
-      .filter({ hasText: /read 1 file/i, visible: true })
+      .filter({ hasText: /ran 2 commands/i, visible: true })
       .last();
-    await expect(group).toContainText(/read 1 file/i);
+    await expect(group).toContainText(/ran 2 commands/i);
     await expect(group.getByRole("button").first()).not.toContainText(/thought/i);
     await scrollTimelineRowIntoView(page, group);
     await group.getByRole("button").first().click();
@@ -661,7 +664,8 @@ test("a scheduled heartbeat opens a separate turn without reopening the previous
     await openAgentRoute(page, agent);
     await expectComposerVisible(page);
     const summaries = page.getByTestId("turn-summary");
-    await expect(summaries).toHaveCount(1);
+    await expect.poll(() => summaries.count()).toBeGreaterThan(0);
+    const initialSummaryCount = await summaries.count();
     const previousSummary = await summaries.first().innerText();
     const previousReplyId = await page
       .getByTestId("assistant-message")
@@ -696,7 +700,7 @@ test("a scheduled heartbeat opens a separate turn without reopening the previous
     await expect(previousReply).toBeVisible();
     await expect(previousReply).toContainText("(end of synthetic stream)");
     await agent.client.waitForFinish(agent.agentId, 30_000);
-    await expect(summaries).toHaveCount(2);
+    await expect.poll(() => summaries.count()).toBeGreaterThan(initialSummaryCount);
     await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBe(0);
     await expect(page.getByRole("button", { name: /^Worked for/ })).toHaveCount(2);
     await expect(running).toHaveCount(0);
@@ -704,6 +708,202 @@ test("a scheduled heartbeat opens a separate turn without reopening the previous
     await expect(heartbeats).toContainText("1 heartbeat");
   } finally {
     if (scheduleId) await schedules.scheduleDelete({ id: scheduleId });
+    await agent.cleanup();
+  }
+});
+
+async function seedCodexCollapseAgent(title: string) {
+  const workspace = await seedMockAgentWorkspace({
+    repoPrefix: "collapse-rules-",
+    title: "Workspace holder",
+  });
+  const codexAgent = await workspace.client.createAgent({
+    provider: "codex",
+    cwd: workspace.cwd,
+    workspaceId: workspace.workspaceId,
+    title,
+    model: "gpt-6.1-sol",
+    modeId: "full-access",
+  });
+  return {
+    agentId: codexAgent.id,
+    workspaceId: workspace.workspaceId,
+    cwd: workspace.cwd,
+    client: workspace.client,
+    cleanup: workspace.cleanup,
+  };
+}
+
+/** Verifies visible timeline markers appear in chronological top-to-bottom document order. */
+async function expectTimelineTextsInOrder(page: Page, texts: readonly string[]): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate((expected) => {
+        const body = document.querySelector('[data-testid="agent-chat-scroll"]')?.textContent ?? "";
+        const positions = expected.map((needle) => body.indexOf(needle));
+        return (
+          positions.every((pos) => pos !== -1) &&
+          positions.every((pos, index) => index === 0 || pos > positions[index - 1]!)
+        );
+      }, texts),
+    )
+    .toBe(true);
+}
+
+test("keeps every answer the agent had finished before it went on by itself", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 792 });
+  await useChatDisplay(page, "collapseTurns");
+  const agent = await seedMockAgentWorkspace({
+    repoPrefix: "turn-collapse-continued-",
+    title: "Went on by itself",
+    initialPrompt: "Is it safe to merge? Go on by yourself twice.",
+  });
+  try {
+    await agent.client.waitForFinish(agent.agentId, 30_000);
+    await openAgentRoute(page, agent);
+
+    const first = page.getByText(/^Yes, it is safe to merge\./);
+    const second = page.getByText(/^Both open to-dos need you/);
+    const last = page.getByText("Waiting for your answer.", { exact: true });
+    const summaries = page.getByTestId("turn-summary");
+    const expectFolded = async () => {
+      await expect(last).toBeVisible();
+      await expect(first).toBeVisible();
+      await expect(second).toBeVisible();
+      await expect(summaries).toHaveText(["Ran 1 command", "Ran 1 command"]);
+      await expect(page.getByText("2 open to-dos", { exact: true })).toHaveCount(0);
+    };
+    await expectFolded();
+
+    await summaries.last().getByRole("button").click();
+    await expect(page.getByText("git status --short")).toBeVisible();
+    await expect(page.getByText("2 open to-dos", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("npm run check")).toHaveCount(0);
+    await summaries.last().getByRole("button").click();
+    await expectFolded();
+
+    await page.reload();
+    await expectFolded();
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+test("keeps useful replies visible across steered agent_finished addenda and per-stretch housekeeping tools", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await useChatDisplay(page, "collapseTurns");
+  const agent = await seedCodexCollapseAgent("Collapse rules journey");
+  try {
+    await openAgentRoute(page, agent);
+    await expectComposerVisible(page);
+
+    await test.step("steered Agent finished + back-to-back addendum keeps the full report visible", async () => {
+      await agent.client.sendAgentMessage(
+        agent.agentId,
+        "Run the workflow audit [e2e:steered-addendum]",
+      );
+      await agent.client.waitForAgentUpsert(
+        agent.agentId,
+        (snapshot) => snapshot.status === "running",
+        15_000,
+      );
+      await expect(
+        page
+          .getByTestId("tool-call-group")
+          .getByRole("button", { name: "Ran 2 commands", exact: true }),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await callPaseoToolAs(agent.agentId, "create_agent", {
+        workspaceId: agent.workspaceId,
+        title: "Workflow Helper",
+        provider: "mock/e2e-fast-stream",
+        settings: { modeId: "load-test" },
+        initialPrompt: "Check workflow settlement",
+      });
+
+      await agent.client.waitForFinish(agent.agentId, 30_000);
+
+      const summary = page
+        .getByTestId("turn-summary")
+        .getByRole("button", { name: "Ran 2 commands", exact: true });
+      await expect(summary).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /^Agent finished.*Workflow Helper/ }),
+      ).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Workflow Audit" })).toBeVisible();
+      await expect(page.getByText(/matches the summary reported above/)).toBeVisible();
+      await expect(page.getByText("cat docs/workflow.md")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Worked for/ })).toHaveCount(1);
+
+      await expectTimelineTextsInOrder(page, [
+        "Ran 2 commands",
+        "Workflow Helper",
+        "Workflow Audit",
+        "matches the summary reported above",
+      ]);
+
+      await summary.click();
+      await expect(page.getByText("cat docs/workflow.md")).toBeVisible();
+      await expect(summary).toBeInViewport();
+      await summary.click();
+      await expect(page.getByText("cat docs/workflow.md")).toHaveCount(0);
+    });
+
+    await test.step("per-stretch summaries before and after a substantive reply expand independently", async () => {
+      await agent.client.sendAgentMessage(
+        agent.agentId,
+        "Analyze and record the plan [e2e:multi-stretch]",
+      );
+      await agent.client.waitForFinish(agent.agentId, 30_000);
+
+      const firstStretch = page
+        .getByTestId("turn-summary")
+        .getByRole("button", { name: "1 message and ran 2 commands", exact: true });
+      const secondStretch = page
+        .getByTestId("turn-summary")
+        .getByRole("button", { name: "Ran 1 command", exact: true });
+
+      await expect(firstStretch).toBeVisible();
+      await expect(secondStretch).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Root Cause Analysis" })).toBeVisible();
+      await expect(
+        page.getByText("The plan file now records the work list above.", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText("Checking the workspace config first.")).toHaveCount(0);
+      await expect(page.getByText("git log -n 3")).toHaveCount(0);
+      await expect(page.getByText("echo plan-updated > plan.txt")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Worked for/ })).toHaveCount(2);
+
+      await expectTimelineTextsInOrder(page, [
+        "Root Cause Analysis",
+        "Ran 1 command",
+        "The plan file now records the work list above.",
+      ]);
+
+      await firstStretch.click();
+      await expect(page.getByText("git log -n 3")).toBeVisible();
+      await expect(page.getByText("Checking the workspace config first.")).toBeVisible();
+      await expect(page.getByText("echo plan-updated > plan.txt")).toHaveCount(0);
+      await expect(firstStretch).toBeInViewport();
+
+      await secondStretch.click();
+      await expect(page.getByText("echo plan-updated > plan.txt")).toBeVisible();
+      await expect(page.getByText("git log -n 3")).toBeVisible();
+      await expect(secondStretch).toBeInViewport();
+
+      await firstStretch.click();
+      await expect(page.getByText("git log -n 3")).toHaveCount(0);
+      await expect(page.getByText("echo plan-updated > plan.txt")).toBeVisible();
+
+      await secondStretch.click();
+      await expect(page.getByText("echo plan-updated > plan.txt")).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Root Cause Analysis" })).toBeVisible();
+    });
+  } finally {
     await agent.cleanup();
   }
 });

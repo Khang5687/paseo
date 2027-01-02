@@ -59,7 +59,9 @@ Rows of a chat that is not on screen wait up to five seconds for each other. Eve
 
 With "Collapse turns" on, a turn that ends folds under its summary line only while the list follows the end. A turn that ends while you are scrolled up stays open, since folding it would take the text under your eyes away, and folds when you return to the end (`packages/app/src/agent-stream/turn-collapse/disclosure.ts`). The test is the follow state, not the distance to the end: a list 40 px short of the end is still being read.
 
-The summary line counts the replies it folded beside the commands, so a turn of only text says how much is under it.
+Each stretch of work folds under its own summary line, which counts the replies it folded beside the commands. A turn without work does not fold.
+
+An answer the agent had finished before it went on by itself, as OMP does on its to-do reminder, stays visible whatever its length. The daemon marks the place with a `turn_continued` row after that answer; the row folds with the work after it, never counts as work, and has no place of its own when no work follows. Every other earlier reply stays or folds by its length and shape (`selectKeptReplySpans` in `turn-collapse/model.ts`).
 
 ### Inputs that mount focused
 

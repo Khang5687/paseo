@@ -1,5 +1,5 @@
 import { getPaseoToolActionLabel } from "@getpaseo/protocol/paseo-tool-presentation/index";
-import { isTurnTrigger } from "@/agent-stream/turn-membership";
+import { isTurnContinuation, isTurnTrigger } from "@/agent-stream/turn-membership";
 
 import { describeToolCall, type GroupableItem, type ToolCallRun } from "../grouping";
 
@@ -41,7 +41,7 @@ export function summarizeToolCalls(calls: readonly GroupableItem[]): OverviewSum
       thoughtCount += 1;
       continue;
     }
-    if (isTurnTrigger(call)) continue;
+    if (isTurnTrigger(call) || isTurnContinuation(call)) continue;
     const descriptor = describeToolCall(call);
     const normalizedName = descriptor.name.trim().toLowerCase();
     const action = getPaseoToolActionLabel(descriptor.name, descriptor.mcp);

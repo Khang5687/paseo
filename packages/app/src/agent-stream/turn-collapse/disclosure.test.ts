@@ -91,15 +91,23 @@ class Chat {
       .map((item) => item.id);
   }
 
-  /** For each finished turn, how many of its replies are on screen. */
-  repliesPerFinishedTurn(): number[] {
-    const counts: number[] = [];
-    for (const id of this.messagesOnScreen()) {
-      const item = this.items.find((candidate) => candidate.id === id)!;
-      if (item.kind === "user_message") counts.push(0);
-      else counts[counts.length - 1]! += 1;
+  /** The calls on screen that came before the last reply of a finished turn. */
+  unfoldedWorkOfFinishedTurns(): string[] {
+    const shown = new Set(this.project().tail.map((item) => item.id));
+    const unfolded: string[] = [];
+    let sinceReply: string[] = [];
+    const liveStart = this.isTurnActive
+      ? this.items.findLastIndex((item) => item.kind === "user_message")
+      : this.items.length;
+    for (const item of this.items.slice(0, liveStart)) {
+      if (item.kind === "user_message") sinceReply = [];
+      else if (item.kind === "tool_call") sinceReply.push(item.id);
+      else {
+        unfolded.push(...sinceReply.filter((id) => shown.has(id)));
+        sinceReply = [];
+      }
     }
-    return this.isTurnActive ? counts.slice(0, -1) : counts;
+    return unfolded;
   }
 
   private render() {
@@ -146,7 +154,7 @@ function step(
         expect(shown).toEqual(expect.arrayContaining(reader.reading));
         reader.reading = shown;
       } else {
-        expect(Math.max(0, ...chat.repliesPerFinishedTurn())).toBeLessThanOrEqual(1);
+        expect(chat.unfoldedWorkOfFinishedTurns()).toEqual([]);
       }
     },
     toString: () => name,
