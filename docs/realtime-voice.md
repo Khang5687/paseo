@@ -215,7 +215,7 @@ Capture only, to improve speech-to-text: a review outside Paseo picks what to us
 `{at, agentId, cwd, project, model, cleaned, runs: [{heard, sent, before, after}]}`
 
 - `model` is the speech-to-text model of the last dictation, or the provider's name when it has none. `cleaned` says word cleanup changed what was heard, so `heard` is the box's text, not the raw words.
-- A run is words swapped, removed (`sent: ""`) or added inside the dictation (`heard: ""`), with up to six words of the sent message on each side. Case and punctuation changes are not runs.
+- A run is words swapped, removed (`sent: ""`) or added inside the dictation (`heard: ""`), with up to six words of the sent message on each side. Case and punctuation changes are not runs, and neither is a run only added or only removed that is longer than five words: that is text written or dropped, such as question answers tapped into the box.
 - Words only typed before or after the dictation are not runs. Where a swap touches either end, the sent words closest in letters to the heard ones are the swap and the rest counts as typed, so it shows only as context.
 - A message that keeps less than half of the dictated words writes `rewrite: true, heardWords, keptWords` in place of `runs`, with no text.
 - A run that puts a `!word` in the message is left out. Files older than 14 days are deleted at the next write. **Keep turn audio** off (`features.voiceMode.traceAudio: false`), the voice trace's only off switch, stops the capture.
