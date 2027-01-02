@@ -1,0 +1,8 @@
+{
+  "pr": 828,
+  "title": "fix(server): restore Parakeet v2 and v3 downloads for local dictation",
+  "tests": [
+    "packages/server/src/server/speech/providers/local/worker-paths.test.ts",
+    "packages/server/src/server/speech/providers/local/worker-runtime.test.ts"
+  ]
+}
