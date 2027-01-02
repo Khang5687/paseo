@@ -162,6 +162,7 @@ import {
 } from "./commands.js";
 import { streamOmpHistoryWithTodos } from "./history-reader.js";
 import { mapOmpTodoReminderEvent, mapOmpTodoState, mapOmpTodoToolResult } from "./todo-mapper.js";
+import { isFinishedOmpAnswer, ompContinuationItem, ompTodoReminderLabel } from "./continuation.js";
 import {
   mapOmpRuntimeEventToTimelineItem,
   readOmpCompactionEnd,
@@ -928,6 +929,8 @@ export class OmpAgentSession implements AgentSession {
   private activeAssistantMessageId: string | null = null;
   private readonly activeAssistantContent = new MessageContentStream();
   private activeTurnTerminalAssistantMessage: OmpAgentMessage | null = null;
+  // OMP goes on after a finished answer: what the row says once the next reply starts.
+  private pendingContinuation: string | null = null;
   // Set once a terminal agent_end arrives; only the idle check is left before the turn completes.
   private turnEndMessages: OmpAgentMessage[] | null = null;
   // Process restarts in the active turn (OMP_MAX_TURN_RECOVERIES).
@@ -1307,6 +1310,7 @@ export class OmpAgentSession implements AgentSession {
     this.turnMeter.begin(Date.now());
     this.activeAssistantMessageId = null;
     this.activeTurnTerminalAssistantMessage = null;
+    this.pendingContinuation = null;
     this.turnEndMessages = null;
     this.turnRecoveries = 0;
     this.lastProviderActivityAt = Date.now();
@@ -1880,6 +1884,7 @@ export class OmpAgentSession implements AgentSession {
     this.autonomousTurnId = null;
     this.activeAssistantMessageId = null;
     this.activeTurnTerminalAssistantMessage = null;
+    this.pendingContinuation = null;
     this.turnEndMessages = null;
     this.turnRecoveries = 0;
     this.activeTurnStarted = false;
@@ -2764,6 +2769,7 @@ export class OmpAgentSession implements AgentSession {
       return true;
     }
     if (event.type === "todo_reminder") {
+      this.noteContinuation(ompTodoReminderLabel(event));
       const item = mapOmpTodoReminderEvent(event);
       if (item) {
         this.emitTodoItem(item);
@@ -2802,6 +2808,19 @@ export class OmpAgentSession implements AgentSession {
       );
     }
     return true;
+  }
+
+  private noteContinuation(label: string | null): void {
+    if (!label || !isFinishedOmpAnswer(this.activeTurnTerminalAssistantMessage)) return;
+    // The reminder comes before the agent_end that says the run goes on, and says more.
+    this.pendingContinuation ??= label;
+  }
+
+  private emitPendingContinuation(turnId: string | undefined): void {
+    if (this.pendingContinuation === null) return;
+    const item = ompContinuationItem(this.pendingContinuation);
+    this.pendingContinuation = null;
+    this.emit({ type: "timeline", provider: this.provider, turnId, item });
   }
 
   private emitActiveToolCall(toolCallId: string): boolean {
@@ -3042,6 +3061,8 @@ export class OmpAgentSession implements AgentSession {
   ): void {
     if (event.message.role === "user") {
       this.activeTurnHasUserMessage = true;
+      // A person's message opens its own visual turn, so the answer before it stays visible.
+      this.pendingContinuation = null;
     }
     this.handleMessageEnd(event, turnId);
   }
@@ -3058,6 +3079,7 @@ export class OmpAgentSession implements AgentSession {
       this.suspendProviderSilenceWatchdog();
     }
     if (!endsOmpRun(event)) {
+      this.noteContinuation("Went on by itself");
       return;
     }
     const messages = event.messages ?? [];
@@ -3287,6 +3309,7 @@ export class OmpAgentSession implements AgentSession {
   ): void {
     if (event.message.role === "assistant") {
       this.flushActiveAssistantContent(turnId);
+      this.emitPendingContinuation(turnId);
       this.replyModel = replyModelId(event.message);
       if (this.announceStandIn && this.standIn) {
         this.announceStandIn = false;
@@ -3330,6 +3353,7 @@ export class OmpAgentSession implements AgentSession {
         if (text) {
           const skillPrompt = ompSkillPromptUserText(event.message);
           if (skillPrompt) {
+            this.pendingContinuation = null;
             this.emitSkillPromptEcho(turnId);
             return;
           }
