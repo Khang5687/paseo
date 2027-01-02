@@ -22,6 +22,8 @@ const DICTATION_KEPT_MS = 10 * 60_000;
 /** Cells of the word diff; past them the two texts are not compared. */
 const MAX_DIFF_CELLS = 1_000_000;
 const CONTEXT_WORDS = 6;
+/** Words a run may only add or only remove; longer is text written or dropped, not a mishearing. */
+const MAX_ONE_SIDED_WORDS = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 
@@ -142,8 +144,9 @@ function joinWords(words: Word[]): string {
 
 /**
  * What changed between the dictated text and the sent message: words swapped, removed, or added
- * inside the dictation. Words only typed before or after it are not edits of it. A message that
- * keeps less than half of the dictated words is a rewrite.
+ * inside the dictation. Words only typed before or after it are not edits of it, nor is a long run
+ * only added or only removed. A message that keeps less than half of the dictated words is a
+ * rewrite.
  */
 export function findDictationEdits(heardText: string, sentText: string): DictationDiff {
   const none: DictationDiff = { rewrite: false, runs: [] };
@@ -155,6 +158,8 @@ export function findDictationEdits(heardText: string, sentText: string): Dictati
   if (kept * 2 < heard.length) return { rewrite: true, heardWords: heard.length, keptWords: kept };
   const edits: DictationEdit[] = [];
   for (const run of runs) {
+    const oneSided = run.heard.length === 0 || run.sent.length === 0;
+    if (oneSided && run.heard.length + run.sent.length > MAX_ONE_SIDED_WORDS) continue;
     const atStart = run.heardAt === 0;
     const atEnd = run.heardAt + run.heard.length === heard.length;
     let from = run.sentAt;

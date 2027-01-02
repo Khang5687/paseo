@@ -44,6 +44,18 @@ describe("findDictationEdits", () => {
     ],
     ["removed words", "please do not ship it", "please ship it", [["do not", ""]]],
     ["words added inside", "ship it on Friday", "ship it all on Friday", [["", "all"]]],
+    [
+      "two words added inside",
+      "ship it on Friday",
+      "ship it first thing on Friday",
+      [["", "first thing"]],
+    ],
+    [
+      "five words added inside",
+      "ship it on Friday",
+      "ship it again once more before lunch on Friday",
+      [["", "again once more before lunch"]],
+    ],
     ["a word removed at the end", "send it to walt now", "send it to walt", [["now", ""]]],
     [
       "a tail typed after a swap",
@@ -63,6 +75,16 @@ describe("findDictationEdits", () => {
   });
 
   test.each([
+    [
+      "six words added inside",
+      "tell him the plan is ready",
+      "tell him yes second one works better thanks the plan is ready",
+    ],
+    [
+      "six words removed",
+      "tell him yes second one works better thanks the plan is ready",
+      "tell him the plan is ready",
+    ],
     ["text typed after it", "send it to walt", "send it to walt and Quốc"],
     ["text typed before it", "send it to walt", "hi there, send it to walt"],
     ["only punctuation and case", "hello paseo, run it", "Hello Paseo run it."],
@@ -121,6 +143,14 @@ describe("VoiceTermsService dictation edits", () => {
       logger,
       now: () => now,
     });
+  });
+
+  test("a send whose only change is a long added run writes no line", async () => {
+    dictate("tell him the plan is ready");
+    await send("tell him yes second one works better thanks the plan is ready");
+
+    await expect(readdir(editsDir)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(traced).toEqual([]);
   });
 
   test("several dictations are compared as one, and only the changes are written", async () => {

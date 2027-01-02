@@ -1,0 +1,5 @@
+{
+  "pr": 829,
+  "title": "fix(server): skip long added text in edit capture and restore two model downloads",
+  "tests": ["packages/server/src/server/speech/voice-term-candidates.test.ts"]
+}
