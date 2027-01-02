@@ -536,6 +536,10 @@ for (const display of ["collapseToolCalls", "collapseTurns"] as const) {
       // A fresh mount of a finished conversation starts with its disclosures closed.
       await page.reload();
       await expectComposerVisible(page);
+      if (display === "collapseTurns") {
+        // A turn never folds while the reader is away from the end, so let it fold first.
+        await expect(page.getByTestId("turn-summary").last()).toBeVisible({ timeout: 30_000 });
+      }
       await scrollChatAwayFromBottom(page, { deltaY: -10_000, minDistanceFromBottom: 1 });
       const group = page.getByTestId("tool-call-group").first();
       if (display === "collapseTurns") {
