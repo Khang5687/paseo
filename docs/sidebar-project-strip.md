@@ -67,8 +67,8 @@ The open chat's row scrolls into view when the list opens, and when you open a c
 
 Each project remembers the workspace you last had open in it (`useSidebarLastChatStore`, per device). `WorkspaceShortcutTargetsSubscriber` records it: whenever the open workspace or the project list changes, it finds the open workspace's project and stores the pair. It reads the project list on every change because a workspace opened before its host's directory loaded has no project yet.
 
-- **Desktop:** the project jump and a rail click show the project and reopen that workspace. On the desktop layout the chat sits beside the list, so going back to where you were is one step.
-- **Compact:** the jump and a chip tap only change the list. The remembered workspace gets a "last open" tag, one tap away. The tag shows only while the strip shows that one project, and not on the row that is already open.
+- **The list beside the chat** (desktop, a tablet on its side): the project jump and a rail click show the project and reopen that workspace, so going back to where you were is one step.
+- **The list over the chat** (a phone, an upright tablet): the jump and a tap on a project only change the list, so the list stays and you pick the chat. The remembered workspace gets a "last open" tag, one tap away. The tag shows only while the strip shows that one project, and not on the row that is already open.
 - A remembered workspace the project no longer lists (archived, moved) is ignored at jump time (`resolveProjectLastChat`), not deleted: a host that has not loaded yet lists nothing, and deleting then would forget every chat on it.
 - No remembered workspace: the jump only changes the list. It does not guess one.
 
