@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -735,4 +736,22 @@ test("declarations that cannot be written are not errors in a package that write
   );
   assert.equal(check().ok, true);
   assert.equal(check().ok, true);
+});
+
+test("a wait for the turn of a big job is not an error", (t) => {
+  const { root, write, check, env } = createRepo(t);
+  write(
+    "packages/app/src/private.ts",
+    "interface Hidden { x: number }\nexport function make() { return class { #x = 1; h!: Hidden }; }\n",
+  );
+  const waits = 'echo "heavy: waiting, another heavy job runs" >&2';
+  write("bin/heavy", `#!/bin/sh\n${waits}\nexec "$@"\n`);
+  chmodSync(path.join(root, "bin/heavy"), 0o755);
+  delete env.HEAVY_HELD;
+  env.PATH = `${path.join(root, "bin")}${path.delimiter}${env.PATH}`;
+  const first = check();
+  assert.match(first.output, /waiting for a turn/);
+  assert.equal(first.ok, true, first.output);
+  write("packages/app/src/other.ts", "export const other: string = 1;\n");
+  assert.match(check().output, /error TS2322/);
 });
