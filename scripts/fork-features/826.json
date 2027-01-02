@@ -1,0 +1,11 @@
+{
+  "pr": 826,
+  "title": "fix(app): keep an answer visible when the agent goes on by itself",
+  "tests": [
+    "packages/app/src/agent-stream/turn-collapse/continued-replies.test.ts",
+    "packages/app/src/agent-stream/turn-collapse/model.test.ts",
+    "packages/protocol/src/timeline-turn.test.ts",
+    "packages/server/src/server/agent/providers/omp/continuation.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/turn-collapse.spec.ts"]
+}
