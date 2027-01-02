@@ -31,6 +31,7 @@ import {
 } from "@/composer/provider-switch";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { extractAgentModel } from "@/utils/extract-agent-model";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import {
   Platform,
@@ -408,7 +409,7 @@ function captureComposerTarget(serverId: string, agentId: string) {
     : null;
   return {
     currentProvider: agent?.provider ?? null,
-    currentModel: agent?.model ?? null,
+    currentModel: extractAgentModel(agent),
     stagedProviderSwitch: staged && staged.snapshot.provider !== agent?.provider ? staged : null,
   };
 }

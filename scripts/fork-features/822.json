@@ -1,0 +1,17 @@
+{
+  "pr": 822,
+  "title": "fix(app): show the model that really answers",
+  "tests": [
+    "packages/app/src/command-center/agent-control-contributions.test.ts",
+    "packages/app/src/components/model-browser-panes-view.test.ts",
+    "packages/app/src/composer/agent-controls/model-sheet.browser.test.tsx",
+    "packages/app/src/composer/agent-controls/utils.test.ts",
+    "packages/app/src/hooks/use-fork-agent.test.ts",
+    "packages/app/src/panels/agent-facts-line.test.ts",
+    "packages/app/src/panels/agent-panel-overlay.browser.test.tsx",
+    "packages/app/src/provider-selection/model-catalog.test.ts",
+    "packages/app/src/provider-selection/model-curation.test.ts",
+    "packages/app/src/provider-selection/provider-selection.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/plugin-composer-and-chat.spec.ts"]
+}

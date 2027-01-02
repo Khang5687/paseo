@@ -2,6 +2,12 @@ import type { AgentModelDefinition } from "@getpaseo/protocol/agent-types";
 import { i18n } from "@/i18n/i18next";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import {
+  DEFAULT_MODEL_ID,
+  findModelByReference,
+  formatModelIdAsName,
+  isSameModel,
+} from "@/provider-selection/model-catalog";
+import {
   FAST_MODE_FEATURE_ID,
   PLAN_MODE_FEATURE_ID,
   SPEED_FEATURE_ID,
@@ -63,37 +69,74 @@ function findModelById(
   models: AgentModelDefinition[] | null,
   modelId: string | null,
 ): AgentModelDefinition | null {
-  if (!models || !modelId) {
-    return null;
-  }
-  return (
-    models.find((model) => model.id === modelId) ??
-    models.find((model) => model.aliases?.includes(modelId)) ??
-    null
-  );
+  return modelId ? findModelByReference(models, modelId) : null;
 }
 
 function getFallbackModel(models: AgentModelDefinition[] | null): AgentModelDefinition | null {
   return models?.find((model) => model.isDefault) ?? models?.[0] ?? null;
 }
 
-function resolvePreferredModelId(
-  runtimeSelectedModel: AgentModelDefinition | null,
-  normalizedConfiguredModelId: string | null,
-  normalizedRuntimeModelId: string | null,
-): string | null {
-  return runtimeSelectedModel?.id ?? normalizedConfiguredModelId ?? normalizedRuntimeModelId;
+interface ResolvedModel {
+  selectedModel: AgentModelDefinition | null;
+  activeModelId: string | null;
+  displayModel: string;
+  /** The model the user chose, while the agent runs on another one. */
+  standingInFor: string | null;
 }
 
-function pickSelectedModel(
+function resolveConfiguredModel(
   models: AgentModelDefinition[] | null,
-  preferredModelId: string | null,
-  fallbackModel: AgentModelDefinition | null,
-): AgentModelDefinition | null {
-  if (!preferredModelId) {
-    return fallbackModel;
+  configuredModelId: string | null,
+): ResolvedModel {
+  const selectedModel = configuredModelId
+    ? findModelById(models, configuredModelId)
+    : getFallbackModel(models);
+  return {
+    selectedModel,
+    activeModelId: selectedModel?.id ?? configuredModelId,
+    displayModel:
+      selectedModel?.label ??
+      (configuredModelId
+        ? formatModelIdAsName(configuredModelId)
+        : i18n.t("agentControls.model.unknown")),
+    standingInFor: null,
+  };
+}
+
+/** The model that answers wins over the chosen one, also when the provider does not list it. */
+function resolveRunningModel(
+  models: AgentModelDefinition[] | null,
+  runtimeModelId: string,
+  configuredModelId: string | null,
+): ResolvedModel {
+  const listedModel = findModelById(models, runtimeModelId);
+  const followsDefault = configuredModelId === DEFAULT_MODEL_ID;
+  const runsChosenModel =
+    configuredModelId === null ||
+    followsDefault ||
+    isSameModel(models, configuredModelId, runtimeModelId);
+  const chosenModel = findModelById(models, configuredModelId);
+  const selectedModel = listedModel ?? (runsChosenModel ? chosenModel : null);
+  // "Default" does not say which model answers, so its row stays selected under the real name.
+  const labelledModel = followsDefault ? listedModel : selectedModel;
+  const displayModel = labelledModel?.label ?? formatModelIdAsName(runtimeModelId);
+  // Unlisted, the chosen model keeps the id it was chosen by, which is its row in the picker.
+  const unlistedModelId =
+    configuredModelId !== null && runsChosenModel && !followsDefault
+      ? configuredModelId
+      : runtimeModelId;
+  let standingInFor: string | null = null;
+  if (configuredModelId !== null && !runsChosenModel) {
+    const chosenLabel = chosenModel?.label ?? formatModelIdAsName(configuredModelId);
+    // The same model from two providers has one label; the ids tell them apart.
+    standingInFor = chosenLabel === displayModel ? configuredModelId : chosenLabel;
   }
-  return findModelById(models, preferredModelId);
+  return {
+    selectedModel,
+    activeModelId: selectedModel?.id ?? unlistedModelId,
+    displayModel,
+    standingInFor,
+  };
 }
 
 function resolveThinkingId(
@@ -101,6 +144,9 @@ function resolveThinkingId(
   explicitThinkingOptionId: string | null | undefined,
   selectedModel: AgentModelDefinition | null,
 ): string | null {
+  if (!selectedModel && runtimeThinkingOptionId) {
+    return runtimeThinkingOptionId;
+  }
   const runtimeThinkingOption = selectedModel?.thinkingOptions?.find(
     (option) => option.id === runtimeThinkingOptionId,
   );
@@ -139,19 +185,6 @@ function includeResolvedThinkingOption(
   return [...thinkingOptions, { id: resolvedThinkingId, label: resolvedThinkingId }];
 }
 
-function resolveModelDisplay(
-  selectedModel: AgentModelDefinition | null,
-  preferredModelId: string | null,
-  fallbackModel: AgentModelDefinition | null,
-  unknownModelLabel: string,
-): { activeModelId: string | null; displayModel: string } {
-  return {
-    activeModelId: selectedModel?.id ?? preferredModelId ?? null,
-    displayModel:
-      selectedModel?.label ?? preferredModelId ?? fallbackModel?.label ?? unknownModelLabel,
-  };
-}
-
 function resolveThinkingDisplay(
   effectiveThinking: ThinkingOption | null,
   selectedThinkingId: string | null,
@@ -185,21 +218,9 @@ export function resolveAgentModelSelection(input: {
   const normalizedRuntimeModelId = normalizeModelId(runtimeModelId);
   const normalizedConfiguredModelId = normalizeModelId(configuredModelId);
 
-  const runtimeSelectedModel = findModelById(models, normalizedRuntimeModelId);
-  const preferredModelId = resolvePreferredModelId(
-    runtimeSelectedModel,
-    normalizedConfiguredModelId,
-    normalizedRuntimeModelId,
-  );
-  const fallbackModel = getFallbackModel(models);
-  const selectedModel = pickSelectedModel(models, preferredModelId, fallbackModel);
-
-  const { activeModelId, displayModel } = resolveModelDisplay(
-    selectedModel,
-    preferredModelId,
-    fallbackModel,
-    i18n.t("agentControls.model.unknown"),
-  );
+  const { selectedModel, activeModelId, displayModel, standingInFor } = normalizedRuntimeModelId
+    ? resolveRunningModel(models, normalizedRuntimeModelId, normalizedConfiguredModelId)
+    : resolveConfiguredModel(models, normalizedConfiguredModelId);
 
   const resolvedThinkingId = resolveThinkingId(
     runtimeThinkingOptionId,
@@ -222,6 +243,7 @@ export function resolveAgentModelSelection(input: {
     selectedModel,
     activeModelId,
     displayModel,
+    standingInFor,
     thinkingOptions,
     selectedThinkingId,
     displayThinking,

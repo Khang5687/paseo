@@ -475,6 +475,7 @@ export const en = {
     },
     model: {
       unknown: "Unknown model",
+      standingInFor: "Standing in for {{model}}",
     },
     features: {
       title: "Features",
@@ -707,6 +708,13 @@ export const en = {
     rerun: "Re-run",
     copyOutput: "Copy output",
     copied: "Copied",
+    copyLink: "Copy link",
+    copyText: "Copy {{text}}",
+    copyAll: "Copy all",
+    copyLine: "Copy line",
+    selectText: "Select text",
+    selectHint: "Tap a line, or hold to pick words",
+    showNewOutput: "Show new output",
     noOutput: "No output yet",
     noOutputFinished: "No output",
     fullScreen:
@@ -2599,6 +2607,7 @@ export const en = {
     allModels: "All models ({{count}})",
     olderTag: "Older",
     allModelsTag: "All models",
+    cannotBeUsedNow: "Can't be used right now",
   },
   providerCatalog: {
     title: "Add provider",

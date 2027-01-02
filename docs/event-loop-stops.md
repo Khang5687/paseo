@@ -14,7 +14,7 @@ The daemon runs on one thread. While that thread is held, no message moves in an
 | `preempted`         | Times the machine took a CPU away from the process. High, with low `cpuMs`: the machine was full.                                        |
 | `work`              | What ran, per kind: how many, their total time, and the slowest one by name.                                                             |
 
-Low `cpuMs` and a slow `database` entry is a disk wait or a lock. One `database` entry is a whole transaction, named after its slowest statement; the time counts until the next statement, so it includes what the caller did with the rows. `BEGIN IMMEDIATE` is a wait for the write lock, `COMMIT` a wait for the disk. High `cpuMs`, little GC and an empty `work` is code nothing measures yet.
+Low `cpuMs` and a slow `database` entry is a disk wait or a lock. One `database` entry is a whole transaction, named after its slowest statement; the time counts until the next statement, so it includes what the caller did with the rows. `BEGIN IMMEDIATE` is a wait for the write lock. `COMMIT of <statement>` is a wait for the disk, named with the last statement before it. High `cpuMs`, little GC and an empty `work` is code nothing measures yet.
 
 An empty `work` while an agent starts, wakes up or reloads: `agent.launch.ended` comes once per launch, with the agent, its provider, and the time and `busyMs` of every step. The step with about as much `busyMs` as `stopMs` held the thread, unless other work ran beside it.
 

@@ -317,6 +317,7 @@ function activateItem(
   if (!item) return null;
   switch (item.kind) {
     case "model":
+      if (item.row.unavailable) return { kind: "state", state };
       return { kind: "selectModel", provider: item.row.provider, modelId: item.row.modelId };
     case "profile":
       return { kind: "applyProfile", profileId: item.profile.id };
@@ -357,7 +358,8 @@ function resolveActiveKey(
     const selectedKey = modelBrowserModelKey(`${input.selectedProvider}:${input.selectedModel}`);
     if (items.some((item) => item.key === selectedKey)) return selectedKey;
   }
-  return items[0].key;
+  const firstUsable = items.find((item) => item.kind !== "model" || !item.row.unavailable);
+  return (firstUsable ?? items[0]).key;
 }
 
 function resolveInitialRailKey(input: ModelPickerInput): string {

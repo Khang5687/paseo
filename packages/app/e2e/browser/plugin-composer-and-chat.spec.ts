@@ -1267,7 +1267,7 @@ test("a plugin screen embeds an agent chat with none, full, and disabled compose
           await expect(exampleEmbed(page).getByTestId("message-input-attach-button")).toBeVisible();
           await expect(exampleEmbed(page).getByTestId("context-window-meter")).toBeVisible();
           const selector = exampleEmbed(page).getByTestId("combined-model-selector");
-          await expect(selector).toContainText("e2e-fast-stream");
+          await expect(selector).toContainText("E2e Fast Stream");
           await expect(selector).not.toContainText("Loading...");
           await selector.click();
           const picker = page.getByTestId("combobox-desktop-container");
@@ -1277,7 +1277,7 @@ test("a plugin screen embeds an agent chat with none, full, and disabled compose
           await expect(picker.getByTestId("model-row-mock-ten-second-stream")).toBeVisible();
           await page.keyboard.press("Escape");
           await expect(picker).toHaveCount(0);
-          await expect(selector).toContainText("e2e-fast-stream");
+          await expect(selector).toContainText("E2e Fast Stream");
         });
 
         await test.step("composer={false} hides the composer and tab/embed sync live", async () => {

@@ -27,6 +27,7 @@ const STATUS_VISUAL_TARGETS = [
 interface ShellState {
   pathname?: string;
   isMobile?: boolean;
+  agentListOverlays?: boolean;
   selectedWorkspace?: SidebarShortcutWorkspaceTarget | null;
   sidebarTargets?: readonly SidebarShortcutWorkspaceTarget[];
   hasLastWorkspace?: boolean;
@@ -52,6 +53,7 @@ function createShell(state: ShellState = {}) {
   const shell: AppShell = {
     pathname: () => state.pathname ?? "/h/srv/workspace/ws-2",
     isMobile: () => state.isMobile ?? false,
+    agentListOverlays: () => state.agentListOverlays ?? false,
     router: {
       push: (route) => did.push(["router-push", route]),
       replace: (route) => did.push(["router-replace", route]),
@@ -205,8 +207,8 @@ describe("sidebar.project.navigate.index", () => {
     ]);
   });
 
-  it("only changes the list on a phone", () => {
-    const { actions, did } = createShell({ isMobile: true });
+  it("only changes the list where the list lies over the chat", () => {
+    const { actions, did } = createShell({ agentListOverlays: true });
     expect(actions.dispatch("paseo/sidebar.project.navigate.index", { index: 2 })).toBe(true);
     expect(did).toEqual([["show-sidebar-project", "proj-b"]]);
   });

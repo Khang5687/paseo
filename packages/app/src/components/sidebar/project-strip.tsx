@@ -83,6 +83,7 @@ import { useProjectIcons } from "@/projects/icons";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarLastChatStore } from "@/stores/sidebar-last-chat-store";
+import { useGetLeadingPresentation } from "@/shell-layout";
 import { saveProjectStripOrder, useOpenReorderProjects } from "./project-order";
 import { ProjectSnoozeSubTrigger, useProjectSnoozeMenuPages } from "./project-snooze-menu";
 import { ProjectSpendMuteItem } from "@/spend/project-spend-mute-item";
@@ -812,13 +813,16 @@ const RailProjectButton = memo(function RailProjectButton({
   const moves = listProjectEndMoves({ projectKeys, viewKey: project.viewKey });
   const menuPages = useProjectSnoozeMenuPages(project);
   const unfoldChatList = useContext(UnfoldChatListContext);
-  // The rail sits beside the open chat, so a click goes back to where you were in that project.
+  const getLeadingPresentation = useGetLeadingPresentation();
+  // Beside the open chat, a click goes back to where you were in that project. A list that lies
+  // over the chat (an upright tablet) would close on that, so there you pick the chat yourself.
   const handlePress = useCallback(() => {
     unfoldChatList?.();
     showOnlyProject(project.viewKey);
+    if (getLeadingPresentation() === "overlay") return;
     const lastChat = resolveProjectLastChat(project, rememberedChat);
     if (lastChat) navigateToWorkspace(lastChat);
-  }, [project, rememberedChat, showOnlyProject, unfoldChatList]);
+  }, [getLeadingPresentation, project, rememberedChat, showOnlyProject, unfoldChatList]);
   const handleReorder = useCallback(() => {
     unfoldChatList?.();
     setRailOpen(true);

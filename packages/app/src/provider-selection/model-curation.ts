@@ -17,13 +17,23 @@ export interface ProviderModelPartition {
 /**
  * Splits one provider's models into the rows a picker shows and the rows it folds.
  * Picked models win; otherwise previous releases fold behind the current ones.
- * The primary list is never empty while the provider has models.
+ * The primary list is never empty while the provider has models. The agent's own model leads it
+ * when it cannot be used, whatever is folded.
  */
 export function partitionProviderModels(
   rows: readonly ProviderSelectionModelRow[],
   shownModels: readonly string[] | undefined,
   selectedModelId: string,
 ): ProviderModelPartition {
+  const unavailable = rows.filter((row) => row.unavailable);
+  if (unavailable.length > 0) {
+    const partition = partitionProviderModels(
+      rows.filter((row) => !row.unavailable),
+      shownModels,
+      selectedModelId,
+    );
+    return { ...partition, primary: [...unavailable, ...partition.primary] };
+  }
   const picked = pickShownRows(rows, shownModels);
   if (picked.length > 0) {
     const pickedIds = new Set(picked.map((row) => row.modelId));

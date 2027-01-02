@@ -56,6 +56,9 @@ import { shortenPath } from "@/utils/shorten-path";
 import { recordTap } from "@/usage-store/taps";
 import { commandRisk, resolveRunPrompt, type RunPrompt } from "./command";
 import { CopyOutputButton, outputLineHeight } from "./copy-output-button";
+import { OutputActions } from "./output-actions";
+import { useHeldOutput } from "./use-held-output";
+import { useTextTap } from "./use-text-tap";
 import { fitField } from "./fit";
 import { revealField } from "./reveal";
 import {
@@ -678,7 +681,13 @@ function RunSession({
         </Text>
       ) : null}
       {expanded ? (
-        <RunOutput lines={lines} running={running} terminalClosed={terminalClosed} />
+        <RunOutput
+          // A new run starts with nothing held from the last one.
+          key={record.nonce}
+          lines={lines}
+          running={running}
+          terminalClosed={terminalClosed}
+        />
       ) : null}
       <ActionErrors close={closeState} rerun={rerunState} />
       {running ? (
@@ -756,22 +765,22 @@ function StatusLine({ status, expanded, collapsible, onToggle }: StatusLineProps
   );
 }
 
-/** A web address in the output. Opens on a tap; dragging over it to copy it does not. */
+/** A web address in the output. Opens on a tap; selecting it to copy it does not. */
 function OutputLink({ url }: { url: string }) {
   const { t } = useTranslation();
   const toast = useOptionalToast();
   const open = useCallback(() => {
-    if (isWeb && window.getSelection()?.toString()) return;
     void openExternalUrl(url).catch((error) => {
       console.warn("[CodeRunCard] Failed to open a link", error);
       toast?.error(t("workspace.linkActions.openFailed"));
     });
   }, [t, toast, url]);
+  const press = useTextTap(open);
   return (
     <Text
+      {...press}
       style={styles.outputLink}
       accessibilityRole="link"
-      onPress={open}
       testID="code-run-output-link"
     >
       {url}
@@ -779,7 +788,10 @@ function OutputLink({ url }: { url: string }) {
   );
 }
 
-/** Scrollable tail of the run. Follows new output unless the reader scrolled up. */
+/**
+ * Scrollable tail of the run. Follows new output unless the reader scrolled up, or selects text in
+ * it: then it stays as it is until he lets the new output in.
+ */
 function RunOutput({
   lines,
   running,
@@ -791,31 +803,42 @@ function RunOutput({
   terminalClosed: boolean;
 }) {
   const { t } = useTranslation();
-  const segments = useMemo(() => splitOutputLinks(lines.join("\n")), [lines]);
+  const output = useMemo(() => lines.join("\n"), [lines]);
+  const { shown, behind, release, boxProps } = useHeldOutput(output);
+  const segments = useMemo(() => splitOutputLinks(shown), [shown]);
   const followOutput = useFollowOutput();
   let empty = t("codeRun.noOutputFinished");
   if (running) empty = t("codeRun.noOutput");
   else if (terminalClosed) empty = t("codeRun.terminalClosed");
   return (
-    <View style={styles.outputBox}>
-      {/* It scrolls inside a sheet and a page that scroll too: his finger on it moves only it. */}
-      <IndependentScrollBoundary activateOnStart={false} holdsSheet>
-        <ScrollView {...followOutput} style={styles.outputScroll} nestedScrollEnabled>
-          <Text style={styles.output} selectable testID="code-run-output">
-            {lines.length > 0
-              ? segments.map((segment) =>
-                  segment.isUrl ? (
-                    <OutputLink key={segment.start} url={segment.text} />
-                  ) : (
-                    segment.text
-                  ),
-                )
-              : empty}
-          </Text>
-        </ScrollView>
-      </IndependentScrollBoundary>
-      {lines.length > 0 ? <CopyOutputButton output={lines.join("\n")} /> : null}
-    </View>
+    <>
+      <View {...boxProps} style={styles.outputBox}>
+        {/* It scrolls inside a sheet and a page that scroll too: his finger on it moves only it. */}
+        <IndependentScrollBoundary activateOnStart={false} holdsSheet>
+          <ScrollView {...followOutput} style={styles.outputScroll} nestedScrollEnabled>
+            <Text style={styles.output} selectable testID="code-run-output">
+              {shown === ""
+                ? empty
+                : segments.map((segment) =>
+                    segment.isUrl ? (
+                      <OutputLink key={segment.start} url={segment.text} />
+                    ) : (
+                      segment.text
+                    ),
+                  )}
+            </Text>
+          </ScrollView>
+        </IndependentScrollBoundary>
+        {output === "" ? null : <CopyOutputButton output={output} />}
+      </View>
+      <OutputActions output={output}>
+        {behind ? (
+          <Button variant="ghost" onPress={release} testID="code-run-show-new">
+            {t("codeRun.showNewOutput")}
+          </Button>
+        ) : null}
+      </OutputActions>
+    </>
   );
 }
 

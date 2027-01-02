@@ -5,6 +5,7 @@ import { formatTokenCount } from "@/components/context-window-meter.utils";
 import { resolveAgentModelSelection } from "@/composer/agent-controls/utils";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useSessionStore } from "@/stores/session-store";
+import { i18n } from "@/i18n/i18next";
 
 export interface AgentFactsInput {
   models: AgentModelDefinition[] | null;
@@ -28,6 +29,9 @@ export function buildAgentFactsLine(input: AgentFactsInput): string | null {
   if (!hasModel) return null;
   const selection = resolveAgentModelSelection(input);
   const parts = [selection.displayModel];
+  if (selection.standingInFor) {
+    parts.push(i18n.t("agentControls.model.standingInFor", { model: selection.standingInFor }));
+  }
   if (selection.selectedThinkingId) parts.push(selection.displayThinking);
   const mode = resolveModeLabel(input.availableModes, input.currentModeId);
   if (mode) parts.push(mode);

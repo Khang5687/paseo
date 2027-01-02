@@ -73,6 +73,9 @@ function providerGuard(expectedProvider?: AgentProvider) {
 
 function modelPatch(modelId: string | null, baseBefore: Agent | null): EntitySlotPatch<Agent> {
   const beforeModel = baseBefore?.runtimeInfo?.model ?? baseBefore?.model ?? null;
+  // Going back to the chosen model while another one stands in: the choice already matches, so
+  // only the running model tells that the switch landed.
+  const wasChosen = baseBefore?.model === modelId && beforeModel !== modelId;
   return {
     slot: "model",
     apply: (agent) => ({
@@ -84,7 +87,9 @@ function modelPatch(modelId: string | null, baseBefore: Agent | null): EntitySlo
       const actual = base.runtimeInfo?.model ?? base.model ?? null;
       if (modelId === null) return actual === null && base.model === null;
       return (
-        base.runtimeInfo?.model === modelId || base.model === modelId || actual !== beforeModel
+        base.runtimeInfo?.model === modelId ||
+        (base.model === modelId && !wasChosen) ||
+        actual !== beforeModel
       );
     },
   };

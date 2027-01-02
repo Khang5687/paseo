@@ -105,6 +105,7 @@ export function useAppShellActions({
   const shell: AppShell = {
     pathname: () => getRouteLocation().pathname,
     isMobile: () => isMobile,
+    agentListOverlays: () => listOverlays,
     router: {
       push: (route) => router.push(route as Parameters<typeof router.push>[0]),
       replace: (route) => router.replace(route as Parameters<typeof router.replace>[0]),

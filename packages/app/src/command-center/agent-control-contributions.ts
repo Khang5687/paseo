@@ -128,6 +128,8 @@ export interface AgentControlContributionSource {
     providers: readonly ProviderSelectorProvider[];
     selectedProvider: string | null;
     selectedModelId: string | null;
+    /** The model a live agent runs, which its provider may not list. */
+    runningLabel?: string;
     select(provider: AgentProvider, modelId: string): void | Promise<void>;
   };
   thinking: {
@@ -193,7 +195,7 @@ function buildModelSublistContribution(
     const agentProvider = provider.id;
     const icon = source.icons.provider(agentProvider);
     for (const model of provider.modelSelection.rows) {
-      if (!model.modelId) continue;
+      if (!model.modelId || model.unavailable) continue;
       const modelId = model.modelId;
       const isSelected =
         source.models.selectedProvider === provider.id && source.models.selectedModelId === modelId;
@@ -236,7 +238,7 @@ function buildModelSublistContribution(
     presentation: {
       kind: "action",
       title: source.labels.switchModel,
-      value: selectedLabel,
+      value: source.models.runningLabel ?? selectedLabel,
       sectionTitle: source.labels.section,
       icon: triggerIcon,
       testId: "command-center-switch-model",

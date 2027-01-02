@@ -30,7 +30,7 @@ function row(
   providerId: string,
   providerLabel: string,
   modelId: string,
-  options: { legacy?: boolean; label?: string } = {},
+  options: { legacy?: boolean; label?: string; unavailable?: boolean } = {},
 ): ProviderSelectionModelRow {
   return {
     favoriteKey: `${providerId}:${modelId}`,
@@ -40,6 +40,7 @@ function row(
     modelLabel: options.label ?? modelId,
     description: `${modelId} description`,
     ...(options.legacy ? { legacy: true } : {}),
+    ...(options.unavailable ? { unavailable: true } : {}),
   };
 }
 
@@ -538,6 +539,32 @@ describe("model picker keyboard", () => {
       provider: "claude",
       modelId: "fable-5.2",
     });
+  });
+
+  it("does not select a model that cannot be used on Enter", () => {
+    const pickerInput = input({
+      providers: [
+        {
+          id: "codex",
+          label: "Codex",
+          modelSelection: {
+            kind: "models",
+            rows: [
+              row("codex", "Codex", "gone", { unavailable: true }),
+              row("codex", "Codex", "gpt-5.4"),
+            ],
+          },
+        },
+      ],
+      profiles: null,
+      selectedProvider: "codex",
+      selectedModel: "running-but-unlisted",
+    });
+    const opened = open(pickerInput).state;
+    expect(projectModelPicker(pickerInput, opened).activeKey).toBe("model:codex:gpt-5.4");
+    const onGone = nextState(press(pickerInput, opened, "ArrowUp"));
+    expect(projectModelPicker(pickerInput, onGone).activeKey).toBe("model:codex:gone");
+    expect(press(pickerInput, onGone, "Enter")).toEqual({ kind: "state", state: onGone });
   });
 
   it("toggles the fold on Enter and keeps it active", () => {

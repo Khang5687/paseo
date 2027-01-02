@@ -508,6 +508,7 @@ export const ar: TranslationResources = {
     },
     model: {
       unknown: "نموذج غير معروف",
+      standingInFor: "يحل محل {{model}}",
     },
     features: {
       title: "سمات",
@@ -750,6 +751,13 @@ export const ar: TranslationResources = {
     rerun: "إعادة التشغيل",
     copyOutput: "نسخ المخرجات",
     copied: "تم النسخ",
+    copyLink: "نسخ الرابط",
+    copyText: "نسخ {{text}}",
+    copyAll: "نسخ الكل",
+    copyLine: "نسخ السطر",
+    selectText: "تحديد نص",
+    selectHint: "اضغط على سطر، أو اضغط مطولًا لاختيار كلمات",
+    showNewOutput: "عرض المخرجات الجديدة",
     noOutput: "لا توجد مخرجات بعد",
     noOutputFinished: "لا توجد مخرجات",
     fullScreen:
@@ -2678,6 +2686,7 @@ export const ar: TranslationResources = {
     allModels: "كل النماذج ({{count}})",
     olderTag: "أقدم",
     allModelsTag: "كل النماذج",
+    cannotBeUsedNow: "لا يمكن استخدامه الآن",
   },
   providerCatalog: {
     title: "إضافة مزود",

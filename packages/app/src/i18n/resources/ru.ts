@@ -498,6 +498,7 @@ export const ru: TranslationResources = {
     },
     model: {
       unknown: "Неизвестная модель",
+      standingInFor: "Вместо {{model}}",
     },
     features: {
       title: "Функции",
@@ -736,6 +737,13 @@ export const ru: TranslationResources = {
     rerun: "Запустить снова",
     copyOutput: "Скопировать вывод",
     copied: "Скопировано",
+    copyLink: "Копировать ссылку",
+    copyText: "Копировать {{text}}",
+    copyAll: "Копировать всё",
+    copyLine: "Копировать строку",
+    selectText: "Выделить текст",
+    selectHint: "Коснитесь строки или удерживайте, чтобы выбрать слова",
+    showNewOutput: "Показать новый вывод",
     noOutput: "Вывода пока нет",
     noOutputFinished: "Нет вывода",
     fullScreen:
@@ -2653,6 +2661,7 @@ export const ru: TranslationResources = {
     allModels: "Все модели ({{count}})",
     olderTag: "Старая",
     allModelsTag: "Все модели",
+    cannotBeUsedNow: "Сейчас недоступна",
   },
   providerCatalog: {
     title: "Добавить провайдера",

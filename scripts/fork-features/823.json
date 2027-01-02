@@ -1,0 +1,11 @@
+{
+  "pr": 823,
+  "title": "feat(app): copy a code, a link or a line from a command's output",
+  "tests": [
+    "packages/app/src/code-run/card.browser.test.tsx",
+    "packages/app/src/code-run/output-actions.browser.test.tsx",
+    "packages/app/src/code-run/output-copies.test.ts",
+    "packages/app/src/code-run/use-text-tap.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}

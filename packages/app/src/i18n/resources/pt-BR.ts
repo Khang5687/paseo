@@ -480,6 +480,7 @@ export const ptBR: TranslationResources = {
     },
     model: {
       unknown: "Modelo desconhecido",
+      standingInFor: "No lugar de {{model}}",
     },
     features: {
       title: "Recursos",
@@ -713,6 +714,13 @@ export const ptBR: TranslationResources = {
     rerun: "Executar de novo",
     copyOutput: "Copiar saída",
     copied: "Copiado",
+    copyLink: "Copiar link",
+    copyText: "Copiar {{text}}",
+    copyAll: "Copiar tudo",
+    copyLine: "Copiar linha",
+    selectText: "Selecionar texto",
+    selectHint: "Toque em uma linha ou segure para escolher palavras",
+    showNewOutput: "Mostrar a saída nova",
     noOutput: "Nenhuma saída ainda",
     noOutputFinished: "Nenhuma saída",
     fullScreen:
@@ -2602,6 +2610,7 @@ export const ptBR: TranslationResources = {
     allModels: "Todos os modelos ({{count}})",
     olderTag: "Anterior",
     allModelsTag: "Todos os modelos",
+    cannotBeUsedNow: "Não pode ser usado agora",
   },
   providerCatalog: {
     title: "Adicionar provedor",

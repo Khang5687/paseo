@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
+import { gotoWorkspace } from "../support/helpers/launcher";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -74,6 +75,49 @@ test.describe("Project strip last chat", () => {
 
         // A rail click does the same.
         await page.getByTestId(`sidebar-project-rail-item-${viewKey(beta)}`).click();
+        await expectOnlyProjectShown(page, beta, alpha);
+        await expectOpenWorkspace(page, beta);
+      } finally {
+        await beta.cleanup();
+        await alpha.cleanup();
+      }
+    });
+  });
+
+  test.describe("tablet rail", () => {
+    test.use({ viewport: { width: 820, height: 1180 }, isMobile: true, hasTouch: true });
+
+    test("upright, a project tap only changes the list; sideways it reopens the chat", async ({
+      page,
+    }) => {
+      const [alpha, beta] = await seedTwoProjects();
+      // The closed list keeps a menu button of its own beside the screen.
+      const openMenu = page
+        .getByTestId("header-sidebar-pill")
+        .getByRole("button", { name: "Open menu", exact: true });
+      const railItem = (project: SeededWorkspace) =>
+        page.getByTestId(`sidebar-project-rail-item-${viewKey(project)}`);
+      try {
+        await gotoWorkspace(page, alpha.workspaceId);
+        await openMenu.tap();
+        await workspaceRow(page, beta).tap({ timeout: 30_000 });
+        await expectOpenWorkspace(page, beta);
+        await openMenu.tap();
+
+        await railItem(alpha).tap();
+        await expectOnlyProjectShown(page, alpha, beta);
+        await expect(
+          workspaceRow(page, alpha).getByTestId("sidebar-workspace-last-open"),
+        ).toBeInViewport();
+        await expectOpenWorkspace(page, beta);
+        await screenshot(page, "upright-tablet-project-tap.png");
+
+        await workspaceRow(page, alpha).tap();
+        await expectOpenWorkspace(page, alpha);
+        await expect(workspaceRow(page, alpha)).not.toBeInViewport();
+
+        await page.setViewportSize({ width: 1180, height: 820 });
+        await railItem(beta).tap();
         await expectOnlyProjectShown(page, beta, alpha);
         await expectOpenWorkspace(page, beta);
       } finally {

@@ -4042,7 +4042,7 @@ export class AgentManager {
       const importedConfig = await this.normalizeConfig(
         stripInternalPaseoMcpServer({
           ...imported.config,
-          model: runtimeInfo.model ?? imported.config.model,
+          model: imported.chosenModel ?? runtimeInfo.model ?? imported.config.model,
         }),
         { resolveDefaultModel: false },
       );
@@ -10416,7 +10416,9 @@ export class AgentManager {
         return undefined;
       case "model_changed":
         agent.runtimeInfo = event.runtimeInfo;
-        agent.config.model = event.runtimeInfo.model ?? agent.config.model;
+        agent.config.model =
+          (event.configuredModel === undefined ? event.runtimeInfo.model : event.configuredModel) ??
+          agent.config.model;
         if (!agent.persistence && event.runtimeInfo.sessionId) {
           agent.persistence = normalizePersistenceForConfig(
             { provider: agent.provider, sessionId: event.runtimeInfo.sessionId },

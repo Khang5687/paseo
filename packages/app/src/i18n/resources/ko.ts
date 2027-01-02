@@ -478,6 +478,7 @@ export const ko: TranslationResources = {
     },
     model: {
       unknown: "알 수 없는 모델",
+      standingInFor: "{{model}} 대신 사용 중",
     },
     features: {
       title: "기능",
@@ -711,6 +712,13 @@ export const ko: TranslationResources = {
     rerun: "다시 실행",
     copyOutput: "출력 복사",
     copied: "복사됨",
+    copyLink: "링크 복사",
+    copyText: "{{text}} 복사",
+    copyAll: "모두 복사",
+    copyLine: "줄 복사",
+    selectText: "텍스트 선택",
+    selectHint: "줄을 탭하거나 길게 눌러 단어를 선택하세요",
+    showNewOutput: "새 출력 보기",
     noOutput: "아직 출력이 없습니다",
     noOutputFinished: "출력 없음",
     fullScreen:
@@ -2605,6 +2613,7 @@ export const ko: TranslationResources = {
     allModels: "모든 모델 ({{count}})",
     olderTag: "이전",
     allModelsTag: "모든 모델",
+    cannotBeUsedNow: "지금은 사용할 수 없음",
   },
   providerCatalog: {
     title: "프로바이더 추가",

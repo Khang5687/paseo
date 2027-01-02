@@ -22,7 +22,11 @@ import {
 } from "@/components/mobile-model-page";
 import { MOBILE_MODEL_PAGE_KEYBOARD_KEYS } from "@/components/mobile-model-page-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
+import type {
+  CurrentModelName,
+  ProviderSelectorProvider,
+} from "@/provider-selection/provider-selection";
+import { StandInMark } from "@/components/stand-in-mark";
 import { ICON_SIZE } from "@/styles/theme";
 import {
   TOOLBAR_GLYPH_SIZES,
@@ -44,6 +48,8 @@ interface CombinedModelSelectorProps {
   providers: ProviderSelectorProvider[];
   selectedProvider: string;
   selectedModel: string;
+  /** How a live agent names its model; the wide picker shows it instead of the row's own label. */
+  currentModel?: CurrentModelName | null;
   onSelect: (provider: AgentProvider, modelId: string) => void;
   isLoading: boolean;
   profiles?: AgentProfilePicker | null;
@@ -97,6 +103,7 @@ function DesktopCombinedModelSelector({
   providers,
   selectedProvider,
   selectedModel,
+  currentModel = null,
   onSelect,
   isLoading,
   profiles = null,
@@ -157,6 +164,7 @@ function DesktopCombinedModelSelector({
         disabled={disabled}
         onPress={handleTriggerPress}
         labels={labels}
+        currentModel={currentModel}
         selectedProvider={selectedProvider}
         serverId={serverId}
         renderTrigger={renderTrigger}
@@ -171,6 +179,7 @@ function DesktopCombinedModelSelector({
         providers={providers}
         selectedProvider={selectedProvider}
         selectedModel={selectedModel}
+        standingInFor={currentModel?.standingInFor}
         profiles={profiles}
         serverId={serverId}
         onSelect={actions.handleSelect}
@@ -409,6 +418,7 @@ function ModelSelectorTrigger({
   disabled,
   onPress,
   labels,
+  currentModel = null,
   selectedProvider,
   serverId,
   renderTrigger,
@@ -420,6 +430,7 @@ function ModelSelectorTrigger({
   disabled: boolean;
   onPress: () => void;
   labels: { selectedModelLabel: string; triggerLabel: string };
+  currentModel?: CurrentModelName | null;
   selectedProvider: string;
   serverId: string | null;
   renderTrigger: CombinedModelSelectorProps["renderTrigger"];
@@ -447,8 +458,12 @@ function ModelSelectorTrigger({
     },
     [disabled, isOpen, renderTrigger, triggerFill],
   );
+  const modelLabel = currentModel?.label ?? labels.selectedModelLabel;
+  const standingInFor = currentModel?.standingInFor ?? null;
   const accessibilityLabel = t("modelSelector.selectedModel", {
-    model: labels.selectedModelLabel,
+    model: standingInFor
+      ? `${modelLabel}, ${t("agentControls.model.standingInFor", { model: standingInFor })}`
+      : modelLabel,
   });
   const { showCaret, tooltip } = toolbar ?? DEFAULT_TRIGGER_DECORATION;
 
@@ -501,8 +516,9 @@ function ModelSelectorTrigger({
           />
         </View>
       ) : null}
+      {standingInFor ? <StandInMark /> : null}
       <Text style={styles.triggerText} numberOfLines={1} ellipsizeMode="tail">
-        {labels.triggerLabel}
+        {currentModel?.label ?? labels.triggerLabel}
       </Text>
     </ComboboxTrigger>
   );

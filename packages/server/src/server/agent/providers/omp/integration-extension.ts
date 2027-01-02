@@ -29,9 +29,72 @@ const statusSchema = z.object({
 
 type OmpBackgroundJob = z.infer<typeof jobSchema>;
 
-function renderExtension(systemPrompt: string | undefined): string {
+export interface OmpStandInStart {
+  /** What OMP was started on with `--model`. */
+  startModel?: string;
+  /** Set when the start model lists stand-ins for this model, which OMP no longer has. */
+  standsInFor?: string | null;
+}
+
+// Added to every request a stand-in model makes, and never written to the session: so it is
+// there after a compaction or a restart, and never reads as the user's words.
+const STAND_IN_EXTENSION = `
+  let changesAtStart = 0;
+
+  function modelChanges(sessionCtx) {
+    const branch = sessionCtx.sessionManager?.getBranch() ?? [];
+    return branch.filter((entry) => entry.type === "model_change");
+  }
+
+  // The "provider/id" this model is standing in for, or undefined for the chat's own model.
+  function standingInFor(sessionCtx) {
+    const model = sessionCtx.model;
+    if (!model) return undefined;
+    const changes = modelChanges(sessionCtx);
+    // Started on a stand-in, and nobody has picked a model since.
+    if (STANDS_IN_FOR && changes.slice(changesAtStart).every((change) => change.fallback)) {
+      return STANDS_IN_FOR;
+    }
+    const last = changes.at(-1);
+    if (!last?.fallback?.from || !last.resolvedModelIsFallback) return undefined;
+    const id = model.provider + "/" + model.id;
+    // An old record of standing in says nothing about a chat now set to that very model.
+    if (last.model !== id || (changes.length === changesAtStart && id === START_MODEL)) {
+      return undefined;
+    }
+    return last.fallback.from.replace(/:(off|minimal|low|medium|high|xhigh|max|auto|persistent)$/, "");
+  }
+
+  pi.on("context", (event, sessionCtx) => {
+    const id = standingInFor(sessionCtx);
+    if (!id) return undefined;
+    const slash = id.indexOf("/");
+    const name =
+      sessionCtx.modelRegistry.find(id.slice(0, slash), id.slice(slash + 1))?.name ?? id;
+    const text =
+      "Note from Paseo: you are standing in for " + name + ", which can't be used right now. " +
+      "Do the normal work. Until " + name + " is back, or the owner says OK in this chat, do not " +
+      "stop or restart services, delete anything, send anything out, or use passwords or logins. " +
+      "Say what is waiting.";
+    return {
+      messages: [
+        ...event.messages,
+        {
+          role: "developer",
+          content: [{ type: "text", text }],
+          attribution: "agent",
+          timestamp: Date.now(),
+        },
+      ],
+    };
+  });
+`;
+
+function renderExtension(systemPrompt: string | undefined, standIn: OmpStandInStart): string {
   return `const STATUS_KEY = ${JSON.stringify(OMP_BACKGROUND_WORK_STATUS_KEY)};
 const POLL_INTERVAL_MS = 250;
+const START_MODEL = ${JSON.stringify(standIn.startModel ?? null)};
+const STANDS_IN_FOR = ${JSON.stringify(standIn.standsInFor ?? null)};
 
 export default function paseoIntegration(pi) {
   let ctx;
@@ -86,7 +149,11 @@ export default function paseoIntegration(pi) {
   });`
       : ""
   }
-  pi.on("session_start", (_event, sessionCtx) => start(sessionCtx));
+${STAND_IN_EXTENSION}
+  pi.on("session_start", (_event, sessionCtx) => {
+    changesAtStart = modelChanges(sessionCtx).length;
+    start(sessionCtx);
+  });
   pi.on("session_switch", (_event, sessionCtx) => start(sessionCtx));
   pi.on("session_shutdown", () => stop());
 }
@@ -95,12 +162,13 @@ export default function paseoIntegration(pi) {
 
 export async function createOmpIntegrationExtensionFile(
   systemPrompt?: string,
+  standIn: OmpStandInStart = {},
 ): Promise<OmpIntegrationExtensionFile> {
   const dir = await mkdtemp(join(tmpdir(), "paseo-omp-integration-"));
   const path = join(dir, "paseo-integration.mjs");
   const cleanup = () => rm(dir, { recursive: true, force: true });
   try {
-    await writeFile(path, renderExtension(systemPrompt), { mode: 0o600 });
+    await writeFile(path, renderExtension(systemPrompt, standIn), { mode: 0o600 });
   } catch (error) {
     await cleanup();
     throw error;

@@ -1,18 +1,19 @@
-import { useIsCompactFormFactor } from "@/constants/layout";
 import type { SidebarWorkspacePlacement } from "@/hooks/use-sidebar-workspaces-list";
+import { useLeadingPresentation } from "@/shell-layout";
 import { useSidebarLastChatStore } from "@/stores/sidebar-last-chat-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 
 /**
- * Whether the row gets the "last open" tag: on a phone, a chip tap only changes the list, so the
- * chat you last had open in the chosen project is marked one tap away. The tag shows only while
- * the strip shows that one project, and not on the row that is already open.
+ * Whether the row gets the "last open" tag: where the list lies over the chat (a phone, an upright
+ * tablet), picking a project only changes the list, so the chat you last had open there is marked
+ * one tap away. The tag shows only while the strip shows that one project, and not on the row that
+ * is already open.
  */
 export function useIsProjectLastOpenRow(
   workspace: Pick<SidebarWorkspacePlacement, "serverId" | "workspaceId" | "projectViewKey">,
   selected: boolean,
 ): boolean {
-  const isCompact = useIsCompactFormFactor();
+  const listOverlays = useLeadingPresentation() === "overlay";
   const showsOnlyThisProject = useSidebarViewStore(
     (state) =>
       state.projectFilters.length === 1 && state.projectFilters[0] === workspace.projectViewKey,
@@ -26,5 +27,5 @@ export function useIsProjectLastOpenRow(
       remembered.workspaceId === workspace.workspaceId
     );
   });
-  return isCompact && showsOnlyThisProject && isRemembered && !selected;
+  return listOverlays && showsOnlyThisProject && isRemembered && !selected;
 }

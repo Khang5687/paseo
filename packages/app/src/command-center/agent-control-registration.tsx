@@ -35,6 +35,7 @@ export interface AgentControlCommandCenterSource {
     providers: readonly ProviderSelectorProvider[];
     selectedProvider: string | null | undefined;
     selectedModelId: string | null | undefined;
+    runningLabel?: string;
     select(provider: AgentProvider, modelId: string): void | Promise<void>;
   };
   thinking: {
@@ -137,6 +138,7 @@ export function useAgentControlCommandCenterActions(input: {
           providers: models.providers,
           selectedProvider: models.selectedProvider ?? null,
           selectedModelId: models.selectedModelId ?? null,
+          runningLabel: models.runningLabel,
           select: models.select,
         },
         ...buildProfileContributionSource(profiles),
@@ -161,6 +163,7 @@ export function useAgentControlCommandCenterActions(input: {
       controls.serverId,
       optionControls,
       models.providers,
+      models.runningLabel,
       models.select,
       models.selectedModelId,
       models.selectedProvider,

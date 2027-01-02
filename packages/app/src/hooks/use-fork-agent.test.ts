@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
-import { resolveForkNewWorkspace, type ForkAgentSource } from "./use-fork-agent";
+import {
+  buildForkDraftSetup,
+  resolveForkNewWorkspace,
+  type ForkAgentSource,
+} from "./use-fork-agent";
 
 function forkSource(projectPlacement: ForkAgentSource["projectPlacement"]): ForkAgentSource {
   return {
@@ -14,6 +18,18 @@ function forkSource(projectPlacement: ForkAgentSource["projectPlacement"]): Fork
     projectPlacement,
   };
 }
+
+describe("buildForkDraftSetup", () => {
+  it("copies the chosen model, not the one standing in for it", () => {
+    const setup = buildForkDraftSetup({
+      ...forkSource(null),
+      model: "anthropic/claude-opus-5-6",
+      runtimeInfo: { model: "mistral/devstral-medium-latest" },
+    });
+
+    expect(setup?.model).toBe("anthropic/claude-opus-5-6");
+  });
+});
 
 describe("resolveForkNewWorkspace", () => {
   it("starts the new workspace in the agent's project", () => {

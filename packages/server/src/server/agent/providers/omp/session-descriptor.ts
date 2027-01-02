@@ -9,6 +9,7 @@ import type {
   ListImportableSessionsOptions,
 } from "../../agent-sdk-types.js";
 import { resolveOmpProfile } from "./provider-config.js";
+import { readOmpSessionStandIn } from "./stand-in.js";
 import type { ProviderRuntimeSettings } from "../../provider-launch-config.js";
 import { createRealpathAwarePathMatcher } from "../../../../utils/path.js";
 
@@ -138,7 +139,9 @@ export async function readOmpImportSessionConfig(
   if (!filePath) return {};
   const descriptor = await readOmpSessionDescriptor({ filePath });
   if (!descriptor) return {};
-  return toOmpImportSessionConfig(descriptor);
+  // A chat that was last answered by a stand-in is still set to the model it stood in for.
+  const { standIn } = await readOmpSessionStandIn(filePath);
+  return toOmpImportSessionConfig(standIn ? { ...descriptor, model: standIn.for } : descriptor);
 }
 
 /**

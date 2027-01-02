@@ -6,6 +6,8 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import type { TodoRunMessage } from "@getpaseo/protocol/owner-todo-commands";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
+import { CopyOutputButton } from "@/code-run/copy-output-button";
+import { OutputActions } from "@/code-run/output-actions";
 import { runFailed, runTitle } from "@/code-run/run-title";
 import { Button } from "@/components/ui/button";
 import { isWeb } from "@/constants/platform";
@@ -65,11 +67,15 @@ export function TodoRunOutput({ expansionId, run }: { expansionId: string; run: 
             </Text>
           )}
           {run.lines.length > 0 ? (
-            <View style={styles.outputBox}>
-              <Text selectable style={styles.output} testID="todo-run-output">
-                {output}
-              </Text>
-            </View>
+            <>
+              <View style={styles.outputBox}>
+                <Text selectable style={styles.output} testID="todo-run-output">
+                  {output}
+                </Text>
+                <CopyOutputButton output={output} />
+              </View>
+              <OutputActions output={output} />
+            </>
           ) : null}
           {run.log ? (
             <Text selectable style={styles.log}>
@@ -118,6 +124,8 @@ const styles = StyleSheet.create((theme) => {
     output: {
       ...code,
       padding: theme.spacing[2],
+      // Room for the copy button.
+      paddingRight: theme.spacing[8],
     },
     log: {
       color: theme.colors.foregroundMuted,

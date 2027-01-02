@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { partitionProviderModels } from "./model-curation";
 import type { ProviderSelectionModelRow } from "./provider-selection";
 
-function row(modelId: string, options: { legacy?: boolean } = {}): ProviderSelectionModelRow {
+function row(
+  modelId: string,
+  options: { legacy?: boolean; unavailable?: boolean } = {},
+): ProviderSelectionModelRow {
   return {
     favoriteKey: `pi:${modelId}`,
     provider: "pi",
@@ -10,6 +13,7 @@ function row(modelId: string, options: { legacy?: boolean } = {}): ProviderSelec
     modelId,
     modelLabel: modelId,
     ...(options.legacy ? { legacy: true } : {}),
+    ...(options.unavailable ? { unavailable: true } : {}),
   };
 }
 
@@ -68,6 +72,16 @@ describe("partitionProviderModels", () => {
     expect(ids(partition.primary)).toEqual(["b", "a"]);
     expect(partition.folded).toEqual([]);
     expect(partition.foldKind).toBeNull();
+  });
+
+  it("leads with a chosen model that cannot be used, whatever is picked or folded", () => {
+    const withGone = [row("gone", { unavailable: true }), ...rows];
+    const picked = partitionProviderModels(withGone, ["d", "a"], "a");
+    expect(ids(picked.primary)).toEqual(["gone", "d", "a"]);
+    expect(ids(picked.folded)).toEqual(["b", "c"]);
+    const unpicked = partitionProviderModels(withGone, undefined, "a");
+    expect(ids(unpicked.primary)).toEqual(["gone", "a", "b"]);
+    expect(ids(unpicked.folded)).toEqual(["c", "d"]);
   });
 
   it("opens the fold when the selected model is inside it", () => {

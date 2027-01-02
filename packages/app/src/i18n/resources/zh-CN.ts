@@ -475,6 +475,7 @@ export const zhCN: TranslationResources = {
     },
     model: {
       unknown: "未知模型",
+      standingInFor: "正在代替 {{model}}",
     },
     features: {
       title: "功能",
@@ -705,6 +706,13 @@ export const zhCN: TranslationResources = {
     rerun: "重新运行",
     copyOutput: "复制输出",
     copied: "已复制",
+    copyLink: "复制链接",
+    copyText: "复制 {{text}}",
+    copyAll: "全部复制",
+    copyLine: "复制此行",
+    selectText: "选择文本",
+    selectHint: "点按一行，或长按选择文字",
+    showNewOutput: "显示新输出",
     noOutput: "暂无输出",
     noOutputFinished: "没有输出",
     fullScreen: "此命令绘制了全屏界面。这里显示当前画面；在终端标签页中打开即可操作。",
@@ -2577,6 +2585,7 @@ export const zhCN: TranslationResources = {
     allModels: "所有模型 ({{count}})",
     olderTag: "旧版",
     allModelsTag: "所有模型",
+    cannotBeUsedNow: "目前无法使用",
   },
   providerCatalog: {
     title: "添加提供商",

@@ -46,6 +46,8 @@ export type AppShellRuns = Readonly<Record<AppShellActionId, ActionHandler>>;
 export interface AppShell {
   pathname(): string;
   isMobile(): boolean;
+  /** The chat list lies over the chat (phones, upright tablets) instead of beside it. */
+  agentListOverlays(): boolean;
   router: {
     push(route: string): void;
     replace(route: string): void;
@@ -180,8 +182,8 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
         useKeyboardShortcutsStore.getState().sidebarShortcutProjects[index - 1] ?? null;
       if (!project) return DECLINED;
       shell.showSidebarProject(project.projectViewKey);
-      // On a phone the list is the destination: you look before you open (the chip marks the chat).
-      if (project.lastChat && !shell.isMobile()) {
+      // Over the chat, the list is the destination: you look before you open (a tag marks the chat).
+      if (project.lastChat && !shell.agentListOverlays()) {
         shell.navigateToWorkspace(project.lastChat);
       }
     },
