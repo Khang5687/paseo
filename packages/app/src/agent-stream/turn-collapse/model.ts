@@ -46,7 +46,10 @@ export interface CollapseTurnsInput {
   /** True when older rows exist above the start of `tail`, making a leading promptless turn partial. */
   hasOlderHistory?: boolean;
   expandedHostIds: ReadonlySet<string>;
-  /** Call IDs from turns that ended with a tool call or group open; those turns stay as they ran. */
+  /**
+   * Segment keys and call IDs of ended turns that stay as they ran. A turn without a call has only
+   * its key; the call IDs still match after an older page brings the prompt and changes the key.
+   */
   unfoldedCallIds: ReadonlySet<string>;
   /** The calls a tool-call group row stands for; undefined for a single call. */
   getGroupedCalls: (itemId: string) => readonly (ToolCallItem | ThoughtItem)[] | undefined;
@@ -100,16 +103,18 @@ function summaryRow(input: {
   anchor: StreamItem;
   turnId: string | undefined;
   expanded: boolean;
+  messageCount: number;
   isPartial: boolean;
   tools: OverviewSummary;
   previous: TurnSummaryItem | undefined;
 }): TurnSummaryItem {
-  const { turnKey, anchor, turnId, expanded, isPartial, tools, previous } = input;
+  const { turnKey, anchor, turnId, expanded, messageCount, isPartial, tools, previous } = input;
   const id = `turn-summary:${turnKey}`;
   if (
     previous &&
     previous.id === id &&
     previous.expanded === expanded &&
+    previous.messageCount === messageCount &&
     Boolean(previous.isPartial) === isPartial &&
     hasSameWork(previous.tools, tools) &&
     hasSamePosition(previous.timelineCursor, anchor.timelineCursor)
@@ -126,6 +131,7 @@ function summaryRow(input: {
     timestamp: anchor.timestamp,
     hostId: turnKey,
     expanded,
+    messageCount,
     ...(isPartial ? { isPartial: true } : {}),
     tools,
   };
@@ -142,6 +148,15 @@ function resolveSummaryHost(item: StreamItem | undefined): StreamItem | undefine
     ((item.kind === "tool_call" || item.kind === "plugin") && isTurnTrigger(item))
     ? item
     : undefined;
+}
+
+/** A transformer can split one reply into several cards; they count once. */
+function countReplies(items: readonly StreamItem[]): number {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (getAssistantReply(item)) ids.add(getStreamItemMessageId(item));
+  }
+  return ids.size;
 }
 
 function findLastReplyIndex(tail: StreamItem[], start: number, end: number): number {
@@ -200,12 +215,15 @@ function resolveLiveSegmentKey(input: {
   return firstItemId;
 }
 
-function isTurnUnfolded(
-  unfoldedCallIds: ReadonlySet<string>,
-  folded: readonly StreamItem[],
-  getGroupedCalls: CollapseTurnsInput["getGroupedCalls"],
-): boolean {
+function isTurnUnfolded(input: {
+  unfoldedCallIds: ReadonlySet<string>;
+  segmentKey: string | undefined;
+  folded: readonly StreamItem[];
+  getGroupedCalls: CollapseTurnsInput["getGroupedCalls"];
+}): boolean {
+  const { unfoldedCallIds, segmentKey, folded, getGroupedCalls } = input;
   if (unfoldedCallIds.size === 0) return false;
+  if (segmentKey !== undefined && unfoldedCallIds.has(segmentKey)) return true;
   return collectCallIds(folded, getGroupedCalls).some((id) => unfoldedCallIds.has(id));
 }
 
@@ -267,10 +285,6 @@ function recordFoldedRowMappings(input: {
   }
 }
 
-function hasFoldableWork(tools: OverviewSummary, folded: readonly StreamItem[]): boolean {
-  return hasWork(tools) || folded.some((item) => getAssistantReply(item));
-}
-
 function visibleFoldedRows(
   folded: readonly StreamItem[],
   revealed: readonly StreamItem[],
@@ -311,7 +325,8 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
       return;
     }
     const reply = tail[replyIndex]!;
-    const turnId = reply.turnId ?? summaryHost?.turnId ?? tail[runStart]?.turnId;
+    const firstItem = tail[runStart]!;
+    const turnId = reply.turnId ?? summaryHost?.turnId ?? firstItem.turnId;
     const turnKey = resolveTurnKey({
       turnId,
       replyId: getStreamItemMessageId(reply),
@@ -319,9 +334,19 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
     });
     const folded = tail.slice(runStart, replyIndex);
     const tools = summarizeTurn(folded, input.getGroupedCalls);
+    const messageCount = countReplies(folded);
     if (
-      isTurnUnfolded(input.unfoldedCallIds, folded, input.getGroupedCalls) ||
-      !hasFoldableWork(tools, folded)
+      isTurnUnfolded({
+        unfoldedCallIds: input.unfoldedCallIds,
+        segmentKey: resolveLiveSegmentKey({
+          summaryHost,
+          turnId: firstItem.turnId,
+          firstItemId: firstItem.id,
+        }),
+        folded,
+        getGroupedCalls: input.getGroupedCalls,
+      }) ||
+      (!hasWork(tools) && messageCount === 0)
     ) {
       output.push(...tail.slice(runStart, runEnd));
       return;
@@ -332,6 +357,7 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
       anchor: summaryHost ?? folded[0]!,
       turnId,
       expanded,
+      messageCount,
       isPartial: Boolean(!summaryHost && runStart === 0 && input.hasOlderHistory),
       tools,
       previous: input.previousSummaryRowsByHostId.get(turnKey),

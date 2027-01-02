@@ -1,0 +1,6 @@
+{
+  "pr": 746,
+  "title": "test(android): the cold image test gives the box no size before the decode",
+  "tests": [],
+  "untested": "An Android unit test itself, and fork-check runs no Gradle. Run :react-native-enriched-markdown:testReleaseUnitTest."
+}

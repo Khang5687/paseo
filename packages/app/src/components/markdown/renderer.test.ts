@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toNativeLinkRecognition } from "react-native-enriched-markdown/src/utils/regexParser";
 import {
@@ -14,6 +15,7 @@ import { classifyAssistantFileLink } from "@/assistant-file-links";
 import { markInlineImages } from "react-native-enriched-markdown/src/web/utils";
 import type { ASTNode } from "react-native-enriched-markdown/src/web/types";
 import { QueryClient } from "@tanstack/react-query";
+import { array, assert as assertProperty, asyncProperty, constantFrom, record } from "fast-check";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
 import { describe, expect, it } from "vitest";
 import {
@@ -24,7 +26,13 @@ import {
 import { darkTheme, lightTheme, type Theme } from "@/styles/theme";
 import { createMarkdownStyles } from "./styles";
 import { resolveHostImageContext } from "./renderer";
-import { isRecognizedLink, prepareMarkdownSource, PENDING_MARKDOWN_IMAGE } from "./source";
+import type { PlainFence } from "./fence/split";
+import {
+  collectFileMentions,
+  isRecognizedLink,
+  prepareMarkdownSource,
+  PENDING_MARKDOWN_IMAGE,
+} from "./source";
 import { normalizeMarkdownHtml } from "./html";
 
 it("recognizes complete known commands in inline code", () => {
@@ -462,6 +470,30 @@ it("lets the engine own code boundaries while classifying candidate values", asy
   ]);
 });
 
+describe("file mentions saved for offline use", () => {
+  it("collects prose, inline-code and linked paths but not code blocks or URLs", () => {
+    const source = [
+      "Edited /repo/src/app.ts and `/repo/README.md`.",
+      "See [the plan](/repo/docs/plan.md) and https://example.com/a.ts.",
+      "```ts",
+      'import x from "/repo/src/hidden.ts";',
+      "```",
+    ].join("\n");
+    const paths = collectFileMentions(source, { workspaceRoot: "/repo" }).map((mention) =>
+      mention.kind === "path" ? mention.path : `lookup:${mention.token}`,
+    );
+    expect(paths.sort()).toEqual(["/repo/README.md", "/repo/docs/plan.md", "/repo/src/app.ts"]);
+  });
+
+  it("keeps bare file names for the host to find", () => {
+    const mentions = collectFileMentions("Updated `notes.txt` twice: `notes.txt`.", {
+      workspaceRoot: "/repo",
+    });
+    expect(mentions).toHaveLength(1);
+    expect(mentions[0]).toMatchObject({ kind: "needsLookup", token: "notes.txt" });
+  });
+});
+
 it("recognizes forge references in prose but not in code, links or paths", async () => {
   const shorthand = createForgeShorthand({
     forge: "gitlab",
@@ -653,6 +685,23 @@ describe("bare URL sentence punctuation", () => {
   });
 });
 
+it("links schemeless web addresses and leaves host-led paths it cannot open as text", () => {
+  const source =
+    "Repo: github.com/Khang5687/throwback32 (private), guide at docs.example.org/guide/start. " +
+    "Built v1.2/build/out with Node.js/Bun/Deno; open src/app/index.ts and packages/app/src.";
+  const prepared = prepareMarkdownSource(source);
+  expect([...source.matchAll(prepared.linkRecognition.text)].map(([text]) => text)).toEqual([
+    "github.com/Khang5687/throwback32",
+    "docs.example.org/guide/start",
+    "src/app/index.ts",
+    "packages/app/src",
+  ]);
+  expect(toNativeLinkRecognition(prepared.linkRecognition).text).toMatchObject({
+    isDisabled: false,
+    isDefault: false,
+  });
+});
+
 it("requires workspace context for relative inline paths and escapes literal regex characters", () => {
   const source = "`src/app/[id].tsx` and `src/a+b.ts` and `README.md` and `/tmp/file.ts`";
   const withoutWorkspace = prepareMarkdownSource(source).linkRecognition.inlineCode;
@@ -685,6 +734,106 @@ it("keeps explicit and inline-code links distinct when their URL strings match",
     text: url,
     sourceType: "inline-code",
   });
+});
+
+/** What a reply is cut into where nothing but its runnable fences leaves the text. */
+async function splitRunnable(source: string, fences: "none" | "every" | "tagged" = "every") {
+  const { splitCodeFences } = await import("./fence/split");
+  const { createCodeFenceRegistry } = await import("./fence/registry");
+  const { drawRunnableFence, drawRunnableTaggedFence } = await import("@/code-run/fence");
+  const drawPlainFence = { none: null, every: drawRunnableFence, tagged: drawRunnableTaggedFence };
+  return splitCodeFences(source, {
+    registry: createCodeFenceRegistry([]),
+    streaming: false,
+    drawPlainFence: drawPlainFence[fences],
+  }).map((segment) =>
+    segment.kind === "markdown"
+      ? segment.source
+      : (segment.element as ReactElement<PlainFence>).props,
+  );
+}
+
+it("extracts runnable shell fences only when the message can run them", async () => {
+  const source = "Run:\n\n```bash\nnpm test\n```\n\n```ts\nconst n = 1;\n```\n\n```sh\n# note\n```";
+  expect(await splitRunnable(source, "none")).toEqual([source]);
+  expect(await splitRunnable(source)).toEqual([
+    "Run:\n\n",
+    { code: "npm test", language: "bash", meta: null, phase: "complete" },
+    "\n\n```ts\nconst n = 1;\n```\n\n```sh\n# note\n```",
+  ]);
+});
+
+const shellFence = record({
+  language: constantFrom("bash", "sh", "shell", "zsh", "console", "Bash"),
+  meta: constantFrom("", " host=srv_35EKhrgh8qqs", " host=mac cwd=~/src"),
+  marker: constantFrom("```", "~~~"),
+  lines: array(
+    constantFrom(
+      "/home/k/jobs/keys-and-restart.sh",
+      "~/jobs/b.sh",
+      "scripts/build.sh",
+      "src/app.ts",
+      "README.md",
+      "docs/báo-cáo.pdf",
+      "npm test",
+      "cat src/app.ts",
+    ),
+    { minLength: 1, maxLength: 3 },
+  ),
+});
+
+it("rule: a command the agent gives him has its Run button, also when it is only the name of a file", async () => {
+  await assertProperty(
+    asyncProperty(array(shellFence, { minLength: 1, maxLength: 3 }), async (fences) => {
+      const commands = fences.map(({ language, meta, marker, lines }) => ({
+        language,
+        meta: meta.trim() || null,
+        marker,
+        code: language === "console" ? `$ ${lines.join("\n$ ")}` : lines.join("\n"),
+      }));
+      const reply = commands.map(
+        ({ language, meta, marker, code }, index) =>
+          `C${index + 1}: what it does\n${marker}${language}${meta ? ` ${meta}` : ""}\n${code}\n${marker}`,
+      );
+      const shown = prepareMarkdownSource(reply.join("\n\n"), "/home/k/project").render();
+      const runnable = (await splitRunnable(shown)).filter((part) => typeof part !== "string");
+      expect(runnable).toEqual(
+        commands.map(({ language, meta, code }) => ({ language, meta, code, phase: "complete" })),
+      );
+    }),
+  );
+});
+
+it("keeps a shell fence that holds only a script path runnable", async () => {
+  const source =
+    "C36: saves your key\n```bash host=srv_35EKhrgh8qqs\n/home/k/jobs/keys-and-restart.sh\n```";
+  const shown = prepareMarkdownSource(source, "/home/k/project").render();
+  expect(await splitRunnable(shown)).toEqual([
+    "C36: saves your key\n",
+    {
+      code: "/home/k/jobs/keys-and-restart.sh",
+      language: "bash",
+      meta: "host=srv_35EKhrgh8qqs",
+      phase: "complete",
+    },
+  ]);
+});
+
+it("extracts an untagged fence only when it reads as a command", async () => {
+  const source = "Run this:\n```\nsudo bash /tmp/apply.sh\n```\n\nOutput:\n```\nDone in 3s.\n```";
+  expect(await splitRunnable(source)).toEqual([
+    "Run this:\n",
+    { code: "sudo bash /tmp/apply.sh", language: "", meta: null, phase: "complete" },
+    "\n\nOutput:\n```\nDone in 3s.\n```",
+  ]);
+});
+
+it("keeps a fence's host and folder, and web splits out only those fences", async () => {
+  const tagged = "```bash host=mac cwd=~/src\nls\n```";
+  const rest = "\n\n```bash\npwd\n```\n\n```mermaid\ngraph TD\n```";
+  const shell = { code: "ls", language: "bash", meta: "host=mac cwd=~/src", phase: "complete" };
+  expect((await splitRunnable(tagged + rest))[0]).toEqual(shell);
+  expect(await splitRunnable(tagged + rest, "tagged")).toEqual([shell, rest]);
 });
 
 it("keeps workspace-relative hover titles on explicit absolute file links", () => {

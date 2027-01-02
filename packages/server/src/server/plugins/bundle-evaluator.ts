@@ -1,12 +1,14 @@
 import * as pluginAuthenticationRuntime from "@getpaseo/plugin/server/authentication";
 import { createRequire } from "node:module";
 import * as pluginSharedRuntime from "@getpaseo/plugin";
+import type { PluginCleanup } from "@getpaseo/plugin";
 import * as pluginProviderRuntime from "@getpaseo/plugin/server/provider";
 import * as pluginAcpRuntime from "@getpaseo/plugin/server/acp";
 import * as pluginUsageRuntime from "@getpaseo/plugin/server/usage";
 import * as pluginServerRuntime from "@getpaseo/plugin/server";
-import type { PluginServerContribution } from "@getpaseo/plugin/server";
+import type { PluginServerContext, PluginServerContribution } from "@getpaseo/plugin/server";
 import * as zod from "zod";
+import { daemonEnv } from "../private-env.js";
 import { isPluginClientOnlySdkSpecifier } from "./plugin-sdk-specifiers.js";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -38,4 +40,16 @@ export function evaluateBundle(bundle: string): PluginServerContribution {
     throw new Error("Plugin server bundle must default export a function");
   }
   return setup as PluginServerContribution;
+}
+
+/**
+ * A built-in runs inside the daemon and gets the daemon's environment as a second argument,
+ * private variables included. A built-in that reads it must not pass it to a child process.
+ */
+export function evaluateBuiltinBundle(bundle: string): PluginServerContribution {
+  const setup = evaluateBundle(bundle) as (
+    server: PluginServerContext,
+    host: { env: NodeJS.ProcessEnv },
+  ) => PluginCleanup | Promise<PluginCleanup>;
+  return (server) => setup(server, { env: daemonEnv() });
 }

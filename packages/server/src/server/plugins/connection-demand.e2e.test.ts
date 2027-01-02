@@ -8,7 +8,10 @@ import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
 test("an RPC-only plugin receives no agent, project or provider data", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "paseo-quiet-plugin-"));
-  await writeFile(path.join(directory, "paseo-plugin.json"), JSON.stringify({ id: "quiet" }));
+  await writeFile(
+    path.join(directory, "paseo-plugin.json"),
+    JSON.stringify({ id: "quiet", requirements: { paseo: ">=0.8.0" } }),
+  );
   await writeFile(
     path.join(directory, "index.server.ts"),
     `
@@ -35,6 +38,7 @@ export default function contribute(server) {
     capabilities: {
       selective_agent_timeline: false,
       explicit_event_subscriptions: false,
+      owned_subscriptions: false,
       provider_snapshot_references: false,
     },
   });

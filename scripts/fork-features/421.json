@@ -1,0 +1,9 @@
+{
+  "pr": 421,
+  "title": "feat(fork): finish a PR in one command, two flaky tests, and a shorter CLAUDE.md",
+  "tests": [
+    "packages/server/src/server/agent/agent-loading.test.ts",
+    "scripts/fork-ready.test.mjs"
+  ],
+  "e2e": ["packages/app/e2e/browser/sidebar-phone-icon-row.spec.ts"]
+}

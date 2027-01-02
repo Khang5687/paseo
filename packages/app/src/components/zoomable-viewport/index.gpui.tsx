@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   View,
   type LayoutChangeEvent,
@@ -46,21 +46,26 @@ export function ZoomableViewport({
   contentSize,
   children,
   actions = [],
+  controls = "auto",
   accessibilityLabel,
   fit,
   maxScale = DEFAULT_MAX_SCALE,
   minScale = DEFAULT_MIN_SCALE,
   onPressOutsideContent,
+  onPress,
+  doubleTapScale,
+  panes,
   style,
   testID,
   wheelActivation = "modifier",
 }: ZoomableViewportProps) {
   const {
-    setViewport,
+    setCanvas,
     fittedContent,
     transform,
     snapshotTransform,
     reset,
+    doubleTapAt,
     zoomByWheel,
     zoomIn,
     zoomOut,
@@ -68,7 +73,7 @@ export function ZoomableViewport({
     isPointInsideContent,
     canPan,
     canPanAtCurrentTransform,
-  } = useDesktopViewport({ contentSize, fit, maxScale, minScale });
+  } = useDesktopViewport({ contentSize, fit, maxScale, minScale, panes, doubleTapScale });
 
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef<ActiveDrag | null>(null);
@@ -77,9 +82,9 @@ export function ZoomableViewport({
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const { width, height } = event.nativeEvent.layout;
-      if (width > 0 && height > 0) setViewport({ width, height });
+      if (width > 0 && height > 0) setCanvas({ width, height });
     },
-    [setViewport],
+    [setCanvas],
   );
 
   const handleWheel = useCallback<GpuiWheelHandler>(
@@ -134,6 +139,10 @@ export function ZoomableViewport({
       setIsDragging(false);
       if (!drag || drag.moved) return;
 
+      if (onPress) {
+        onPress();
+        return;
+      }
       const native = event.nativeEvent;
       const point = { x: native.offsetX, y: native.offsetY };
       if (!isPointInsideContent(point)) {
@@ -145,12 +154,12 @@ export function ZoomableViewport({
       const current: TimedClick = { time: Date.now(), x: point.x, y: point.y };
       if (isDoubleClick(lastClickRef.current, current)) {
         lastClickRef.current = null;
-        reset();
+        doubleTapAt(point);
       } else {
         lastClickRef.current = current;
       }
     },
-    [isPointInsideContent, onPressOutsideContent, reset],
+    [doubleTapAt, isPointInsideContent, onPress, onPressOutsideContent],
   );
 
   const handlePointerCancel = useCallback(() => {
@@ -183,6 +192,13 @@ export function ZoomableViewport({
     [transform.scale],
   );
 
+  const frame = (content: ReactNode) => (
+    <View style={frameStyle}>
+      <View style={contentStyle}>{content}</View>
+    </View>
+  );
+  const zoomed = (content: ReactNode) => <View style={styles.zoomed}>{frame(content)}</View>;
+
   // GPUI's desktop View delivers `onWheel`, which core React Native ViewProps do not list.
   const wheelProps = useMemo(
     () => ({ onWheel: handleWheel }) satisfies Record<"onWheel", GpuiWheelHandler> as ViewProps,
@@ -203,22 +219,21 @@ export function ZoomableViewport({
         testID={testID ? `${testID}-canvas` : undefined}
         {...wheelProps}
       >
-        {fittedContent ? (
-          <View style={frameStyle}>
-            <View style={contentStyle}>{children}</View>
-          </View>
-        ) : null}
+        {fittedContent && typeof children === "function" ? children(zoomed) : null}
+        {fittedContent && typeof children !== "function" ? frame(children) : null}
       </View>
-      <ViewportToolbar
-        actions={actions}
-        maxScale={maxScale}
-        minScale={minScale}
-        onReset={reset}
-        onZoomIn={zoomIn}
-        onZoomOut={zoomOut}
-        scale={transform.scale}
-        visible
-      />
+      {controls !== "none" ? (
+        <ViewportToolbar
+          actions={actions}
+          maxScale={maxScale}
+          minScale={minScale}
+          onReset={reset}
+          onZoomIn={zoomIn}
+          onZoomOut={zoomOut}
+          scale={transform.scale}
+          visible
+        />
+      ) : null}
     </View>
   );
 }
@@ -231,6 +246,7 @@ const styles = StyleSheet.create(() => ({
     justifyContent: "center",
     overflow: "hidden",
   },
+  zoomed: { width: "100%", height: "100%", alignItems: "center", justifyContent: "center" },
   contentFrame: { flexShrink: 0 },
   content: { width: "100%", height: "100%" },
 }));

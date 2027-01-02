@@ -11,6 +11,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { LoadingState } from "@/components/ui/loading-state";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import type { SwitchCover } from "./workspace-switch";
 
 /** Switches that finish sooner than this never show a spinner behind the closing drawer. */
@@ -84,6 +85,15 @@ export function SwitchCoverDeckView({
     null,
     undefined,
   );
+  // Over a background picture the mask is see-through, so the deck hides itself. Without one it
+  // stays drawn under the solid mask.
+  const hasArtBehind = useArtBehindContent();
+  const deckStyle = useAnimatedStyle(
+    () => ({
+      opacity: hasArtBehind && covering.value ? 0 : 1,
+    }),
+    [covering, hasArtBehind],
+  );
   const maskStyle = useAnimatedStyle(
     () => ({
       opacity: covering.value ? 1 : 0,
@@ -102,9 +112,11 @@ export function SwitchCoverDeckView({
     null,
     undefined,
   );
+  // A spinner at opacity 0 still turns, and keeps the window drawing. Out of the layout it stops.
   const indicatorStyle = useAnimatedStyle(
     () => ({
       opacity: spinnerOpacity.value,
+      display: spinnerOpacity.value > 0 ? ("flex" as const) : ("none" as const),
     }),
     [spinnerOpacity],
   );
@@ -121,7 +133,11 @@ export function SwitchCoverDeckView({
 
   return (
     <View style={rnStyles.deck} collapsable={false}>
-      <Animated.View style={rnStyles.deck} animatedProps={deckProps} collapsable={false}>
+      <Animated.View
+        style={[rnStyles.deck, deckStyle]}
+        animatedProps={deckProps}
+        collapsable={false}
+      >
         {children}
       </Animated.View>
       <Animated.View
@@ -160,6 +176,6 @@ const rnStyles = RNStyleSheet.create({
 const styles = StyleSheet.create((theme) => ({
   maskSurface: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
 }));

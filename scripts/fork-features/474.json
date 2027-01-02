@@ -1,0 +1,5 @@
+{
+  "pr": 474,
+  "title": "fix(scripts): a waiting spare holds up no new worktree, and the quick type check forgets nothing",
+  "tests": ["scripts/fork-typecheck.test.mjs", "scripts/fork-worktree.test.mjs"]
+}

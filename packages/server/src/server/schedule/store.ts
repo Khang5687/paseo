@@ -9,13 +9,9 @@ import {
   type StoredSchedule,
 } from "@getpaseo/protocol/schedule/types";
 
-/** Projects a persisted schedule to the wire summary shared across list, sync, and MCP. */
-export function toScheduleSummary(schedule: StoredSchedule): ScheduleSummary {
-  const { runs: _runs, ...summary } = schedule;
-  return summary;
-}
 import { isPathInsideRoot } from "../../utils/path.js";
 import { writeJsonFileAtomic } from "../atomic-file.js";
+import { summarizeSchedule } from "./summary.js";
 
 const SCHEDULE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
@@ -275,7 +271,7 @@ export class ScheduleStore {
     const heartbeats: ScheduleSummary[] = [];
     for (const schedule of this.schedules.values()) {
       if (schedule.target.type === "agent" && schedule.status !== "completed") {
-        heartbeats.push(structuredClone(toScheduleSummary(schedule)));
+        heartbeats.push(structuredClone(summarizeSchedule(schedule)));
       }
     }
     return heartbeats;

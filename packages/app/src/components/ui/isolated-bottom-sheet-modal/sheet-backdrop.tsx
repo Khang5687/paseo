@@ -1,5 +1,5 @@
 import { BottomSheetBackdrop, type BottomSheetBackdropProps } from "@gorhom/bottom-sheet";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet } from "react-native";
 
 /**
  * What a backdrop tap does. `dismiss` takes the top modal off the stack and unmounts it; `close`
@@ -7,38 +7,26 @@ import { Pressable, StyleSheet, View } from "react-native";
  */
 export type SheetBackdropPress = "dismiss" | "close" | "none";
 
-export function SheetBackdrop({
-  pressBehavior,
-  onPress,
-  ...props
-}: BottomSheetBackdropProps & {
+export interface SheetBackdropProps extends BottomSheetBackdropProps {
   opacity?: number;
   pressBehavior: SheetBackdropPress;
+  /** Hears a press the backdrop itself does nothing with (`pressBehavior: "none"`). */
   onPress?: () => void;
-}) {
-  if (pressBehavior === "none" && onPress) {
-    return (
-      <View style={StyleSheet.absoluteFill}>
-        <BottomSheetBackdrop
-          {...props}
-          appearsOnIndex={0}
-          disappearsOnIndex={-1}
-          pressBehavior="none"
-          accessible={false}
-          accessibilityRole={null}
-          accessibilityLabel={null}
-        />
-        <Pressable accessibilityRole="button" onPress={onPress} style={StyleSheet.absoluteFill} />
-      </View>
-    );
-  }
-  // Gorhom's native backdrop closes its own sheet, which here is always the top one.
+}
+
+export function SheetBackdrop({ pressBehavior, onPress, ...props }: SheetBackdropProps) {
+  // Gorhom's native backdrop closes its own sheet, which here is always the top one. An inert one
+  // attaches no tap gesture at all, so what hears the press sits inside it.
   return (
     <BottomSheetBackdrop
       {...props}
       appearsOnIndex={0}
       disappearsOnIndex={-1}
       pressBehavior={pressBehavior === "none" ? "none" : "close"}
-    />
+    >
+      {pressBehavior === "none" && onPress ? (
+        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onPress} />
+      ) : null}
+    </BottomSheetBackdrop>
   );
 }

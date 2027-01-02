@@ -13,7 +13,7 @@ import {
   closeCompactWorkspaceMenu,
   compactWorkspaceMenu,
   goBackInMenu,
-  openCompactWorkspaceMenu,
+  openToolsPage,
 } from "./compact-workspace-scripts";
 import { connectNewWorkspaceDaemonClient, openGlobalNewWorkspaceComposer } from "./new-workspace";
 import { seedWorkspace } from "./seed-client";
@@ -614,14 +614,13 @@ export async function withButtonShowcase(
         }),
       useCompactWorkspaceMenu: () =>
         test.step("compact workspace menu carries header buttons with their actions, menus, and content", async () => {
-          await openCompactWorkspaceMenu(page);
+          await openToolsPage(page);
           await expectWorkspaceMenuRows(page, [
             "Deploy application",
             "Header checks",
             "Header status",
             "Open deployment logs",
             "Production locked",
-            "Copy workspace path",
           ]);
           await expect(workspaceMenuRow(page, "Production locked")).toBeDisabled();
           // Deploy lost its label to "Use icon-only header" and logs never had one; rows read titles.
@@ -643,15 +642,15 @@ export async function withButtonShowcase(
           await expect(
             page.getByText("Deployment failed. Try again.", { exact: true }),
           ).toBeVisible();
-          await openCompactWorkspaceMenu(page);
+          await openToolsPage(page);
           await chooseInWorkspaceMenu(page, "Deploy application");
           await expectWorkspaceMenuClosed(page);
-          await openCompactWorkspaceMenu(page);
+          await openToolsPage(page);
           await expect(workspaceMenuRow(page, "Deploy application")).toBeDisabled();
           await captureSchemes(page, info, "compact-row-states", compactWorkspaceMenu(page));
           await closeCompactWorkspaceMenu(page);
           await commandFromCompact(page, "Finish deployment");
-          await openCompactWorkspaceMenu(page);
+          await openToolsPage(page);
           await expect(workspaceMenuRow(page, "Deploy application")).toBeEnabled();
           await captureSchemes(page, info, "compact-root", compactWorkspaceMenu(page));
 
@@ -686,7 +685,7 @@ export async function withButtonShowcase(
           await press(page, "Close deployment details");
           await expectWorkspaceMenuClosed(page);
 
-          await openCompactWorkspaceMenu(page);
+          await openToolsPage(page);
           await chooseInWorkspaceMenu(page, "Header status");
           await expectCompactDetails(page);
           await captureSchemes(page, info, "compact-header-status", compactWorkspaceMenu(page));
@@ -735,7 +734,7 @@ export async function withButtonShowcase(
           );
           await expect(page.getByText("All systems operational", { exact: true })).toHaveCount(0);
           await page.setViewportSize(COMPACT);
-          await openCompactWorkspaceMenu(page);
+          await openToolsPage(page);
           await expect(workspaceMenuRow(page, "Header checks")).toHaveCount(0);
           await expect(workspaceMenuRow(page, "Header status")).toHaveCount(0);
           await closeCompactWorkspaceMenu(page);

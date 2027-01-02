@@ -55,6 +55,10 @@ export function StatusMarkFrame({
 
 function getBackdropStyle(backdrop: SurfaceBackdrop | null | undefined) {
   switch (backdrop) {
+    case "canvas":
+      return styles.backdropCanvas;
+    case "canvasSidebar":
+      return styles.backdropCanvasSidebar;
     case "surface0":
       return styles.backdropSurface0;
     case "surface1":
@@ -76,10 +80,10 @@ function getBackdropStyle(backdrop: SurfaceBackdrop | null | undefined) {
   }
 }
 
-// The rotating quarter's geometry, deliberately plain React Native rather than Unistyles: on
-// native this style lands on an `Animated.View` the native animation driver writes to, and a
-// theme-tracked style on the same node gives it two writers. See docs/unistyles.md. The colour it
-// needs lives on `styles.arc`, one level in, on a view nothing animates.
+// The rotating quarter's geometry on native, deliberately plain React Native rather than Unistyles:
+// this style lands on an `Animated.View` the native animation driver writes to, and a theme-tracked
+// style on the same node gives it two writers. See docs/unistyles.md. The colour it needs lives on
+// `styles.arc`, one level in, on a view nothing animates.
 export const rotatorStyles = RNStyleSheet.create({
   rotator: {
     position: "absolute",
@@ -105,6 +109,8 @@ export const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       justifyContent: "center",
     },
+    backdropCanvas: { backgroundColor: theme.colors.canvas },
+    backdropCanvasSidebar: { backgroundColor: theme.colors.canvasSidebar },
     backdropSurface0: { backgroundColor: theme.colors.surface0 },
     backdropSurface1: { backgroundColor: theme.colors.surface1 },
     backdropSurfaceHover: { backgroundColor: theme.colors.surfaceHover },
@@ -123,8 +129,9 @@ export const styles = StyleSheet.create((theme) => {
       opacity: STATUS_RING_TRACK_OPACITY,
     },
 
-    // The moving quarter. Three sides transparent leaves the top border alone, which on a fully
-    // rounded box is a 90° arc — the edge that makes the rotation legible against the track.
+    // The moving quarter on native; web draws the same quarter as a path. Three sides transparent
+    // leaves the top border alone, which on a fully rounded box is a 90° arc — the edge that makes
+    // the rotation legible against the track.
     arc: {
       ...circle,
       borderColor: "transparent",

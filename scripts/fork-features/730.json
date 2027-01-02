@@ -1,0 +1,5 @@
+{
+  "pr": 730,
+  "title": "perf(server): an idle daemon stops watching itself 120 times a second",
+  "tests": ["packages/server/src/server/stop-recorder.test.ts"]
+}

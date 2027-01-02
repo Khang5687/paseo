@@ -43,6 +43,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   private loading: Promise<void> | null = null;
   private mutationQueue: Promise<void> = Promise.resolve();
   private mutationsBlockedUntilRestart = false;
+  private readonly database: DaemonDatabase;
   private readonly mutationListeners = new Set<
     (mutation: WorkspaceMutation) => void | Promise<void>
   >();
@@ -56,6 +57,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
 
   /** `paseoHome` locates the JSON files imported on the first start with `paseo.db`. */
   constructor(options: { database: DaemonDatabase; paseoHome: string; logger: Logger }) {
+    this.database = options.database;
     this.table = new WorkspaceRegistryTable(options.database);
     this.legacyFiles = workspaceRegistryFiles(options.paseoHome);
     this.logger = options.logger.child({ module: "workspace-registry", component: "workspaces" });
@@ -95,6 +97,11 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
     return this.table.readArchived(query);
   }
 
+  async listProjectIds(workspaceIds: readonly string[]): Promise<Map<string, string | null>> {
+    await this.initialize();
+    return this.table.readProjectIds(workspaceIds);
+  }
+
   async listUntrusted(): Promise<PersistedWorkspaceRecord[]> {
     await this.initialize();
     return this.table.readUntrusted();
@@ -131,6 +138,21 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   async get(workspaceId: string): Promise<PersistedWorkspaceRecord | null> {
     await this.initialize();
     return this.read(workspaceId);
+  }
+
+  async getMany(workspaceIds: readonly string[]): Promise<Map<string, PersistedWorkspaceRecord>> {
+    await this.initialize();
+    const active = this.requireActive();
+    const records = new Map<string, PersistedWorkspaceRecord>();
+    const unread: string[] = [];
+    for (const workspaceId of workspaceIds) {
+      const record = active.get(workspaceId);
+      if (record) records.set(workspaceId, record);
+      else unread.push(workspaceId);
+    }
+    if (unread.length === 0) return records;
+    for (const record of this.table.getMany(unread)) records.set(record.workspaceId, record);
+    return records;
   }
 
   peekSync(workspaceId: string): PersistedWorkspaceRecord | null | undefined {
@@ -487,6 +509,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   // The database is authoritative from the import on, so a failure here only delays the cleanup.
   private async retireLegacyFiles(imported: LegacyImport): Promise<void> {
     try {
+      if (imported.legacyFiles !== "retired") this.database.flush();
       await retireLegacyWorkspaceRegistry(this.legacyFiles, imported.legacyFiles);
       if (imported.legacyFiles === "retired") return;
       this.table.markLegacyImport({ ...imported, legacyFiles: "retired" });

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { recordTap } from "@/usage-store/taps";
 
 export interface ArchiveAgentInput {
   serverId: string;
@@ -81,6 +82,7 @@ export async function archiveAgent(input: ArchiveAgentInput): Promise<void> {
   if (!serverId || !agentId) {
     return;
   }
+  recordTap("archive_chat");
   const runtime = getHostRuntimeStore();
   let capturedError: unknown = null;
   let hasError = false;

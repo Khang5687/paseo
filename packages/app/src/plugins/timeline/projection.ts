@@ -3,13 +3,14 @@ import type {
   ToolCallTimelineItem,
   UploadedImage,
 } from "@getpaseo/protocol/agent-types";
-import type {
-  AgentToolCallData,
-  PluginTimelineStreamItem,
-  ProviderSwitchItem,
-  StreamItem,
-  UserMessageImageAttachment,
-  UserMessageItem,
+import {
+  type AgentToolCallData,
+  type PluginTimelineStreamItem,
+  pickCompactionResult,
+  type ProviderSwitchItem,
+  type StreamItem,
+  type UserMessageImageAttachment,
+  type UserMessageItem,
 } from "@/types/stream";
 import { cloneAndFreeze } from "../freeze";
 import type { TimelineItemTransform } from "./model";
@@ -102,12 +103,7 @@ function sourceTimelineItem(item: StreamItem): AgentTimelineItem | null {
         ? { type: "error", message: item.message }
         : { type: "notification", level: item.level, message: item.message };
     case "compaction":
-      return {
-        type: "compaction",
-        status: item.status,
-        ...(item.trigger ? { trigger: item.trigger } : {}),
-        ...(item.preTokens !== undefined ? { preTokens: item.preTokens } : {}),
-      };
+      return { type: "compaction", status: item.status, ...pickCompactionResult(item) };
     case "provider_switch":
       return sourceProviderSwitchTimelineItem(item);
     case "plugin":

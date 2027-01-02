@@ -1,0 +1,5 @@
+{
+  "pr": 812,
+  "title": "fix(cli): paseo run says when --cwd is not used",
+  "tests": ["packages/cli/src/commands/agent/run.test.ts"]
+}

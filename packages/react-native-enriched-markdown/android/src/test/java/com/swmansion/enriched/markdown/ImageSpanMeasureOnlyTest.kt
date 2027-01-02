@@ -46,7 +46,10 @@ class ImageSpanMeasureOnlyTest {
     return file
   }
 
-  private fun imageStyleConfig(heightDp: Double = 320.0): StyleConfig {
+  private fun imageStyleConfig(
+    heightDp: Double = 320.0,
+    maxHeightDp: Double = 0.0,
+  ): StyleConfig {
     val context = RuntimeEnvironment.getApplication()
     DisplayMetricsHolder.initDisplayMetricsIfNotInitialized(context)
     val style = JavaOnlyMap()
@@ -56,7 +59,7 @@ class ImageSpanMeasureOnlyTest {
         "height",
         heightDp,
         "maxHeight",
-        0.0,
+        maxHeightDp,
         "aspectRatio",
         0.0,
         "borderRadius",
@@ -96,6 +99,27 @@ class ImageSpanMeasureOnlyTest {
     val fm = Paint.FontMetricsInt()
     span.chooseHeight(SpannableString("\uFFFC"), 0, 1, 0, 0, fm)
     assertEquals(style.imageStyle.height.toInt(), fm.descent - fm.ascent)
+  }
+
+  @Test
+  fun localPictureHasItsRealHeightBeforeItsPixelsLoad() {
+    val context = RuntimeEnvironment.getApplication()
+    val file = writeTempPng("fitted-before-load.png", 160, 90)
+    val style = imageStyleConfig(heightDp = 320.0, maxHeightDp = 320.0)
+    val span =
+      ImageSpan(
+        context = context,
+        imageUrl = "file://${file.absolutePath}",
+        styleConfig = style,
+        isInline = false,
+        altText = "Scene",
+      )
+
+    // The loader answers on the main looper, which has not run yet.
+    span.prepareForMeasurement(SpannableString("\uFFFC"), 320)
+    val fm = Paint.FontMetricsInt()
+    span.chooseHeight(SpannableString("\uFFFC"), 0, 1, 0, 0, fm)
+    assertEquals(180, fm.descent - fm.ascent)
   }
 
   @Test

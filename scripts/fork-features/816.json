@@ -1,0 +1,12 @@
+{
+  "pr": 816,
+  "title": "feat(server): voice word files for speech-to-text and cleanup",
+  "tests": [
+    "packages/server/src/server/dictation/dictation-stream-manager.test.ts",
+    "packages/server/src/server/session/voice/voice-cleanup.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/realtime-stt.test.ts",
+    "packages/server/src/server/speech/voice-term-candidates.test.ts",
+    "packages/server/src/server/speech/voice-terms.test.ts"
+  ]
+}

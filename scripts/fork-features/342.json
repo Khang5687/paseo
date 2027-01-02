@@ -1,0 +1,12 @@
+{
+  "pr": 342,
+  "title": "feat(voice): dictation speech-to-text can follow voice mode",
+  "tests": [
+    "packages/server/src/server/speech/speech-config-resolver.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts",
+    "packages/server/src/server/speech/speech-runtime.test.ts",
+    "packages/server/src/server/daemon-config-store.test.ts",
+    "packages/app/src/screens/settings/voice/voice-settings.test.ts",
+    "packages/app/src/screens/settings/voice/speech-provider-form.test.ts"
+  ]
+}

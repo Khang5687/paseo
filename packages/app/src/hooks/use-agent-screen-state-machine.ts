@@ -51,6 +51,8 @@ export interface AgentScreenMachineInput {
   visibilityCatchUpError: string | null;
   continuity: AgentScreenContinuity;
   hasHydratedHistoryBefore: boolean;
+  /** Every row on screen is a message of his that the host has not confirmed. */
+  hasOnlyUnsentRows: boolean;
 }
 
 export type AgentScreenContinuity =
@@ -99,6 +101,7 @@ export type AgentScreenViewState =
       /**
        * There is history to show, or the host said there is none. Until then the pane has nothing
        * to put in the chat list. Stays true for the visit, so a chat on screen never goes away.
+       * His own unsent messages count only while they are there: he can take them back.
        */
       hasHistory: boolean;
       isArchiving: boolean;
@@ -233,7 +236,9 @@ export function deriveAgentScreenViewState({
     hadInitialSyncFailure: memory.hadInitialSyncFailure,
     // A chat being created shows the prompt that created it.
     hasHistory:
-      memory.hasHistory || input.hasHydratedHistoryBefore || hasOptimisticCreateContinuity(input),
+      memory.hasHistory ||
+      (input.hasHydratedHistoryBefore && !input.hasOnlyUnsentRows) ||
+      hasOptimisticCreateContinuity(input),
   };
 
   updateInitialSyncFailureMemory({ input, nextMemory });
@@ -313,7 +318,7 @@ export function deriveAgentScreenViewState({
       agent: displayAgent,
       source,
       sync,
-      hasHistory: nextMemory.hasHistory,
+      hasHistory: nextMemory.hasHistory || input.hasHydratedHistoryBefore,
       isArchiving: input.isArchivingCurrentAgent,
     },
     memory: nextMemory,

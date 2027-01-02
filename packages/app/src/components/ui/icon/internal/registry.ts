@@ -3,17 +3,22 @@ import Archive from "lucide-react-native/icons/archive";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Blocks from "lucide-react-native/icons/blocks";
 import CalendarClock from "lucide-react-native/icons/calendar-clock";
+import ChartColumn from "lucide-react-native/icons/chart-column";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import CircleGauge from "lucide-react-native/icons/circle-gauge";
 import CircleHelp from "lucide-react-native/icons/circle-question-mark";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
+import HardDriveDownload from "lucide-react-native/icons/hard-drive-download";
+import Joystick from "lucide-react-native/icons/joystick";
 import ListFilter from "lucide-react-native/icons/list-filter";
 import Menu from "lucide-react-native/icons/menu";
+import NotebookPen from "lucide-react-native/icons/notebook-pen";
 import Plus from "lucide-react-native/icons/plus";
 import Search from "lucide-react-native/icons/search";
 import Server from "lucide-react-native/icons/server";
 import Settings from "lucide-react-native/icons/settings";
+import Wallet from "lucide-react-native/icons/wallet";
 import X from "lucide-react-native/icons/x";
 import type { ComponentType } from "react";
 import {
@@ -53,6 +58,12 @@ export const ICONS = {
   usage: { lucide: CircleGauge, sfSymbol: "gauge.with.needle", minIosVersion: 17 },
   "chevron-up": { lucide: ChevronUp, sfSymbol: "chevron.up" },
   tabs: { lucide: RoundedTabFrameIcon, sfSymbol: "square" },
+  // Fork: these draw Lucide on iOS too.
+  notes: { lucide: NotebookPen },
+  spend: { lucide: Wallet },
+  "agent-usage": { lucide: ChartColumn },
+  saved: { lucide: HardDriveDownload },
+  board: { lucide: Joystick },
 } as const satisfies Record<string, IconSpec>;
 
 export type IconName = keyof typeof ICONS;

@@ -1,0 +1,6 @@
+{
+  "pr": 419,
+  "title": "The control board's memory grows far slower while it stays open",
+  "tests": ["packages/app/src/control-board/ticks.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

@@ -1,6 +1,7 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  createProviderSubagentsForParentSelector,
   createSubagentsForParentSelector,
   selectProviderSubagentsForParent,
   selectSubagentsForParent,
@@ -8,7 +9,7 @@ import {
 import { createWorkspaceAgentVisibilitySelector } from "@/workspace-tabs/agent-visibility";
 import { getProviderSubagentDescriptor } from "./provider-index";
 import { providerSubagentKey, useProviderSubagentStore } from "./provider-store";
-import { useSessionStore, type Agent } from "@/stores/session-store";
+import { useSessionStore, useSessionStreamStore, type Agent } from "@/stores/session-store";
 import { countFieldReads } from "@/test/count-field-reads";
 import { IterationCountingMap } from "@/test/iteration-counting-map";
 
@@ -600,6 +601,24 @@ describe("selectSubagentsForParent", () => {
   });
 });
 
+describe("createProviderSubagentsForParentSelector", () => {
+  it("keeps its rows through another subagent's output, and drops an archived one", () => {
+    const store = useProviderSubagentStore.getState();
+    const params = { serverId: SERVER_ID, parentAgentId: "parent-a" };
+    const select = createProviderSubagentsForParentSelector(params, true, true);
+    const read = () => select(useProviderSubagentStore.getState());
+    store.replaceList(SERVER_ID, "parent-a", [PROVIDER_CHILD]);
+    const rows = read();
+    expect(rows.map((row) => row.id)).toEqual(["provider-child"]);
+
+    useProviderSubagentStore.setState({ timelines: new Map() });
+    expect(read()).toBe(rows);
+
+    store.markPendingArchive(SERVER_ID, "parent-a", ["provider-child"]);
+    expect(read()).toEqual([]);
+  });
+});
+
 describe("createSubagentsForParentSelector", () => {
   const params = { serverId: SERVER_ID, parentAgentId: "parent" };
 
@@ -721,7 +740,7 @@ describe("createSubagentsForParentSelector", () => {
     select(useSessionStore.getState());
     const reads = countFieldReads(agents.values());
     const before = agents.iterations;
-    const unsubscribe = useSessionStore.subscribe(select);
+    const unsubscribe = useSessionStreamStore.subscribe(select);
     try {
       for (let tick = 0; tick < 100; tick++) {
         useSessionStore.getState().setAgentStreamState(SERVER_ID, "agent-0", {

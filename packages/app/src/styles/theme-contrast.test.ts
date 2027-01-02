@@ -240,6 +240,15 @@ describe.each(themes)("$name", ({ theme }) => {
     },
   );
 
+  it.each(["surface0", "surface1", "surface2"] as const)(
+    "outlines an empty control at 3:1 on %s",
+    (surface) => {
+      const background = paintedOver(colors.surface0, colors[surface]);
+      const outline = paintedOver(background, colors.borderControl);
+      expect(contrastRatio(background, outline)).toBeGreaterThanOrEqual(3);
+    },
+  );
+
   it("keeps the selected row's title readable", () => {
     const onSidebar = contrastRatio(colors.foreground, colors.surfaceSidebar);
     const onSelected = contrastRatio(colors.foreground, colors.surfaceSidebarSelected);
@@ -249,6 +258,10 @@ describe.each(themes)("$name", ({ theme }) => {
     const onPageSelected = contrastRatio(colors.foreground, colors.surfaceSelected);
     expect(onPageSelected).toBeGreaterThanOrEqual(SELECTED_TEXT_FLOOR);
     expect(onPageSelected).toBeGreaterThanOrEqual(onPage * SELECTED_TEXT_KEEPS);
+  });
+
+  it("keeps the [Image #1] chip in a sent message readable", () => {
+    expect(contrastRatio(colors.statusSuccess, colors.surface1)).toBeGreaterThanOrEqual(4.5);
   });
 
   it("keeps the neutral fill apart from the page and readable under text", () => {
@@ -371,6 +384,22 @@ describe("a plugin theme with body text between 3:1 and 3.8:1", () => {
 });
 
 describe("built-in themes", () => {
+  const PLACES = ["surface0", "surface1", "surfaceSidebar"] as const;
+
+  it.each(themes.filter(({ name }) => !name.startsWith("plugin ")))(
+    "$name: rule: a warning, an error and a small grey word can be read",
+    ({ theme: { colors } }) => {
+      for (const place of PLACES) {
+        for (const words of [colors.statusDanger, colors.statusWarning]) {
+          expect(contrastRatio(colors[place], words)).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(contrastRatio(colors[place], colors.foregroundExtraMuted)).toBeGreaterThanOrEqual(
+          TERTIARY_TEXT_FLOOR,
+        );
+      }
+    },
+  );
+
   it.each(themes.filter(({ name }) => !name.startsWith("plugin ")))(
     "$name keeps a control hover visible on the workspace surface",
     ({ theme }) => {

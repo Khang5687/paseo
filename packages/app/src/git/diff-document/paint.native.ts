@@ -7,6 +7,7 @@ import {
   type SkCanvas,
   type SkPaint,
   type SkPicture,
+  type SkPictureRecorder,
 } from "@shopify/react-native-skia";
 import {
   DIFF_FILE_HEADER_CONTENT_HEIGHT,
@@ -84,6 +85,13 @@ export function createNativePaints(palette: DiffPalette): NativePaints {
   };
 }
 
+/** Skia counts every recorder as 1 MB until the engine cleans up, so a used one is given back. */
+function finishPicture(recorder: SkPictureRecorder): SkPicture {
+  const picture = recorder.finishRecordingAsPicture();
+  recorder.dispose();
+  return picture;
+}
+
 export function recordNativeHeaderPicture(input: {
   file: DiffFileSection;
   viewportWidth: number;
@@ -143,7 +151,7 @@ export function recordNativeHeaderPicture(input: {
     );
   }
   canvas.restore();
-  const picture = recorder.finishRecordingAsPicture();
+  const picture = finishPicture(recorder);
   additionsText.paragraph.dispose();
   deletionsText.paragraph.dispose();
   fitted.name.paragraph.dispose();
@@ -301,7 +309,7 @@ export function recordNativeSlabPictures(input: {
       layer: "content",
       contentCell,
     });
-    return recorder.finishRecordingAsPicture();
+    return finishPicture(recorder);
   };
   const gutterRecorder = Skia.PictureRecorder();
   const gutterCanvas = gutterRecorder.beginRecording(
@@ -316,8 +324,8 @@ export function recordNativeSlabPictures(input: {
     paints: input.paints,
   });
   return {
-    fixed: fixedRecorder.finishRecordingAsPicture(),
-    gutter: gutterRecorder.finishRecordingAsPicture(),
+    fixed: finishPicture(fixedRecorder),
+    gutter: finishPicture(gutterRecorder),
     content: {
       unified: recordContent("unified"),
       left: recordContent("left"),

@@ -1,0 +1,5 @@
+{
+  "pr": 790,
+  "title": "perf(app): draw a tool label's highlight only while it crosses the text",
+  "tests": ["packages/app/src/components/label-shimmer/sweep.test.ts"]
+}

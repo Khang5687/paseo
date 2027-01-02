@@ -1,0 +1,14 @@
+{
+  "pr": 320,
+  "title": "fix: fast ephemeral Claude close, FormTextInput layout on web, tree toggle aria-pressed",
+  "tests": [
+    "packages/server/src/server/agent/providers/claude/agent.test.ts",
+    "packages/app/src/components/tree-rail-toggle.browser.test.tsx",
+    "packages/app/src/components/ui/form-field.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/offline-files-settings.spec.ts",
+    "packages/app/e2e/browser/code-run.spec.ts",
+    "packages/app/e2e/browser/metadata-generation-settings.spec.ts"
+  ]
+}

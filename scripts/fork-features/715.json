@@ -1,0 +1,9 @@
+{
+  "pr": 715,
+  "title": "perf(app): report presence when it changes, not on a timer",
+  "tests": [
+    "packages/app/src/desktop/electron/idle.test.ts",
+    "packages/app/src/hooks/client-activity-tracker.test.ts",
+    "packages/app/src/hooks/use-client-activity.test.tsx"
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "pr": 484,
+  "title": "fix(scripts): a spare worktree that installed itself can be built again",
+  "tests": ["scripts/fork-worktree.test.mjs"]
+}

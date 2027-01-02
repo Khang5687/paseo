@@ -10,6 +10,9 @@ export const APP_SCHEME = "paseo";
  * Enabling `codeCache: true` (which requires `standard: true` in Electron) lets
  * Chromium persist compiled V8 bytecode under `<userData>/Code Cache/js`
  * instead of re-parsing the full renderer bundle on every launch.
+ *
+ * `allowServiceWorkers` is for `paseo-media-worker.js`, through which `<video>` and `<audio>` play
+ * a file from a host while it arrives.
  */
 export const APP_PRIVILEGED_SCHEME: CustomScheme = {
   scheme: APP_SCHEME,
@@ -18,6 +21,7 @@ export const APP_PRIVILEGED_SCHEME: CustomScheme = {
     secure: true,
     supportFetchAPI: true,
     codeCache: true,
+    allowServiceWorkers: true,
   },
 };
 

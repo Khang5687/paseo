@@ -6,6 +6,8 @@ import {
   type PluginFileWriteOptions,
 } from "@getpaseo/plugin/client";
 import type { FileVersion, FileWriteResult } from "@getpaseo/protocol/messages";
+import type { CopyPieces } from "@/media-stream/copy-pieces";
+import type { LinkPace } from "@/media-stream/link-pace";
 import { decodeUtf8 } from "@/utils/decode-utf8";
 
 export interface FileTarget {
@@ -50,10 +52,56 @@ export interface FileSession {
     expectedModifiedAt: string;
     expectedRevision?: string;
   }): Promise<FileWriteResult>;
+  /** Makes an empty file where there is none. */
+  create(target: FileTarget): Promise<void>;
   createUrl(input: { target: FileTarget; bytes: Uint8Array; mimeType: string }): Promise<{
     url: string;
     release(): void;
   }>;
+  /**
+   * A URL that plays while the file is still on its way, for video and audio. Null when this host
+   * or this device cannot; the caller then reads the whole file.
+   */
+  openStream?(
+    target: FileTarget,
+    stat: FileStat,
+    keepWhole?: KeepWholeFile,
+  ): Promise<FileStreamUrl | null>;
+  /** Bits per second the link to the host carries, null while unknown. */
+  linkSpeed?(): number | null;
+  /** Null when the host has no small copy of this file to offer. */
+  findSmallCopy?(target: FileTarget, stat: FileStat): Promise<SmallCopy | null>;
+}
+
+/** Gets a streamed file of at most `maxBytes` once all of it has arrived. */
+export interface KeepWholeFile {
+  maxBytes: number;
+  keep(bytes: Uint8Array): void;
+}
+
+export interface FileStreamUrl {
+  url: string;
+  /** In browsers a small copy has these instead of an address that the player can read. */
+  pieces?: CopyPieces;
+  release(): void;
+}
+
+/** A video the host makes smaller while it plays, for a link too slow for the original. */
+export interface SmallCopy {
+  /** Bits per second the original needs. */
+  originalSpeed: number;
+  /** What the link to this host carries. */
+  pace: Pick<LinkPace, "speed" | "subscribe">;
+  /** `onRefused` runs when the host stops making pieces, so the original has to do. */
+  open(onRefused: () => void): Promise<FileStreamUrl>;
+}
+
+/** Ways to play the file's current version while it is still on its way. */
+export interface FileMedia {
+  linkSpeed(): number | null;
+  /** The caller releases the stream. */
+  openStream(): Promise<FileStreamUrl | null>;
+  findSmallCopy(): Promise<SmallCopy | null>;
 }
 
 export type FileHandleSnapshot =
@@ -203,6 +251,19 @@ export class FileHandle {
       this.releaseHold = null;
       this.held = null;
     };
+  };
+
+  readonly media: FileMedia = {
+    linkSpeed: () => this.session.linkSpeed?.() ?? null,
+    openStream: async () => {
+      this.assertOpen();
+      if (!this.stat) return null;
+      return (await this.session.openStream?.(this.target, this.stat)) ?? null;
+    },
+    findSmallCopy: async () => {
+      if (this.disposed || !this.stat) return null;
+      return (await this.session.findSmallCopy?.(this.target, this.stat)) ?? null;
+    },
   };
 
   dispose(): void {
@@ -358,6 +419,12 @@ export class FileHandle {
         const disk = result.version;
         if (force && attempt === 0 && disk.status === "ready") {
           expected = disk;
+          continue;
+        }
+        if (force && attempt === 0 && disk.status === "missing") {
+          await this.session.create(this.target);
+          expected = await this.session.read(this.target);
+          this.deleted = false;
           continue;
         }
         if (disk.status === "missing") throw new PluginFileDeletedError();

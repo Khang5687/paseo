@@ -1,0 +1,5 @@
+{
+  "pr": 732,
+  "title": "fix(app): a queued message stands first in the row above the message box",
+  "tests": ["packages/app/src/panels/agent-tracks-order.browser.test.tsx"]
+}

@@ -118,7 +118,7 @@ export async function verifyNullChatFooterKeepsEmptyMessage(page: Page): Promise
     await waitForSidebarHydration(page);
     await openArchivedAgent(page, { agentId: agent.agentId });
     await expect(page.getByRole("button", { name: "Unarchive", exact: true })).toBeVisible();
-    const emptyMessage = page.getByText("Start chatting with this agent...", { exact: true });
+    const emptyMessage = page.getByText("This chat has no saved messages.", { exact: true });
     await expect(emptyMessage).toBeVisible();
 
     const footerMounted = page.waitForEvent("console", {

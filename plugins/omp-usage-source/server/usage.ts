@@ -591,6 +591,8 @@ function mapPayload(
     const uniqueSeed =
       seen === 0 ? baseSeed : `${baseSeed}#${item.parts.credentialId ?? String(seen)}`;
 
+    // The `<provider>.` prefix is a contract: other sources name it in `replaces` to hide the cards
+    // of one OMP provider, such as "anthropic.".
     const key = `${providerSlug(item.parts.provider)}.${hashAccountKey(uniqueSeed).slice(0, 32)}`;
     const emailKey = item.parts.email
       ? `${item.parts.provider}\0${item.parts.email.toLowerCase()}`

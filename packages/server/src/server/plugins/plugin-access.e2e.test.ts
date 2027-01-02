@@ -306,6 +306,13 @@ export default function contribute(server: PluginServerContext) {
   });
   const url = `ws://127.0.0.1:${daemon.port}/ws`;
   const owner = makeDeviceClient({ url, version });
+  // An app from before service accounts, on the same device.
+  const olderApp = new DaemonClient({
+    url,
+    appVersion: "0.22.1",
+    clientId: "clid_older_app_access_e2e",
+    capabilities: { [CLIENT_CAPS.accessServiceAccounts]: false },
+  });
   let collaborator: DaemonClient | null = null;
   let badInviteClient: DaemonClient | null = null;
   let badPasswordClient: DaemonClient | null = null;
@@ -314,6 +321,15 @@ export default function contribute(server: PluginServerContext) {
     await owner.connect();
     await owner.patchDaemonConfig({ pluginsEnabled: true });
     await owner.installDirectoryPlugin(pluginDirectory);
+
+    // An older app would show the plugin as a person it can revoke, so it is not told about it.
+    await olderApp.connect();
+    expect((await owner.listAccessAccounts()).accounts).toContainEqual(
+      expect.objectContaining({ id: "plugin:access-guard", service: true }),
+    );
+    expect((await olderApp.listAccessAccounts()).accounts).toEqual([
+      expect.objectContaining({ id: "owner" }),
+    ]);
 
     // 1. Trigger policy change + invitation creation + failed invite redemption audit hooks
     await owner.setAccessPolicy({ mode: "protected" });
@@ -597,6 +613,7 @@ export default function contribute(server: PluginServerContext) {
     await owner.revokeAccessAccount("plugin:access-guard");
     await expect(owner.reloadPlugin("access-guard")).rejects.toThrow(/revoked/i);
   } finally {
+    await olderApp.close().catch(() => undefined);
     await badPasswordClient?.close().catch(() => undefined);
     await badInviteClient?.close().catch(() => undefined);
     await collaborator?.close().catch(() => undefined);

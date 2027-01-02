@@ -9,6 +9,15 @@ Use `notification-open` for OS notification taps (module-scope router, process-l
 - **Foreground pushes:** remain in Notification Center without a banner or sound to handle stale presence.
 - **Native presence gap:** touches inside a native `Modal` open a separate window and do not reach the root `GestureHandlerRootView`.
 
+## Who Gets an Alert
+
+`agent-attention-policy.ts` picks one way for each alert: nothing when the user looks at the chat, else the client he touched last, else a push. Two things to know before changing it:
+
+- **A phone cannot show an alert that comes over its connection.** `sendOsNotification` does nothing on native. While the app is open that is wanted: he sees the chat in its lists. Once the app is away the phone is no recipient, also when its connection is still up (10 s after he left, longer while photos send, up to 45 s when the system froze the app).
+- **The daemon hears late that he left.** When an open phone is the reason not to push, `UnconfirmedAlerts` keeps the alert until the phone's next word. The app is away, the connection is gone, or the daemon stops: the push goes out then, unless he has read or answered exactly that alert.
+- **A computer that answers is not a computer someone sees.** With its lid closed a Mac wakes for a moment about every 20 minutes, and its apps answer the daemon then. So 2 s after an alert went to a desktop app, `ScreenChecks` asks that app once whether the screen is locked. Locked, or no answer within 5 s: push. The app asks macOS itself (`ioreg`), because Electron's lock events and `getSystemIdleState` can be late there. Nothing polls, and no lock state is kept. A browser cannot tell and is not asked.
+- **A phone has one state, however many connections.** After a change of network the old connection lingers for up to 45 s. Each heartbeat of the phone replaces what its other connections said.
+
 ## QA Payload Shapes
 
 - **iOS simulator:** push data must live under `userInfo.body`:
@@ -21,3 +30,93 @@ Use `notification-open` for OS notification taps (module-scope router, process-l
 - `data` (the open target) is retained only in-process for the 128 most recent notifications; older or cross-run taps open nothing. Unbundled macOS AppleScript notifications report no taps.
 - No notification id is passed, so every send creates a separate notification.
 - Plugin notifications are excluded on GPUI (`session-context` subscribes only when `!isNative`).
+
+## In the fork
+
+### Notes
+
+Note payloads add `noteId` to an agent or terminal payload (built by `noteNotificationData`). The router resolves the note from the notes store, else fetches it from its host (`findNote`), and opens it with `openNote`. A missing note or unreachable host falls back to the agent or terminal fields. Fired notes reach web and desktop on a separate `notes.fired` event feed, subscribed only on hosts advertising `features.notes`; older hosts reject the unknown event name. The daemon marks one recipient with `shouldNotify`.
+
+A phone schedules its own time-note reminder, on the push Android channel and
+with the push payload shape, identified by `localReminderId`. Creating the note
+records `localReminder: {deviceId, at}`; while that claim matches `wait.at` the
+daemon resolves the note without pushing, so the owner gets one alert.
+`NoteRemindersHost` reschedules or cancels reminders from note snapshots while
+the app is in the foreground; a note missing from an online snapshot is
+cancelled. Web has no local reminders.
+
+### Files sent to a device
+
+Files sent from another device ("Send to…", or the `send_file_to_device` agent
+tool) add `sentFilePath` to the payload. The tap keeps the file in Saved
+through `addSavedFile` (the notification carries a path, never bytes), with
+the download bar while it copies, then shows the "<file> saved" note with Open
+and, for an APK on Android, Install ([downloads.md](downloads.md#the-download-bar)).
+It does not leave the screen the owner is on. A host that is not connected after
+10 seconds, or a file over the offline size limit, shows a toast and saves
+nothing. `sentFilePath` wins over every other field. The daemon keeps its own device list
+(`file-devices.json`, built from `files.devices.register.request`) apart from
+the push token store: that store drops a token after 48 hours without
+activity, and a file sent to a phone that has not been opened for days must
+still arrive. An app registers under its `installId`, the id it keeps in its own
+storage, not under the client id of the connection: a connection
+[routed through another host](connected-hosts.md#ownership-and-authority) gets a
+new client id for every origin session, and each one used to add another "Mac app".
+Entries that share a name and kind count as one device when an agent picks by
+name: the connected one, else the last seen. Phones get a push; web and desktop apps get a `files.sent` event
+on their open connection and raise the OS notification themselves, so they
+receive nothing while closed. A phone with its app open also gets `files.sent`
+and shows an in-app toast, because a foreground push shows no banner.
+
+To check "Send to…" without a phone, run a dev daemon in a scratch `PASEO_HOME` and the web app at 390×844. Connect a second client (`DaemonClient`, `registerFileDevice({ name, kind: "desktop" })`, `observeEvents(["files.sent"], { notifications: true })`) as the target. Right-click a file in Files, pick Send to…, pick that device: the app toasts "Sent to …" and the client logs `files.sent`. Dispatch `paseo:web-notification-click` on `window` with `{ serverId, sentFilePath }` as `detail.data` to play the tap: the "<file> saved" note shows under the header, Open goes to `/saved/file`, and the file is in Saved. Never register a real push token on a dev daemon; sending to a phone calls Expo. `daemon-e2e/send-to-device.e2e.test.ts` covers the daemon side with a recording push sender.
+
+### Question alerts
+
+A finished reply that asks a `❓` question ([questions.md](questions.md#finding-questions)) is
+announced as one: "Sidebar chat asks: Strip icons", with the question's text as the body. The
+payload carries `question: true`, and the needs-input switch decides whether it alerts, not the
+finished switch. Only the reply that ends the turn is read. A question asked earlier in the turn
+is on Needs you but does not change the alert.
+
+To check it again: `npx vitest run src/server/websocket-server.notifications.test.ts -t "asks him"`
+from `packages/server`.
+
+### Agent error alerts
+
+An error alert names the chat and says why in a few words: "Wenan chat: ChatGPT
+usage limit, back at 18:00". The daemon builds it from the chat's title and the
+agent's `lastError` (`packages/protocol/src/agent-error-reason.ts`): usage limit
+and rate limit with the reset time when the error carries one (daemon-local
+clock), balance empty, login expired, no API key, no internet, safety refusal;
+anything else is the error's first line, cut short. Add a new kind there, with a
+case in its test, when an error keeps showing up as a raw first line.
+
+An error alerts (push and in-app banner) only on a chat the user wrote to in the
+last 24 hours (`isQuietAgentError`, `lastUserMessageAt`). Cleanup jobs and other
+agents wake old chats, and a spent usage limit there is not the user's problem.
+Messages from other agents, schedules and change-request updates are recorded as
+tool calls, not user messages, so they never count. A quiet error still raises
+attention, so the chat gets its red mark.
+
+To check it again: `npx vitest run src/agent-error-reason.test.ts
+src/agent-attention-notification.test.ts` from `packages/protocol`, and
+`npx vitest run src/server/websocket-server.notifications.test.ts -t "error
+notifications"` from `packages/server`.
+
+### An old tap on Android
+
+When Android has ended the app, a tap makes the Activity again with the intent that first made it,
+and brings its own after that as `onNewIntent`. The first intent can be an older tap, and Expo keeps
+only the first of the two: he taps one chat and gets another. So `modules/paseo-seen-taps` remembers
+the ids of the taps and takes an old one out of the intent before Expo reads it.
+
+### Spend warning
+
+The spend warning is the one push with action buttons: Open and Pause it under the `spend_warning`
+category, Open and Put on hold under `spend_warning_main`. The router pauses the chat, then opens
+it. See [spend.md](spend.md).
+
+### Ready before the tap
+
+On Android a notification that needs the owner can have its chat built before the
+tap: [ready-at-push.md](ready-at-push.md).

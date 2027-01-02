@@ -33,6 +33,8 @@ import com.swmansion.enriched.markdown.segments.TableContainerView
 import com.swmansion.enriched.markdown.spans.LinkSpan
 import com.swmansion.enriched.markdown.styles.StyleConfig
 import com.swmansion.enriched.markdown.utils.text.view.SelectionMenuConfig
+import com.swmansion.enriched.markdown.utils.text.view.TextPressHost
+import com.swmansion.enriched.markdown.utils.text.view.throughLineAt
 import com.swmansion.enriched.markdown.test.MarkdownRenderTestSupport.render
 import com.swmansion.enriched.markdown.test.TestAstFactory.paragraph
 import com.swmansion.enriched.markdown.test.TestAstFactory.taskListItem
@@ -582,6 +584,101 @@ class LongPressSelectionInterceptTest {
     view.onTouchEvent(motionEvent(downTime, MotionEvent.ACTION_CANCEL, x, y))
     assertFalse("Cancelled link touch must release parent intercept", parent.disallowIntercept)
   }
+
+  private class TextPressRecorder(
+    context: Context,
+  ) : FrameLayout(context),
+    TextPressHost {
+    override var textPressEnabled = true
+    val pressed = mutableListOf<String>()
+
+    override fun emitOnTextPress(
+      textView: TextView,
+      offset: Int,
+    ) {
+      pressed.add(textView.text.throughLineAt(offset))
+    }
+  }
+
+  private inner class PressableProse {
+    val recorder = TextPressRecorder(context)
+    val pressedUrls = mutableListOf<String>()
+    val view = EnrichedMarkdownInternalText(context)
+    val root: ViewGroup
+
+    init {
+      view.applyStyledText(linkSpannable("Example link\nSecond line\nThird line", 12) { url, _ -> pressedUrls.add(url) })
+      recorder.addView(view)
+      root = showInWindow(recorder)
+    }
+
+    val second get() = view.text.indexOf("Second") + 2
+  }
+
+  @Test
+  fun proseTapReportsTheTextThroughTheTappedLineOnce() =
+    with(PressableProse()) {
+      tapChar(root, view, second)
+      assertEquals(listOf("Example link\nSecond line"), recorder.pressed)
+      recorder.textPressEnabled = false
+      tapChar(root, view, second)
+      assertEquals("A host without the callback hears nothing", 1, recorder.pressed.size)
+    }
+
+  @Test
+  fun tapBesideAShortLineCountsAsTheLine() =
+    with(PressableProse()) {
+      val (_, y) = pointInRoot(root, view, second)
+      val beside = view.layout.getLineRight(1) + 40f
+      assertTrue("The view must be wider than the line", beside < view.width)
+      val downTime = SystemClock.uptimeMillis()
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_DOWN, beside, y))
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_UP, beside, y))
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+      assertEquals(listOf("Example link\nSecond line"), recorder.pressed)
+    }
+
+  @Test
+  fun linkTapAndLongPressAreNoTextPress() =
+    with(PressableProse()) {
+      tapChar(root, view, 2)
+      assertEquals(listOf("https://example.com"), pressedUrls)
+      longPressChar(root, view, second)
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+      assertTrue("Long press must still select", view.hasSelection())
+      assertEquals(emptyList<String>(), recorder.pressed)
+    }
+
+  @Test
+  fun tapThatClearsSelectionAndScrollAreNoTextPress() =
+    with(PressableProse()) {
+      Selection.setSelection(view.text as Spannable, 0, 7)
+      tapChar(root, view, second)
+      assertEquals(emptyList<String>(), recorder.pressed)
+
+      Selection.removeSelection(view.text as Spannable)
+      val (x, y) = pointInRoot(root, view, second)
+      val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+      val downTime = SystemClock.uptimeMillis()
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_DOWN, x, y))
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_MOVE, x, y + slop * 3f))
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_MOVE, x, y))
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_UP, x, y))
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+      assertEquals(emptyList<String>(), recorder.pressed)
+    }
+
+  @Test
+  fun secondTapTakesTheFirstOneBack() =
+    with(PressableProse()) {
+      val (x, y) = pointInRoot(root, view, second)
+      val downTime = SystemClock.uptimeMillis()
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_DOWN, x, y))
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_UP, x, y))
+      root.dispatchTouchEvent(motionEvent(downTime, MotionEvent.ACTION_DOWN, x, y))
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ViewConfiguration.getDoubleTapTimeout() + 50L))
+      assertEquals(emptyList<String>(), recorder.pressed)
+    }
 
   private fun <T : View> findFirstViewOfType(
     root: View,

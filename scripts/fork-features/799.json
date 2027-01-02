@@ -1,0 +1,14 @@
+{
+  "pr": 799,
+  "title": "feat(app): Send on questions follows the Send setting, hold does the other one",
+  "tests": [
+    "packages/app/src/needs-you/send-every-chat.test.ts",
+    "packages/app/src/questions/answer-sync.test.ts",
+    "packages/app/src/questions/answers-footer.browser.test.tsx",
+    "packages/app/src/questions/questions-track.browser.test.tsx",
+    "packages/app/src/questions/queued-answers.test.ts",
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/text-questions.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/open-questions-bar.spec.ts"]
+}

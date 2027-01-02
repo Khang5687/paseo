@@ -73,7 +73,7 @@ export async function selectFileView(page: Page, view: "Preview" | "Source"): Pr
     exact: true,
   });
   await option.click();
-  await expect(option).toHaveAttribute("aria-selected", "true");
+  await expect(option).toHaveAttribute("aria-pressed", "true");
 }
 
 export async function expectFileText(filePath: string, expected: string): Promise<void> {
@@ -105,7 +105,7 @@ export async function downloadFileFromExplorer(page: Page, fileName: string): Pr
 }
 
 export async function downloadFileFromPreview(page: Page): Promise<Download> {
-  await expect(page.getByText("Binary preview unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByText("Paseo can't show this kind of file", { exact: true })).toBeVisible();
   const button = page.getByRole("button", { name: "Download", exact: true });
   await expect(button).toBeVisible();
   const downloaded = page.waitForEvent("download");

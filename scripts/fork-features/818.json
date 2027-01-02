@@ -1,0 +1,8 @@
+{
+  "pr": 818,
+  "title": "perf(server): start fewer provider processes for model lists",
+  "tests": [
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/provider-snapshot-manager.background-refresh.test.ts"
+  ]
+}

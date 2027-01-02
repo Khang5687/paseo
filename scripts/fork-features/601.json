@@ -1,0 +1,5 @@
+{
+  "pr": 601,
+  "title": "fix(app): a chat the host no longer has does not come back from the saved ones",
+  "tests": ["packages/app/src/runtime/directory-sync/index.test.ts"]
+}

@@ -1,0 +1,11 @@
+{
+  "pr": 595,
+  "title": "test: rules about long inputs try long inputs",
+  "tests": [
+    "packages/app/src/agent-stream/chat-outline/model.test.ts",
+    "packages/app/src/provider-settings/internal/provider-models.browser.test.tsx",
+    "packages/app/src/screens/settings-screen.browser.test.tsx",
+    "packages/protocol/src/owner-todo-commands.test.ts",
+    "packages/protocol/src/search/find-text.test.ts"
+  ]
+}

@@ -29,14 +29,24 @@ export interface WideWorkspaceAccessoriesFitInput {
   readonly centerWidth: number;
   readonly topRightObstructionWidth: number;
   readonly leadingSlot: WideSidebarMenuToggleSlot;
+  /** Icons in a capsule of their own after the sidebar toggle. */
+  readonly leadingCapsuleIcons?: number;
   readonly actionsInVerticalBar: boolean;
   /** Worst-case inline width of workspace plugin header buttons from `@/plugins`. */
   readonly pluginButtonsMaxWidth?: number;
   readonly hasHostNotice?: boolean;
+  /** Icons the trailing capsule has besides the host notice, Explorer and ⋯. */
+  readonly extraTrailingIcons?: number;
   readonly hasOpenInEditor?: boolean;
 }
 
 const PLACEHOLDER_SLOT_WIDTH = resolveLayoutValue(HEADER_CONTROL_HEIGHT, { compactLayout: true });
+
+/** One horizontal capsule and the gap beside it. */
+function resolveCapsuleWidth(iconCount: number): number {
+  if (iconCount === 0) return 0;
+  return CAPSULE_END_ALLOWANCE + iconCount * FLOATING_CAPSULE_PITCH + FLOATING_GAP;
+}
 
 function resolveLeadingSlotWidth(slot: WideSidebarMenuToggleSlot): number {
   if (slot === "button") return FLOATING_CONTROL_SIZE + FLOATING_GAP;
@@ -62,14 +72,13 @@ export function shouldCollapseWideWorkspaceAccessories(
   const trailingInset =
     input.topRightObstructionWidth > 0 ? input.topRightObstructionWidth : FLOATING_RAIL;
   const usableRowWidth = input.centerWidth - FLOATING_RAIL - trailingInset;
-  const leadingWidth = resolveLeadingSlotWidth(input.leadingSlot);
+  const leadingWidth =
+    resolveLeadingSlotWidth(input.leadingSlot) +
+    resolveCapsuleWidth(input.leadingCapsuleIcons ?? 0);
 
-  let trailingCapsuleWidth = 0;
-  if (!input.actionsInVerticalBar) {
-    const iconCount = input.hasHostNotice ? 3 : 2;
-    trailingCapsuleWidth =
-      CAPSULE_END_ALLOWANCE + iconCount * FLOATING_CAPSULE_PITCH + FLOATING_GAP;
-  }
+  let barIconCount = 0;
+  if (!input.actionsInVerticalBar) barIconCount = input.hasHostNotice ? 3 : 2;
+  const trailingCapsuleWidth = resolveCapsuleWidth(barIconCount + (input.extraTrailingIcons ?? 0));
 
   const pluginButtonsWidth = input.pluginButtonsMaxWidth ?? 0;
   const actualAccessoriesWidth =

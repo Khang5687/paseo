@@ -15,6 +15,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   Platform,
+  Pressable,
   StyleSheet as NativeStyleSheet,
   Text,
   ToastAndroid,
@@ -86,6 +87,7 @@ export interface ToastState {
   durationMs: number | null;
   testID?: string;
   onDismiss?: (reason?: ToastDismissReason) => void;
+  onPress?: () => void;
 }
 
 /** Dismisses the toast it was returned for; a no-op once another toast replaced it. */
@@ -272,7 +274,7 @@ const foregroundIcon = (theme: Theme) => ({ color: theme.colors.foreground });
 const infoIcon = (theme: Theme) => ({ color: theme.colors.palette.blue[300] });
 const successIcon = (theme: Theme) => ({ color: theme.colors.primary });
 const warningIcon = (theme: Theme) => ({
-  color: theme.colors.palette.amber[500],
+  color: theme.colors.statusWarning,
 });
 const errorIcon = (theme: Theme) => ({ color: theme.colors.destructive });
 
@@ -698,7 +700,7 @@ function ToastCard({
   }
   const icon = toast.icon ?? defaultIcon;
 
-  return (
+  const card = (
     <View
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
@@ -721,6 +723,12 @@ function ToastCard({
         </View>
       )}
     </View>
+  );
+  if (!toast.onPress) return card;
+  return (
+    <Pressable accessibilityRole="button" onPress={toast.onPress}>
+      {card}
+    </Pressable>
   );
 }
 
@@ -783,7 +791,7 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.palette.blue[300],
   },
   toastWarning: {
-    borderColor: theme.colors.palette.amber[500],
+    borderColor: theme.colors.statusWarning,
   },
   toastError: {
     borderColor: theme.colors.destructive,

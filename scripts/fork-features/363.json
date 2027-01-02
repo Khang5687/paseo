@@ -1,0 +1,5 @@
+{
+  "pr": 363,
+  "title": "fix(app): cap the width of composer track pills",
+  "tests": ["packages/app/src/composer/tracks-panel.browser.test.tsx"]
+}

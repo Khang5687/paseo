@@ -1,25 +1,12 @@
-import {
-  BottomSheetBackdrop,
-  useBottomSheet,
-  useBottomSheetModal,
-  type BottomSheetBackdropProps,
-} from "@gorhom/bottom-sheet";
+import { BottomSheetBackdrop, useBottomSheet, useBottomSheetModal } from "@gorhom/bottom-sheet";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, StyleSheet, View } from "react-native";
-import type { SheetBackdropPress } from "./sheet-backdrop";
+import type { SheetBackdropPress, SheetBackdropProps } from "./sheet-backdrop";
 
-export type { SheetBackdropPress };
+export type { SheetBackdropPress, SheetBackdropProps };
 
-export function SheetBackdrop({
-  pressBehavior,
-  onPress,
-  ...props
-}: BottomSheetBackdropProps & {
-  opacity?: number;
-  pressBehavior: SheetBackdropPress;
-  onPress?: () => void;
-}) {
+export function SheetBackdrop({ pressBehavior, onPress, ...props }: SheetBackdropProps) {
   const { dismiss } = useBottomSheetModal();
   const { close } = useBottomSheet();
   const { t } = useTranslation();

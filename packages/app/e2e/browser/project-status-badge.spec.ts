@@ -22,7 +22,7 @@ test("a collapsed project surfaces its most urgent hidden workspace status", asy
     await expectCollapsedProjectStatus(page, project, "Working");
 
     await startNeedsInputWorkspace(project);
-    await expectCollapsedProjectStatus(page, project, "Needs input");
+    await expectCollapsedProjectStatus(page, project, "Needs you");
 
     await expandStatusProject(page, project);
     await expectProjectStatusHidden(page, project);

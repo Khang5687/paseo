@@ -467,8 +467,8 @@ export function useGitActions({
   // Handlers
   const handleCommit = useCallback(() => {
     void runCommit({ serverId, cwd })
-      .then(() => {
-        toastActionSuccess(t("workspace.git.actions.commit.success"));
+      .then((outcome) => {
+        if (outcome === "done") toastActionSuccess(t("workspace.git.actions.commit.success"));
         return;
       })
       .catch((err) => {

@@ -15,7 +15,7 @@ import {
   readRunningAnimations,
   recordIndicatorTurnovers,
   recordLoaderStepChanges,
-  recordRingAngles,
+  recordRingPositions,
   runningToolCall,
   statusRings,
   workingLoader,
@@ -25,9 +25,10 @@ import { setTabVisibility } from "../support/helpers/workspace-ui";
 
 /**
  * A running turn that is otherwise quiet shows three animated indicators: the six-dot loader, the
- * tool-call label shimmer and the status rings. None of them may cost main-thread work: the
- * browser's compositor carries them, so the page neither runs script, restyles nor repaints to
- * keep them moving.
+ * tool-call label shimmer and the status rings. With a second project the sidebar's project strip
+ * adds a fourth, the blinking dot of the project that is working. None of them may cost main-thread
+ * work: the browser's compositor carries them, so the page neither runs script, restyles nor
+ * repaints to keep them moving.
  *
  * The budgets sit between what the rest of the page does on its own and the cheapest way these
  * indicators have been measured getting it wrong. With nothing moving, the main thread still
@@ -52,14 +53,14 @@ const STATUS_RING_STEPS = 27;
 // Thirty ring positions a second, plus the few frames a second the rest of the page draws. A ring
 // that turns with the display draws sixty or more.
 const RING_ONLY_FRAMES_PER_SECOND_BUDGET = 36;
-// Thirty ring and shimmer positions a second, the loader's six, and the few frames a second the
-// rest of the page draws. A shimmer that moves with the display draws sixty or more, and one whose
-// steps fall between the ring's draws up to sixty.
+// Thirty ring positions a second with the shimmer's fifteen among them, the loader's six, and the
+// few frames a second the rest of the page draws. A shimmer that moves with the display draws sixty
+// or more, and one whose steps fall between the ring's draws up to forty-five.
 const RUNNING_TURN_FRAMES_PER_SECOND_BUDGET = 42;
-// A pass of the shimmer is a whole number of steps of 1000 / 30 ms; the mock's tool call label
+// A pass of the shimmer is a whole number of steps of 1000 / 15 ms; the mock's tool call label
 // gives a pass of about 1.4 s.
-const SHIMMER_MIN_STEPS = 30;
-const SHIMMER_MAX_STEPS = 69;
+const SHIMMER_MIN_STEPS = 15;
+const SHIMMER_MAX_STEPS = 35;
 
 // React renders these once when the indicator appears. Rendering again while the turn is quiet
 // means the animation is being driven through React.
@@ -124,28 +125,28 @@ test.describe("Running indicators", () => {
     }
   });
 
-  test("a ring beside an idle chat redraws the window thirty times a second", async ({
+  test("a ring and a working project's dot redraw the window thirty times a second", async ({
     page,
     browser,
   }, testInfo) => {
     test.setTimeout(180_000);
     const scene = await openIdleChatBesideRunningAgent(page);
     try {
-      // Once the chat has settled, nothing but rings is moving, so every frame drawn is a ring's.
-      // A 200 ms border-colour transition in the composer can still be running as the chat opens.
-      await expect
-        .poll(async () => new Set(await readAnimatingTargets(page)))
-        .toEqual(new Set(["status-ring"]));
+      // The scene has two projects, so the project strip shows and the working one has its dot.
+      // Once the chat has settled, nothing but the rings and that dot is moving. A 200 ms
+      // border-colour transition in the composer can still be running as the chat opens.
+      const moving = new Set(["status-ring", "sidebar-project-status-dot-running"]);
+      await expect.poll(async () => new Set(await readAnimatingTargets(page))).toEqual(moving);
       const animating = await readAnimatingTargets(page);
       const activity = await measureSteadyStateActivity({
         browser,
         page,
         windowMs: SAMPLE_WINDOW_MS,
       });
-      const angles = await recordRingAngles(page, STATUS_RING_PERIOD_MS * 3);
+      const positions = await recordRingPositions(page, STATUS_RING_PERIOD_MS * 3);
       await writeFile(
         testInfo.outputPath("evidence.json"),
-        JSON.stringify({ animating, activity, angles }, null, 2),
+        JSON.stringify({ animating, activity, positions }, null, 2),
       );
 
       expect
@@ -153,14 +154,21 @@ test.describe("Running indicators", () => {
         .toBeLessThan(RING_ONLY_FRAMES_PER_SECOND_BUDGET);
 
       // The cadence is part of the design: the quarter is only ever at one of its even steps.
-      const stepDegrees = 360 / STATUS_RING_STEPS;
-      const offStep = angles.filter((angle) => {
-        const stepsAlong = angle / stepDegrees;
-        return Math.abs(stepsAlong - Math.round(stepsAlong)) * stepDegrees > 0.05;
+      const offStep = positions.filter((share) => {
+        const stepsAlong = share * STATUS_RING_STEPS;
+        return Math.abs(stepsAlong - Math.round(stepsAlong)) > 0.01;
       });
       expect.soft(offStep).toEqual([]);
-      expect.soft(angles.length).toBeGreaterThan(STATUS_RING_STEPS / 2);
-      expect.soft(angles.length).toBeLessThanOrEqual(STATUS_RING_STEPS);
+      expect.soft(positions.length).toBeGreaterThan(STATUS_RING_STEPS / 2);
+      expect.soft(positions.length).toBeLessThanOrEqual(STATUS_RING_STEPS);
+
+      // Nothing runs while nobody can see it, or when the system asks for less motion.
+      await setTabVisibility(page, "hidden");
+      await expect.poll(() => readAnimatingTargets(page)).toEqual([]);
+      await setTabVisibility(page, "visible");
+      await expect.poll(async () => new Set(await readAnimatingTargets(page))).toEqual(moving);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect.poll(() => readAnimatingTargets(page)).toEqual([]);
     } finally {
       await scene.cleanup();
     }
@@ -189,8 +197,8 @@ test.describe("Running indicators", () => {
         .toBeLessThan(RUNNING_TURN_FRAMES_PER_SECOND_BUDGET);
       // The shimmer moves in steps, and only on the frames the ring moves, so the two cost the
       // window one set of frames between them.
-      expect.soft(turnovers.shimmer.length).toBeGreaterThan(60);
-      expect.soft(turnovers.shimmer.length).toBeLessThan(turnovers.frames * 0.6);
+      expect.soft(turnovers.shimmer.length).toBeGreaterThan(30);
+      expect.soft(turnovers.shimmer.length).toBeLessThan(turnovers.frames * 0.3);
       expect.soft(turnovers.shimmer.filter((frame) => !turnovers.ring.includes(frame))).toEqual([]);
       // It still crosses the whole label, held at each of its even steps.
       expect.soft(turnovers.shimmerOffsets.length).toBeGreaterThanOrEqual(SHIMMER_MIN_STEPS);

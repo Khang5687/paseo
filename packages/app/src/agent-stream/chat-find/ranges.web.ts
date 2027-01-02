@@ -1,3 +1,4 @@
+import { findPattern, type FindOptions } from "@getpaseo/protocol/search/find-text";
 import { promptMatchRanges } from "@/rich-text";
 import { textRunMatches } from "@/utils/text-run-ranges.web";
 
@@ -24,8 +25,11 @@ export function findMessageMatches(
   root: HTMLElement | null,
   messageId: string,
   query: string,
+  options?: FindOptions,
 ): Range[] {
-  return findMessageRows(root, messageId).flatMap((row) => findRenderedMatches(row, query));
+  return findMessageRows(root, messageId).flatMap((row) =>
+    findRenderedMatches(row, query, options),
+  );
 }
 
 /** The elements of a row whose text is searched, each on its own. */
@@ -66,14 +70,13 @@ function renderedTextGroups(content: HTMLElement, pluginRow: boolean): Text[][] 
 }
 
 /** Local offsets belong to the DOM that supplied the text, never to a host parser. */
-export function findRenderedMatches(row: HTMLElement, query: string): Range[] {
-  if (!query.trim()) return [];
-  const source = query
-    .trim()
-    .split(/\s+/)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("\\s+");
-  const pattern = new RegExp(source, "giu");
+export function findRenderedMatches(
+  row: HTMLElement,
+  query: string,
+  options?: FindOptions,
+): Range[] {
+  const pattern = findPattern(query, options);
+  if (!pattern) return [];
   const pluginRow = row.dataset.pluginRow === "true";
   return Array.from(searchedElements(row)).flatMap(
     (content) =>

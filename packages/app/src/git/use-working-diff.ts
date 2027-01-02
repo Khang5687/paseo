@@ -10,11 +10,15 @@ import {
   useReviewFeedback,
 } from "@/review";
 import { useSessionStore } from "@/stores/session-store";
+import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { diffEntryHeaders } from "./diff-snapshot";
 import { useCheckoutDiffQuery } from "@/git/use-diff-query";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { useWorkingDiffComparison } from "@/git/working-diff-comparison";
+import { availableComparison } from "@/git/working-diff-comparison/state";
 import type { WorkspaceRef } from "@/workspace/ref";
+
+const NO_FILES: ParsedDiffFile[] = [];
 
 interface UseWorkingDiffOptions {
   workspace: WorkspaceRef;
@@ -54,11 +58,12 @@ export function useWorkingDiff({
   const currentBranchName =
     gitStatus?.currentBranch && gitStatus.currentBranch !== "HEAD" ? gitStatus.currentBranch : null;
 
-  const { comparison: diffMode, selectComparison } = useWorkingDiffComparison({
+  const { comparison, selectComparison } = useWorkingDiffComparison({
     serverId,
     workspaceId,
     cwd,
   });
+  const diffMode = availableComparison(comparison, { isGit, baseRef });
   const selectUncommitted = useCallback(() => selectComparison("uncommitted"), [selectComparison]);
   const selectAll = useCallback(() => selectComparison("all"), [selectComparison]);
   const selectBase = useCallback(() => selectComparison("base"), [selectComparison]);
@@ -94,7 +99,8 @@ export function useWorkingDiff({
   const reviewActions = useInlineReviewController({ reviewDraftKey, presentation });
   const reviewAttachment = useReviewAttachmentSnapshot({
     key: reviewDraftKey,
-    diffFiles: files,
+    // A comment on a file that has yet to arrive must not be quoted without its lines.
+    diffFiles: isDiffLoading ? NO_FILES : files,
     cwd,
     mode: diffMode,
     baseRef,

@@ -1,6 +1,6 @@
 import { type BigIntStats, type Dirent, type FSWatcher, type Stats, watch } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { basename, relative, resolve } from "node:path";
 import type {
   BackendDiagnostics,
   CreateObservationBackend,
@@ -147,7 +147,7 @@ class LinuxBackend implements ObservationBackend {
     await this.enqueue([this.host.root], "baseline");
   }
 
-  async updateIgnore(): Promise<void> {
+  async updateIgnore(readmitted: string[]): Promise<void> {
     this.discardIgnoredClassifications();
     const inFlight = [...this.classifications];
     for (const [directory, entry] of this.watchers) {
@@ -156,9 +156,24 @@ class LinuxBackend implements ObservationBackend {
         this.watchers.delete(directory);
       }
     }
-    this.cancelQueued();
-    await this.enqueue([this.host.root], "changes");
+    // The rest of the tree is watched already, and a scan of it repeats the whole startup walk.
+    if (readmitted.length > 0) await this.enqueue(readmitted, "changes");
     await Promise.allSettled(inFlight);
+  }
+
+  /** False when the path leads through a link, which must not take a scan out of the tree. */
+  private async isInTree(path: string): Promise<boolean> {
+    const { root } = this.host;
+    if (path === root) return true;
+    try {
+      const real = await this.budget.walks.run(this.closing.signal, () =>
+        Promise.all([realpath(root), realpath(path)]),
+      );
+      return real !== FS_CALL_SKIPPED && real[1] === resolve(real[0], relative(root, path));
+    } catch (error) {
+      if (isMissingPathError(error)) return false;
+      throw error;
+    }
   }
 
   close(): Promise<void> {
@@ -413,7 +428,9 @@ class LinuxBackend implements ObservationBackend {
   }
 
   private async scan(scope: string, mode: ReconcileMode): Promise<DirectorySnapshot> {
-    const scopeIdentity = await this.statDirectoryIdentity(scope);
+    const scopeIdentity = (await this.isInTree(scope))
+      ? await this.statDirectoryIdentity(scope)
+      : null;
     if (!scopeIdentity || !this.host.isActive() || this.host.isIgnored(scope)) {
       return { directories: new Set(), filesDiscoveredBeforeCoverage: new Set() };
     }

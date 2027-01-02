@@ -1,0 +1,5 @@
+{
+  "pr": 493,
+  "title": "fix(scripts): a script in a heavy job never waits for one that waits for its turn",
+  "tests": ["scripts/fork-worktree.test.mjs"]
+}

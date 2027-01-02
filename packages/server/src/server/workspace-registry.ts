@@ -47,6 +47,9 @@ const PersistedProjectRecordSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
+  // When the user snoozed the project, the ISO time it comes back. Past or absent means awake.
+  // Optional (no transform) so records written before snooze, and literal records, still fit.
+  snoozedUntil: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   archivedAt: z.string().nullable(),
@@ -67,6 +70,9 @@ export const PersistedWorkspaceRecordSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
+  // The user named the workspace himself, so renaming its chat leaves the title alone. Absent for
+  // a generated title, and on records from before the field existed.
+  titleSetByUser: z.boolean().optional(),
   // The worktree's git branch. Decoupled from displayName/title by construction:
   // displayName holds the human name (title), branch holds the git branch. Only
   // worktree workspaces carry a branch; directory/local_checkout leave it null.
@@ -263,7 +269,14 @@ export interface WorkspaceRegistry {
   ): Promise<PersistedWorkspaceRecord[]>;
   /** Records from a change request whose automation is still blocked. */
   listUntrusted(): Promise<PersistedWorkspaceRecord[]>;
+  /**
+   * The project of each known workspace of `workspaceIds`, null when it has none. One query and no
+   * records, however many of them are archived.
+   */
+  listProjectIds(workspaceIds: readonly string[]): Promise<Map<string, string | null>>;
   get(workspaceId: string): Promise<PersistedWorkspaceRecord | null>;
+  /** `get` for several workspaces, by id: one query for those not in memory. */
+  getMany(workspaceIds: readonly string[]): Promise<Map<string, PersistedWorkspaceRecord>>;
   peekSync?(workspaceId: string): PersistedWorkspaceRecord | null | undefined;
   /**
    * `listNearDirectories` with `oldestPerPlace`, for synchronous scope checks. Undefined before the

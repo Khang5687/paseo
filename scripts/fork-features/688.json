@@ -1,0 +1,5 @@
+{
+  "pr": 688,
+  "title": "fix(app): words he sent do not come back into the box on a slow line",
+  "tests": ["packages/app/src/composer/draft/agent-draft-sync.two-devices.test.ts"]
+}

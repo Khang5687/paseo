@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { AgentMessage, OwnerRelay } from "@getpaseo/protocol/agent-message";
 import type {
   AgentMetric,
   AgentProvider,
@@ -7,16 +7,19 @@ import type {
   ProviderSwitchContextSummary,
   ToolCallDetail,
   UploadedImage,
+  UserMessageAttachmentFile,
   UserMessageAuthor,
   McpToolIdentity,
 } from "@getpaseo/protocol/agent-types";
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
+import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
 import { continuesAssistantReply } from "@getpaseo/protocol/timeline-turn";
 import type { AgentAttachment, AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { OverviewSummary } from "@/tool-calls/detail-level/overview/model";
 import { stampCompletedTurnMetrics } from "@/timeline/turn-metrics";
 import { extractTaskEntriesFromToolCall } from "../utils/tool-call-parsers";
+import { readTurnFailure } from "./turn-failure";
 
 /**
  * Simple hash function for deterministic ID generation
@@ -180,6 +183,8 @@ export interface ResolvedAuthor {
 export interface UserMessageItem {
   /** Attribution added by presentation for received agent messages. */
   sender?: AgentMessage["sender"];
+  /** Set beside `sender` when a hidden chat passed on the owner's ask (docs/hidden-chats.md). */
+  ownerRelay?: OwnerRelay;
   kind: "user_message";
   id: string;
   clientMessageId?: string;
@@ -190,8 +195,12 @@ export interface UserMessageItem {
   timestamp: Date;
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
+  /** Files the host saved for this message; how any client finds its images again. */
+  attachmentFiles?: UserMessageAttachmentFile[];
   /** The account that sent the prompt, as the host stamped it. Absent without accounts. */
   author?: UserMessageAuthor;
+  /** No turn took it and its sender got it back to send again. */
+  returned?: boolean;
 }
 
 export interface UserMessageInput {
@@ -204,7 +213,9 @@ export interface UserMessageInput {
   timestamp: Date;
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
+  attachmentFiles?: UserMessageAttachmentFile[];
   author?: UserMessageAuthor;
+  returned?: boolean;
 }
 
 export function createUserMessage(input: UserMessageInput): UserMessageItem {
@@ -225,7 +236,11 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
     ...(input.attachments && input.attachments.length > 0
       ? { attachments: input.attachments }
       : {}),
+    ...(input.attachmentFiles && input.attachmentFiles.length > 0
+      ? { attachmentFiles: input.attachmentFiles }
+      : {}),
     ...(input.author ? { author: input.author } : {}),
+    ...(input.returned ? { returned: true } : {}),
   };
 }
 
@@ -245,6 +260,79 @@ export function isAwaitingDaemonRow(item: StreamItem): boolean {
     item.pendingClientMessageId !== undefined &&
     item.timelineCursor === undefined
   );
+}
+
+/** All there is of a chat is what this device put there for messages the host has not confirmed. */
+export function holdsOnlyUnsentRows(
+  tail: readonly StreamItem[],
+  head: readonly StreamItem[],
+): boolean {
+  return head.length === 0 && tail.length > 0 && tail.every(isAwaitingDaemonRow);
+}
+
+/** The client's own copy of one of these sends, still waiting for the host's row. */
+function isLocalCopyOf(
+  item: StreamItem,
+  clientMessageIds: ReadonlySet<string>,
+): item is UserMessageItem & { clientMessageId: string } {
+  return (
+    item.kind === "user_message" &&
+    item.clientMessageId !== undefined &&
+    clientMessageIds.has(item.clientMessageId) &&
+    isUnreconciledLocalUserMessage(item)
+  );
+}
+
+/**
+ * Settles the local copy of a send whose host row a page holds at a seq the client already
+ * covers, so no later page will bring that row again. No row moves: the copy takes the host's
+ * identity in place, or goes when the stream already holds the host's row.
+ */
+export function settleCoveredLocalCopy(params: {
+  tail: StreamItem[];
+  head: StreamItem[];
+  event: AgentStreamEventPayload;
+  timestamp: Date;
+  timelineCursor: TimelinePosition;
+}): { tail: StreamItem[]; head: StreamItem[]; settledClientMessageId: string | null } {
+  const { tail, head, event } = params;
+  const unchanged = { tail, head, settledClientMessageId: null };
+  if (event.type !== "timeline" || event.item.type !== "user_message") return unchanged;
+  const clientMessageId = event.item.clientMessageId;
+  if (!clientMessageId) return unchanged;
+  const ids = new Set([clientMessageId]);
+  const isCopy = (item: StreamItem) => isLocalCopyOf(item, ids);
+  if (!tail.some(isCopy) && !head.some(isCopy)) return unchanged;
+
+  const isHostRow = (item: StreamItem) =>
+    item.kind === "user_message" &&
+    item.clientMessageId === clientMessageId &&
+    !isUnreconciledLocalUserMessage(item);
+  if (tail.some(isHostRow) || head.some(isHostRow)) {
+    const keep = (item: StreamItem) => !isCopy(item);
+    return {
+      tail: tail.filter(keep),
+      head: head.filter(keep),
+      settledClientMessageId: clientMessageId,
+    };
+  }
+  const { canonical } = buildCanonicalUserMessage({
+    tail,
+    head,
+    item: event.item,
+    turnId: event.turnId,
+    timestamp: params.timestamp,
+    timelineCursor: params.timelineCursor,
+    attachmentFiles: event.item.attachmentFiles,
+  });
+  const settled = upsertUserMessageAcrossStream({
+    tail,
+    head,
+    message: canonical,
+    insert: "none",
+    presentation: "existing",
+  });
+  return { tail: settled.tail, head: settled.head, settledClientMessageId: clientMessageId };
 }
 
 export function appendSubmittedUserMessage(input: {
@@ -269,6 +357,24 @@ export function appendSubmittedUserMessage(input: {
   return input.head.length > 0
     ? { tail: input.tail, head: [...input.head, ...appended] }
     : { tail: [...input.tail, ...appended], head: input.head };
+}
+
+/** The phone keyboard's last letter comes in just after the message is on screen. */
+export function changeSubmittedUserMessageText(input: {
+  tail: StreamItem[];
+  head: StreamItem[];
+  clientMessageId: string;
+  text: string;
+}): { tail: StreamItem[]; head: StreamItem[] } {
+  const isMessage = (item: StreamItem): item is UserMessageItem =>
+    item.kind === "user_message" &&
+    item.clientMessageId === input.clientMessageId &&
+    isUnreconciledLocalUserMessage(item);
+  const change = (items: StreamItem[]) =>
+    items.some(isMessage)
+      ? items.map((item) => (isMessage(item) ? { ...item, text: input.text } : item))
+      : items;
+  return { tail: change(input.tail), head: change(input.head) };
 }
 
 export function removeSubmittedUserMessage(input: {
@@ -337,6 +443,17 @@ export function upsertUserMessage(
 
 type UserMessagePresentationPolicy = "existing" | "incoming";
 
+/**
+ * The host appended the run results that waited in the composer to the owner's words
+ * (`features.runResultChips`), so the host's text says more than the local copy of the send. A copy
+ * with no words shows the results this device knew, which can be fewer than the host sent.
+ */
+function hostAddedRunResults(existingText: string, incomingText: string): boolean {
+  if (existingText === incomingText) return false;
+  const { text, runs } = splitTodoRunResults(incomingText);
+  return runs.length > 0 && text.trimEnd() === splitTodoRunResults(existingText).text.trimEnd();
+}
+
 interface UserMessageProductionResult {
   items: StreamItem[];
   index: number;
@@ -344,7 +461,7 @@ interface UserMessageProductionResult {
   matched: boolean;
 }
 
-function areUserMessagesEqual(existing: UserMessageItem, merged: UserMessageItem): boolean {
+function isSameUserMessage(existing: UserMessageItem, merged: UserMessageItem): boolean {
   return (
     existing.id === merged.id &&
     existing.clientMessageId === merged.clientMessageId &&
@@ -355,7 +472,9 @@ function areUserMessagesEqual(existing: UserMessageItem, merged: UserMessageItem
     existing.timestamp === merged.timestamp &&
     existing.images === merged.images &&
     existing.attachments === merged.attachments &&
-    existing.author === merged.author
+    existing.attachmentFiles === merged.attachmentFiles &&
+    existing.author === merged.author &&
+    existing.returned === merged.returned
   );
 }
 
@@ -392,14 +511,18 @@ function produceUserMessage(
   const fallback = presentationPolicy === "incoming" ? existing : incoming;
   const merged = createUserMessage({
     ...presentation,
+    text: hostAddedRunResults(existing.text, incoming.text) ? incoming.text : presentation.text,
     images: presentation.images ?? fallback.images,
     author: presentation.author ?? fallback.author,
     clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
     messageId: incoming.messageId ?? existing.messageId,
     turnId: incoming.turnId ?? existing.turnId,
     ...advanceTimelinePosition(existing.timelineCursor, incoming.timelineCursor),
+    // Host facts, like the ids: an optimistic row learns them from the daemon's echo.
+    attachmentFiles: incoming.attachmentFiles ?? existing.attachmentFiles,
+    returned: incoming.returned ?? existing.returned,
   });
-  if (areUserMessagesEqual(existing, merged)) {
+  if (isSameUserMessage(existing, merged)) {
     return { items, index, message: existing, matched: true };
   }
   const next = [...items];
@@ -587,6 +710,11 @@ export interface CanonicalStreamReplacementInput {
   previousTail: StreamItem[];
   previousHead: StreamItem[];
   sendingClientMessageIds: readonly string[];
+  /**
+   * Sends the host accepted whose canonical row has not been seen. Their local copies are dropped
+   * when the replacement does not hold them: the host's row lives in history outside the page.
+   */
+  hostConfirmedClientMessageIds?: readonly string[];
   preserveContinuity: boolean;
   canonicalCoverage: { epoch: string; endSeq: number | null };
 }
@@ -643,14 +771,14 @@ function findMatchingLoadingCompactionIndex(
 
 function completeCompaction(
   start: CompactionItem,
-  completion: Pick<CompactionItem, "trigger" | "preTokens" | "timelineCursor">,
+  completion: CompactionResult & Pick<CompactionItem, "timestamp" | "timelineCursor">,
 ): CompactionItem {
   return {
     ...start,
+    ...pickCompactionResult(completion),
     ...advanceTimelinePosition(start.timelineCursor, completion.timelineCursor),
     status: "completed",
-    trigger: completion.trigger ?? start.trigger,
-    preTokens: completion.preTokens ?? start.preTokens,
+    durationMs: Math.max(0, completion.timestamp.getTime() - start.timestamp.getTime()),
   };
 }
 
@@ -846,8 +974,10 @@ function reconcileReplacementHeadAgainstTail(
 }
 
 /** Whether a prompt has text or images to show on its own. */
-export function hasUserMessageContent(item: Pick<UserMessageItem, "text" | "images">): boolean {
-  return Boolean(item.text || item.images?.length);
+export function hasUserMessageContent(
+  item: Pick<UserMessageItem, "text" | "images" | "attachmentFiles">,
+): boolean {
+  return Boolean(item.text || item.images?.length || item.attachmentFiles?.length);
 }
 
 /** Insertion index for a committed provider switch: directly above trailing unacknowledged prompts. */
@@ -1023,6 +1153,7 @@ export function replaceWithCanonicalStream(
   input: CanonicalStreamReplacementInput,
 ): CanonicalStreamReplacementResult {
   const sendingClientMessageIds = new Set(input.sendingClientMessageIds);
+  const hostConfirmedClientMessageIds = new Set(input.hostConfirmedClientMessageIds);
   const pendingSwitchesByClientId = collectPendingProviderSwitches(
     input.previousTail,
     input.previousHead,
@@ -1067,8 +1198,18 @@ export function replaceWithCanonicalStream(
     if (hasUserMessageContent(item)) nextTail.push(item);
   }
 
+  // A local copy of a send the host already has, with no canonical row in this replacement, would
+  // otherwise be carried below every later turn and keep its submission open forever.
+  const isHostConfirmedLocalCopy = (item: StreamItem): boolean => {
+    if (!isLocalCopyOf(item, hostConfirmedClientMessageIds)) return false;
+    acknowledgedClientMessageIds.add(item.clientMessageId);
+    return true;
+  };
+  nextHead = nextHead.filter((item) => !isHostConfirmedLocalCopy(item));
+
   const retainedTailMessages: UserMessageItem[] = [];
   for (const local of unmatchedTailMessages) {
+    if (isHostConfirmedLocalCopy(local)) continue;
     const preserveLocal = input.preserveContinuity
       ? isUnreconciledLocalUserMessage(local)
       : local.clientMessageId !== undefined && sendingClientMessageIds.has(local.clientMessageId);
@@ -1233,6 +1374,12 @@ export interface CompactionItem {
   status: "loading" | "completed";
   trigger?: "auto" | "manual";
   preTokens?: number;
+  postTokens?: number;
+  outcome?: "failed" | "canceled";
+  /** Why the compaction failed or was skipped, in the provider's words. */
+  reason?: string;
+  /** Set only when both the start and the end of the compaction were seen. */
+  durationMs?: number;
 }
 
 export interface PluginTimelineStreamItem {
@@ -1270,6 +1417,8 @@ export interface TurnSummaryItem {
    */
   hostId: string;
   expanded: boolean;
+  /** Replies folded with the work, so the line says there was text to read. */
+  messageCount: number;
   /** True when this turn sits at the start of loaded history and older rows exist above it. */
   isPartial?: boolean;
   tools: OverviewSummary;
@@ -1364,11 +1513,13 @@ function appendUserMessage(
   timelineCursor?: TimelinePosition,
   turnId?: string,
   images?: UserMessageImageAttachment[],
+  attachmentFiles?: UserMessageAttachmentFile[],
   author?: UserMessageAuthor,
+  returned?: boolean,
 ): StreamItem[] {
-  const { chunk, hasContent } = normalizeChunk(text);
-  const hasImages = Boolean(images && images.length > 0);
-  if (!hasContent && !hasImages && !(keepEmpty && clientMessageId)) {
+  const { chunk, hasContent: hasText } = normalizeUserMessageText(text, attachmentFiles);
+  const hasContent = hasText || Boolean(images && images.length > 0);
+  if (!hasContent && !(keepEmpty && clientMessageId)) {
     return state;
   }
 
@@ -1382,9 +1533,34 @@ function appendUserMessage(
     text: chunk,
     images,
     author,
+    returned,
     timestamp,
+    attachmentFiles,
   });
   return upsertUserMessage(state, nextItem);
+}
+
+/** A message of pictures alone has no text but still is a row. */
+function normalizeUserMessageText(
+  text: string,
+  attachmentFiles: readonly UserMessageAttachmentFile[] | undefined,
+): { chunk: string; hasContent: boolean } {
+  const normalized = normalizeChunk(text);
+  if (normalized.hasContent || !attachmentFiles?.length) return normalized;
+  return { chunk: normalized.chunk, hasContent: true };
+}
+
+/**
+ * Whether a chunk belongs to the reply before it, by the rule the daemon merges its rows with. A
+ * failed turn's reason has no message id and never joins the reply it cut off.
+ */
+export function continuesReplyText(
+  previous: Pick<AssistantMessageItem, "turnId" | "messageId" | "text">,
+  incoming: Pick<AssistantMessageItem, "turnId" | "messageId" | "text">,
+): boolean {
+  if (!continuesAssistantReply(previous, incoming)) return false;
+  if (incoming.messageId !== undefined) return true;
+  return !readTurnFailure(incoming.text) && !readTurnFailure(previous.text);
 }
 
 function anchoredRowKey(kind: StreamableKind, cursor: TimelinePosition): string {
@@ -1425,18 +1601,20 @@ function findContinuedAssistantIndex(
     : -1;
 }
 
-/** Whether a row belongs to the reply before it, by the rule the daemon merges its rows with. */
+type IncomingReplyText = Pick<AssistantMessageItem, "messageId" | "text">;
+
+/** Whether `last` is the reply that a chunk goes on. */
 function continuesReply(
   last: StreamItem | undefined,
-  messageId: string | undefined,
+  incoming: IncomingReplyText,
   turnId: string | undefined,
-): last is AssistantMessageItem {
-  return last?.kind === "assistant_message" && continuesAssistantReply(last, { turnId, messageId });
+): boolean {
+  return last?.kind === "assistant_message" && continuesReplyText(last, { ...incoming, turnId });
 }
 
 function findExtendableAssistantIndex(
   state: StreamItem[],
-  messageId: string | undefined,
+  incoming: IncomingReplyText,
   turnId: string | undefined,
   options: StreamUpdateOptions,
   history?: HistoryIndex,
@@ -1445,9 +1623,9 @@ function findExtendableAssistantIndex(
     return findAnchoredRowIndex(state, "assistant_message", options.timelineCursor, history);
   }
   const lastIndex = state.length - 1;
-  if (continuesReply(state[lastIndex], messageId, turnId)) return lastIndex;
-  if (options.source === "canonical" || messageId === undefined) return -1;
-  return findContinuedAssistantIndex(state, messageId, turnId);
+  if (continuesReply(state[lastIndex], incoming, turnId)) return lastIndex;
+  if (options.source === "canonical" || incoming.messageId === undefined) return -1;
+  return findContinuedAssistantIndex(state, incoming.messageId, turnId);
 }
 
 function appendAssistantMessage(
@@ -1465,7 +1643,8 @@ function appendAssistantMessage(
     return state;
   }
 
-  const index = findExtendableAssistantIndex(state, messageId, turnId, options, history);
+  const incoming = { messageId, text };
+  const index = findExtendableAssistantIndex(state, incoming, turnId, options, history);
   const previous = state[index];
   if (previous?.kind === "assistant_message") {
     const updated: AssistantMessageItem = {
@@ -2091,6 +2270,21 @@ function reduceTimelineToolCall(
   });
 }
 
+type CompactionResult = Pick<
+  CompactionItem,
+  "trigger" | "preTokens" | "postTokens" | "outcome" | "reason"
+>;
+
+export function pickCompactionResult(item: CompactionResult): CompactionResult {
+  return {
+    ...(item.trigger ? { trigger: item.trigger } : {}),
+    ...(item.preTokens !== undefined ? { preTokens: item.preTokens } : {}),
+    ...(item.postTokens !== undefined ? { postTokens: item.postTokens } : {}),
+    ...(item.outcome ? { outcome: item.outcome } : {}),
+    ...(item.reason ? { reason: item.reason } : {}),
+  };
+}
+
 function reduceTimelineCompaction(
   state: StreamItem[],
   item: Extract<
@@ -2106,8 +2300,7 @@ function reduceTimelineCompaction(
     const loadingIdx = findMatchingLoadingCompactionIndex(state, { turnId, contiguousFromSeq });
     const existing = state[loadingIdx];
     if (existing?.kind === "compaction") {
-      const completion = { trigger: item.trigger, preTokens: item.preTokens, timelineCursor };
-      const updated = completeCompaction(existing, completion);
+      const updated = completeCompaction(existing, { ...item, timestamp, timelineCursor });
       return [...state.slice(0, loadingIdx), updated, ...state.slice(loadingIdx + 1)];
     }
   }
@@ -2117,8 +2310,7 @@ function reduceTimelineCompaction(
     ...(timelineCursor ? { timelineCursor } : {}),
     timestamp,
     status: item.status,
-    trigger: item.trigger,
-    preTokens: item.preTokens,
+    ...pickCompactionResult(item),
   };
   return [...state, compaction];
 }
@@ -2216,7 +2408,9 @@ function reduceTimelineEvent(
         timelineCursor,
         event.turnId,
         toDaemonUploadedImageAttachments(item.images),
+        item.attachmentFiles,
         item.author,
+        item.returned,
       );
     case "assistant_message":
       if (index) index.ids ??= new Set(state.map((row) => row.id));
@@ -2464,13 +2658,6 @@ function getEventItemKind(event: AgentStreamEventPayload): StreamItem["kind"] | 
   }
 }
 
-function getIncomingAssistantMessageId(event: AgentStreamEventPayload): string | undefined {
-  if (event.type !== "timeline" || event.item.type !== "assistant_message") {
-    return undefined;
-  }
-  return event.item.messageId;
-}
-
 /**
  * Finalize head items before flushing to tail.
  * Marks thoughts as "ready" since they're no longer being streamed.
@@ -2508,9 +2695,8 @@ function getTailResumeIndex(params: {
     if (!options.anchored && !canInfer) return -1;
     return findExtendableThoughtIndex(tail, event.turnId, options);
   }
-  if (incomingKind !== "assistant_message") return -1;
-  const messageId = getIncomingAssistantMessageId(event);
-  return findExtendableAssistantIndex(tail, messageId, event.turnId, options);
+  if (event.item.type !== "assistant_message") return -1;
+  return findExtendableAssistantIndex(tail, event.item, event.turnId, options);
 }
 
 /**
@@ -2587,8 +2773,8 @@ function shouldFlushHead(input: {
   if (incomingKind === "thought" && event.type === "timeline") {
     return lastStreamable.turnId !== event.turnId;
   }
-  if (incomingKind === "assistant_message" && event.type === "timeline") {
-    return !continuesReply(lastStreamable, getIncomingAssistantMessageId(event), event.turnId);
+  if (event.type === "timeline" && event.item.type === "assistant_message") {
+    return !continuesReply(lastStreamable, event.item, event.turnId);
   }
 
   return false;
@@ -2612,9 +2798,10 @@ function buildCanonicalUserMessage(params: {
   turnId?: string;
   timestamp: Date;
   timelineCursor?: TimelinePosition;
+  attachmentFiles?: UserMessageAttachmentFile[];
 }): { canonical: UserMessageItem; hasContent: boolean } {
-  const { tail, head, item, turnId, timestamp, timelineCursor } = params;
-  const normalized = normalizeChunk(item.text);
+  const { tail, head, item, turnId, timestamp, timelineCursor, attachmentFiles } = params;
+  const normalized = normalizeUserMessageText(item.text, attachmentFiles);
   const images = toDaemonUploadedImageAttachments(item.images);
   const hasContent = normalized.hasContent || Boolean(images?.length);
   const fallbackKey = normalized.chunk.trim() || images?.[0]?.id || "image";
@@ -2630,7 +2817,9 @@ function buildCanonicalUserMessage(params: {
     text: normalized.chunk,
     images,
     author: item.author,
+    returned: item.returned,
     timestamp,
+    attachmentFiles,
   });
   return { canonical, hasContent };
 }
@@ -2654,6 +2843,7 @@ function applyCanonicalUserMessageEvent(params: {
     turnId: event.turnId,
     timestamp,
     timelineCursor,
+    attachmentFiles: event.item.attachmentFiles,
   });
 
   if (unmatchedInsert === "head") {
@@ -2675,7 +2865,6 @@ function applyCanonicalUserMessageEvent(params: {
       acknowledgedClientMessageIds: matchedClientMessageId ? [matchedClientMessageId] : [],
     };
   }
-
   const flushedTail = head.length > 0 ? flushHeadToTail(tail, head) : tail;
   const flushedHead = head.length > 0 ? [] : head;
   // Catch-up pages ("canonical") place the prompt at its authoritative sequence position;

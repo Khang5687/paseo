@@ -57,3 +57,11 @@ Unistyles web fixes must patch `src`, `lib/module`, and `lib/commonjs` and be re
 
 - Separate media-query lists for `colorScheme` reads (Chromium defers listener events while hidden).
 - Backport of PR #1354 for CSSOM per-rule `#unistyles-web` updates (`sheet.cssRules`, not `textContent`).
+
+## In the fork
+
+The syntax palette in `applyAppearance` is the chosen one with its comment color lifted to 4.5:1 on the theme's `surface2`.
+
+Markdown body line-height scales with content size (`Math.round(theme.fontSize.content * theme.contentLineRatio)`); the ratio changes with [Comfort](comfort.md).
+
+**Do not work a colour out inside a stylesheet.** On web `theme.colors.x` is `var(--colors-x)` there, so `readableInk` or a mix throws and the module that holds the stylesheet does not load. Make it a token in `applyAppearance`, as `signatureInk` is. Component tests use a stub with real hex colours and do not notice.

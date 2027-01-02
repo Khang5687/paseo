@@ -208,3 +208,45 @@ test.each(["uncommitted", "base", "all"] as const)(
     }
   },
 );
+
+test("a first-screen subscription asks for it and shows a revision without every file as a load", async () => {
+  const { wire, client } = await setup();
+  try {
+    const states: DiffState[] = [];
+    const observation = client.observeDiff({ ...compare, firstScreenOnly: true });
+    observation.subscribe({ snapshot: (state) => states.push(state), update: () => {} });
+    expect(wire.sent.findLast((value) => value.type === "diff.subscribe.request")).toMatchObject({
+      firstScreenOnly: true,
+    });
+    acknowledge(wire);
+    const file = {
+      oldPath: null,
+      change: "modified",
+      content: "text",
+      additions: 1,
+      deletions: 0,
+    } as const;
+    wire.frame({
+      ...begin,
+      entries: [
+        { ...file, path: "a.ts", body: true },
+        { ...file, path: "b.ts", body: false },
+      ],
+    });
+    wire.frame({
+      opcode: DiffOpcode.Bodies,
+      slot: 3,
+      revision: 1,
+      files: [{ path: "a.ts", hunks: [] }],
+    });
+    wire.frame(end);
+    expect(states.at(-1)).toMatchObject({
+      phase: "loading",
+      entries: [{ path: "a.ts" }, { path: "b.ts" }],
+      files: [{ path: "a.ts" }],
+    });
+    await observation.release();
+  } finally {
+    await client.close();
+  }
+});

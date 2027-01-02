@@ -444,7 +444,7 @@ describe("ClaudeAgentClient.fetchCatalog", () => {
       (
         await client.listControls({ provider: "claude", cwd: configDir, model: "claude-opus-6-0" })
       ).controls.map((c) => c.key),
-    ).toEqual(["fast_mode", "ultracode"]);
+    ).toEqual(["fast_mode", "ultracode", "output_style"]);
 
     // Incomplete background refresh returns manifest fallback but keeps active discovered controls
     // AND accepted CLI version (Ultracode remains enabled despite 2.1.280 fallback version).
@@ -457,7 +457,7 @@ describe("ClaudeAgentClient.fetchCatalog", () => {
       (
         await client.listControls({ provider: "claude", cwd: configDir, model: "claude-opus-6-0" })
       ).controls.map((c) => c.key),
-    ).toEqual(["fast_mode", "ultracode"]);
+    ).toEqual(["fast_mode", "ultracode", "output_style"]);
 
     // Manual forced refresh updates both the active catalog and accepted version (2.1.280 < 2.1.284
     // hides independent Ultracode even on xhigh-capable fallback model claude-opus-5-5).
@@ -467,12 +467,12 @@ describe("ClaudeAgentClient.fetchCatalog", () => {
       (
         await client.listControls({ provider: "claude", cwd: configDir, model: "claude-opus-6-0" })
       ).controls.map((c) => c.key),
-    ).toEqual([]);
+    ).toEqual(["output_style"]);
     expect(
       (
         await client.listControls({ provider: "claude", cwd: configDir, model: "claude-opus-5-5" })
       ).controls.map((c) => c.key),
-    ).toEqual(["fast_mode"]);
+    ).toEqual(["fast_mode", "output_style"]);
   });
 
   it.skipIf(process.platform === "win32")(
@@ -559,7 +559,7 @@ describe("ClaudeAgentClient.fetchCatalog", () => {
       (
         await client.listControls({ provider: "claude", cwd: configDir, model: "claude-opus-5-6" })
       ).controls.map((c) => c.key),
-    ).toEqual(["ultracode"]);
+    ).toEqual(["ultracode", "output_style"]);
   });
 
   it("passes profile PATH through availability, version, and binary resolution without letting daemon PATH shadow or block it", async () => {
@@ -655,7 +655,7 @@ describe("ClaudeAgentClient.fetchCatalog", () => {
             model: "claude-opus-5-6",
           })
         ).controls.map((c) => c.key),
-      ).toEqual([]);
+      ).toEqual(["output_style"]);
     } finally {
       invalidateExecutableCache();
     }

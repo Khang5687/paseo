@@ -369,14 +369,14 @@ describe("live agent settings sheet (state & races)", () => {
     fireEvent.click(fastSwitch);
     expect(fastSwitch.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(flexPill);
-    expect(flexPill.getAttribute("aria-selected")).toBe("true");
+    expect(flexPill.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(planRow);
     expect(planRow.getAttribute("aria-checked")).toBe("true");
 
     // Unrelated update does not revert any field.
     act(() => pushServerUpdate({ lastUsage: { inputTokens: 3000, outputTokens: 800 } }));
     expect(fastSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(flexPill.getAttribute("aria-selected")).toBe("true");
+    expect(flexPill.getAttribute("aria-pressed")).toBe("true");
     expect(planRow.getAttribute("aria-checked")).toBe("true");
     expect(calls.map((c) => [c.kind, c.value] as [string, ProviderOptions | string])).toEqual([
       ["options", { fast_mode: true }],
@@ -646,7 +646,7 @@ describe("live agent settings sheet (state & races)", () => {
       expect(planRow.getAttribute("aria-checked")).toBe("true");
       expect(buildRow.getAttribute("aria-checked")).toBe("false");
       expect(fastSwitch.getAttribute("aria-checked")).toBe("true");
-      expect(fastPill.getAttribute("aria-selected")).toBe("true");
+      expect(fastPill.getAttribute("aria-pressed")).toBe("true");
       expect(highStop.getAttribute("aria-selected")).toBe("true");
 
       const hydrated = useSessionStore.getState().sessions[SERVER_ID]?.agents.get(AGENT_ID);

@@ -60,3 +60,46 @@ Three containers zero safe-area edges for descendants: `SheetBottomInset` (botto
 - RN `Modal` passes the call site's context straight through; wrap content in `WindowSafeArea`, never a nested `SafeAreaProvider` (on Android its bottom inset flickers `24 -> 0 -> 24`).
 - Panels in `FloatingPanelPortalHost` read inside the portal.
 - Full-surface overlays read `useWindowSafeAreaInsets()`.
+
+## In the fork
+
+### The keyboard over a chat's dock
+
+On a phone the chat's dock lifts the box with the cursor onto the keyboard, not always the message
+box (`coversForContent`, `internal/keyboard-cover.ts`). With the cursor in a card, the keyboard covers
+the message box and its rows. Two boxes and a keyboard would leave the card a slit. Nothing unmounts or
+hides, so a draft, an upload and the queue go on, and there is one movement each way. While dictation or
+voice shows in the message box, it stays above the keyboard. A new part of the message box that must stay
+in view without the cursor calls `useKeepMessageBoxInView`.
+
+### Fullscreen composer
+
+Fullscreen toggles keep the editor mounted, so they need no focus restoration. On native that holds only while the editor's native parent chain stays the same: a view that gains or drops a background, border or opacity between the two modes changes whether Fabric flattens it, which re-parents the native editor, blurs it and closes the Android keyboard. Every such view on the editor's path (the dock's composer surface, the presentation root, the input wrapper) sets `collapsable={false}`. To check it, on an Android emulator debug build type a few lines, tap the expand glyph, then ↙: `adb shell dumpsys input_method | grep mInputShown` stays `true` and the caret stays where it was. Web cannot show it.
+
+In fullscreen the composer's own bar (attach, agent controls, mic, Send) lands on the keyboard without a gap and without animating the editor's height. The bar moves between the inline wrapper and the fullscreen footer on the toggle, so it remounts; the title row, attachment tray and editor keep their tree positions, which is what keeps focus and selection. Dictation stays in fullscreen: its overlay covers only the footer, so the draft stays readable above it. Realtime voice and Send still leave fullscreen.
+
+### Menu pages
+
+On a popover an `opensPage` row opens its page as a flyout beside the row, so the row has to tell the surface where it is: `ComposerTrackRow` registers itself as the page's anchor, the way a `MenuSubTrigger` does. A row that names a page without an anchor opens nothing on a wide screen (the flyout has nothing to sit beside), while the same row works on a phone, where pages replace the list.
+
+A long page that takes input goes up as far as the sheet can, so its surface passes the status bar's
+height as `topInset`.
+
+The popover treats the settled keyboard (`useSettledKeyboardHeight`) as the end of the window: it
+gets shorter, and it moves up with its anchor. An iPad opens popovers, so the keyboard is over them
+there too.
+
+### A button that has to stay on the screen
+
+A `scrollable` surface scrolls everything in it, so a button after a long list scrolls away, or is
+cut in half where the surface ends. Set `scrollable={false}` with a `maxHeight`, and give the list
+its own `ScrollView` from `@/components/ui/scroll-view`: what stands beside it stays put, in the
+popover and in the sheet, over the keyboard too. A track pill does this with `ownScroll` and
+`ComposerTrackScroll` (`packages/app/src/composer/track-scroll.tsx`), which also keeps the field
+you type in on the screen.
+
+On a phone each `flex: 1` box between the surface and that `ScrollView` also needs `flexShrink: 1`.
+Yoga sizes such a box by its content while the sheet has no height yet, keeps that size when the
+sheet gets one, and does not shrink it unless told to, so what stands under the list ends below the
+screen. A browser shrinks it by itself. `packages/app/src/test/phone-sheet.tsx`, the sheet the
+browser tests draw, sizes its boxes the way a phone does.

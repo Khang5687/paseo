@@ -1,3 +1,4 @@
+import { assert as assertProperty, asyncProperty, integer } from "fast-check";
 import { once } from "node:events";
 import { Agent, createServer } from "node:http";
 import { Socket } from "node:net";
@@ -21,6 +22,32 @@ async function endpoint() {
   if (!address || typeof address === "string") throw new Error("Missing port");
   return { wss, url: `ws://127.0.0.1:${address.port}/ws` };
 }
+test("rule: while a big message to another machine leaves, the sender hears that its bytes move", async () => {
+  const server = await endpoint();
+  await assertProperty(
+    // Below 10 MiB the system's own socket buffers may take it all at once.
+    asyncProperty(integer({ min: 10, max: 24 }), async (mebibytes) => {
+      const connected = once(server.wss, "connection");
+      const transport = createHostTransportFactory(server.url)({ url: server.url });
+      let moves = 0;
+      transport.onSendProgress?.(() => (moves += 1));
+      const ready = new Promise<void>((resolve) => transport.onOpen(resolve));
+      const [socket] = (await connected) as [WebSocket];
+      const message = once(socket, "message");
+      socket.pause();
+      await ready;
+      const sending = transport.send(new Uint8Array(mebibytes * 1024 * 1024));
+      socket.resume();
+      await sending;
+      const [bytes] = (await message) as [Buffer];
+      transport.close();
+      expect(bytes.byteLength).toBe(mebibytes * 1024 * 1024);
+      expect(moves).toBeGreaterThan(0);
+    }),
+    { numRuns: 10 },
+  );
+});
+
 test("connector retains per-attempt headers and WebSocket subprotocols", async () => {
   const server = await endpoint();
   const connected = once(server.wss, "connection");

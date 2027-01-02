@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.MotionEvent.PointerCoords
 import android.view.MotionEvent.PointerProperties
 import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -84,6 +85,34 @@ class VisibleContentPositionClampTest {
     timeline.growInOneMount()
 
     assertEquals("Offset after the mount", CONTENT_HEIGHT + GROWTH - VIEWPORT, timeline.scrollY())
+  }
+
+  // A scroll bar that wakes up draws a frame for each step of its fade.
+  @Test fun growthAtTheEndLeavesTheScrollBarAway() {
+    val timeline = openTimeline(anchor = Anchor.END)
+
+    val frames = timeline.framesDrawnAfter { timeline.growInOneMount() }
+
+    assertEquals("Offset after the mount", CONTENT_HEIGHT + GROWTH - VIEWPORT, timeline.scrollY())
+    assertTrue("Drew $frames frames for one line", frames in 1..4)
+  }
+
+  @Test fun anyOtherScrollStillShowsTheScrollBar() {
+    val timeline = openTimeline(anchor = Anchor.END)
+
+    val frames = timeline.framesDrawnAfter { timeline.scrollTo(100) }
+
+    assertTrue("Drew $frames frames, too few for a scroll bar that fades out", frames > 6)
+  }
+
+  @Test fun aDragStillShowsTheScrollBar() {
+    val timeline = openTimeline(anchor = Anchor.END)
+
+    timeline.beginDrag()
+    // Cancelled, so no fling draws frames of its own.
+    val frames = timeline.framesDrawnAfter(settle = false) { timeline.cancelDrag() }
+
+    assertTrue("Drew $frames frames, too few for a scroll bar that fades out", frames > 6)
   }
 
   // The drag begins before JS stops following and removes the pin, so a line mounting in the drag's
@@ -184,6 +213,20 @@ class VisibleContentPositionClampTest {
       return y
     }
 
+    fun scrollTo(y: Int) = instrumentation.runOnMainSync { scroll.scrollTo(0, y) }
+
+    /** Frames the window draws in the two seconds after [change], once an earlier fade is over. */
+    fun framesDrawnAfter(settle: Boolean = true, change: () -> Unit): Int {
+      if (settle) SystemClock.sleep(2000)
+      var frames = 0
+      val count = ViewTreeObserver.OnDrawListener { frames += 1 }
+      instrumentation.runOnMainSync { scroll.viewTreeObserver.addOnDrawListener(count) }
+      change()
+      SystemClock.sleep(2000)
+      instrumentation.runOnMainSync { scroll.viewTreeObserver.removeOnDrawListener(count) }
+      return frames
+    }
+
     fun shrinkInOneMount() = resizeInOneMount(CONTENT_HEIGHT - SHRINK)
 
     fun growInOneMount(targetHeight: Int = CONTENT_HEIGHT + GROWTH) = resizeInOneMount(targetHeight)
@@ -224,6 +267,8 @@ class VisibleContentPositionClampTest {
       touch(MotionEvent.ACTION_MOVE)
       touch(MotionEvent.ACTION_UP)
     }
+
+    fun cancelDrag() = touch(MotionEvent.ACTION_CANCEL)
 
     fun settledScrollY(): Int {
       var previous = scrollY()

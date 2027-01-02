@@ -1,6 +1,7 @@
 import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useChatFindTitleAction } from "@/agent-stream/chat-find/reach";
 import {
   SidebarMenuToggle,
   useWideSidebarMenuToggleSlot,
@@ -8,9 +9,13 @@ import {
 import { ToolbarCapsule, useToolbarStyle } from "@/components/ui/toolbar-chrome";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
+import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { WorkspaceActions as WorkspaceGitActions } from "@/git/workspace-actions";
 import { useHostRefusalHeaderAction } from "@/hosts/host-refusal-sheet";
+import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
 import { PluginHeaderButtons, useWidePluginHeaderButtonsMaxWidth } from "@/plugins";
+import { useAgentTaskUrl } from "@/screens/workspace/agent-task-link";
+import { AgentTaskLinkButton } from "@/screens/workspace/agent-task-link-button";
 import { WorkspaceScriptsButton } from "@/screens/workspace/scripts";
 import {
   WorkspaceHeaderMenuDesktop,
@@ -27,12 +32,18 @@ import { useWorkspaceRef } from "@/workspace/context";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
 import type { WorkspaceHeaderFields } from "./header-fields";
-import { useHeaderMenuActions, useHeaderProjectRow, useHeaderScripts } from "./use-header-bindings";
+import {
+  useHeaderActiveChat,
+  useHeaderChatTerminalToggle,
+  useHeaderMenuActions,
+  useHeaderProjectRow,
+  useHeaderScripts,
+} from "./use-header-bindings";
 import { shouldCollapseWideWorkspaceAccessories } from "./wide-workspace-accessories";
 import { WorkspaceHeaderBar } from "./workspace-header-bar";
 
-const SIDEBAR_MENU_TOGGLE_BARE = <SidebarMenuToggle />;
-const SIDEBAR_MENU_TOGGLE_PILL = <SidebarMenuToggle pill />;
+/** Back and Forward (`VisitHistoryButtons`). */
+const VISIT_HISTORY_ICONS = 2;
 
 export interface WorkspaceHeaderProps {
   fields: WorkspaceHeaderFields;
@@ -74,16 +85,22 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     onOpenSetupTab,
   });
   const scripts = useHeaderScripts(liveTerminalIds);
-  const subtitle = useHeaderProjectRow(fields);
+  const activeChat = useHeaderActiveChat(activeTab);
+  const titleAction = useChatFindTitleAction(activeChat);
+  const agentTaskUrl = useAgentTaskUrl(serverId, activeTab);
+  const chatTerminalToggle = useHeaderChatTerminalToggle(activeTab, isCompact);
+  const subtitle = useHeaderProjectRow(fields, activeChat?.agentId ?? null);
 
   const collapseAccessories = shouldCollapseWideWorkspaceAccessories({
     toolbarStyle: isWideTouchPill ? "pill" : "bare-icon",
     centerWidth: centerChrome.width,
     topRightObstructionWidth: topBandTrailingObstructionWidth,
     leadingSlot: isWideTouchPill ? leadingSlot : "hidden",
+    leadingCapsuleIcons: VISIT_HISTORY_ICONS,
     actionsInVerticalBar: actionsInBar,
     pluginButtonsMaxWidth,
     hasHostNotice: hostNotice !== null,
+    extraTrailingIcons: (agentTaskUrl ? 1 : 0) + (workspaceDirectory && chatTerminalToggle ? 1 : 0),
     hasOpenInEditor: isWeb && Boolean(workspaceDirectory),
   });
   const collapsedAccessories = useMemo<WorkspaceHeaderCollapsedAccessories | null>(
@@ -104,9 +121,24 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   const menu = useMemo(
     () =>
       isWideTouchPill || actionsInBar ? null : (
-        <WorkspaceHeaderMenuDesktop key={workspace.key} workspace={workspace} {...menuActions} />
+        <WorkspaceHeaderMenuDesktop
+          key={workspace.key}
+          workspace={workspace}
+          {...menuActions}
+          activeChat={activeChat}
+        />
       ),
-    [actionsInBar, isWideTouchPill, menuActions, workspace],
+    [actionsInBar, activeChat, isWideTouchPill, menuActions, workspace],
+  );
+  const leading = useMemo(
+    () => (
+      <>
+        <SidebarMenuToggle pill={isWideTouchPill} />
+        <VisitHistoryButtons />
+        <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
+      </>
+    ),
+    [isWideTouchPill, serverId, workspaceId],
   );
 
   const accessories = useMemo(() => {
@@ -144,19 +176,10 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   ]);
 
   const trailing = useMemo(() => {
+    const agentTaskLink = agentTaskUrl ? <AgentTaskLinkButton url={agentTaskUrl} /> : null;
+    const terminalToggle = workspaceDirectory ? chatTerminalToggle : null;
+    const explorerToggle = workspaceDirectory && !actionsInBar ? explorerAction : null;
     if (isWideTouchPill) {
-      const trailingCapsule = actionsInBar ? null : (
-        <ToolbarCapsule floating={false} testID="workspace-header-trailing-capsule">
-          {hostNotice}
-          {workspaceDirectory ? explorerAction : null}
-          <WorkspaceHeaderMenuDesktop
-            key={workspace.key}
-            workspace={workspace}
-            collapsedAccessories={collapsedAccessories}
-            {...menuActions}
-          />
-        </ToolbarCapsule>
-      );
       return (
         // Its menus and pending actions belong to the workspace they were opened from.
         <Fragment key={workspace.key}>
@@ -165,7 +188,21 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
               {accessories}
             </View>
           ) : null}
-          {trailingCapsule}
+          <ToolbarCapsule floating={false} testID="workspace-header-trailing-capsule">
+            {actionsInBar ? null : hostNotice}
+            {agentTaskLink}
+            {terminalToggle}
+            {explorerToggle}
+            {actionsInBar ? null : (
+              <WorkspaceHeaderMenuDesktop
+                key={workspace.key}
+                workspace={workspace}
+                collapsedAccessories={collapsedAccessories}
+                {...menuActions}
+                activeChat={activeChat}
+              />
+            )}
+          </ToolbarCapsule>
         </Fragment>
       );
     }
@@ -173,14 +210,19 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     return (
       // Its menus and pending actions belong to the workspace they were opened from.
       <Fragment key={workspace.key}>
+        {agentTaskLink}
         {actionsInBar ? null : hostNotice}
         {accessories}
-        {workspaceDirectory && !actionsInBar ? explorerAction : null}
+        {terminalToggle}
+        {explorerToggle}
       </Fragment>
     );
   }, [
     accessories,
     actionsInBar,
+    activeChat,
+    agentTaskUrl,
+    chatTerminalToggle,
     collapsedAccessories,
     explorerAction,
     hostNotice,
@@ -199,7 +241,8 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
       isLoading={fields.isLoading}
       title={fields.title}
       subtitle={subtitle}
-      leading={isWideTouchPill ? SIDEBAR_MENU_TOGGLE_PILL : SIDEBAR_MENU_TOGGLE_BARE}
+      titleAction={titleAction}
+      leading={leading}
       menu={menu}
       trailing={trailing}
     />

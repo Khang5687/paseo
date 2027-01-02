@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/isolated-bottom-sheet-modal";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { ScrollView } from "@/components/ui/scroll-view";
+import { useMoreBelow } from "@/components/ui/more-below-fade";
 import { useSheetReveal, type SheetReveal } from "@/components/ui/sheet-reveal";
 import { useDragScrollContainer } from "@/dnd";
 import { isWeb } from "@/constants/platform";
@@ -668,9 +669,19 @@ interface AdaptiveModalSheetBaseProps {
    * the close button, backdrop, drag, Back and Escape all do nothing. Default true.
    */
   dismissible?: boolean;
-  /** Disable swipe-down and auto backdrop/Back dismiss so `onClose` can confirm before dismissal. */
+  /**
+   * True while closing may be refused, such as an editor with unsaved text: every way of closing
+   * only calls `onClose`, and the sheet stays where it is until `visible` turns false. It cannot be
+   * dragged down meanwhile, since a drag has already moved it by the time the owner is asked.
+   */
   preventAutoDismiss?: boolean;
   onDismiss?: () => void;
+  /**
+   * False for a list that opens away from its top: a phone's sheet then moves by its handle alone.
+   * By default a drag on the body moves the sheet too, and until the sheet is at its tallest the
+   * list under it is held at its top.
+   */
+  bodyMovesSheet?: boolean;
   children: ReactNode;
   /** Sticky footer rendered below the scrollable content. */
   footer?: ReactNode;
@@ -686,6 +697,11 @@ interface AdaptiveModalSheetBaseProps {
   desktopAnchor?: DesktopAnchor;
   /** Scrolls the body to something in it the user has to see. */
   bodyRef?: Ref<SheetReveal>;
+  /**
+   * Fades the body out at its bottom edge while there is more to scroll to. For a body with choices
+   * he has to see before he presses the footer's button. Needs a body the sheet scrolls.
+   */
+  showsMoreBelow?: boolean;
   presentation?: "push" | "replace";
   /** Full body viewport below the header, including space beyond the content. */
   bodyStyle?: StyleProp<ViewStyle>;
@@ -749,6 +765,7 @@ function CompactSheetBody({
   footer,
   scrollable,
   bodyRef,
+  showsMoreBelow,
   bodyStyle,
   contentStyle,
   children,
@@ -760,6 +777,7 @@ function CompactSheetBody({
   footer: ReactNode;
   scrollable: boolean;
   bodyRef?: Ref<SheetReveal>;
+  showsMoreBelow?: boolean;
   bodyStyle?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   children: ReactNode;
@@ -776,6 +794,10 @@ function CompactSheetBody({
     axis: "vertical",
     disabled: !scrollable,
   });
+  const { moreBelowFade, scrollProps } = useMoreBelow(
+    dragScrollProps,
+    showsMoreBelow && scrollable,
+  );
   return (
     <SheetVisibleFrame footer={footer} safeAreaInset={scrollable ? "footer" : "frame"}>
       {header ? (
@@ -790,7 +812,7 @@ function CompactSheetBody({
         {scrollable ? (
           <ScrollView
             ref={scrollRef}
-            {...dragScrollProps}
+            {...scrollProps}
             style={styles.bottomSheetVisibleScroll}
             contentContainerStyle={SCROLL_CONTENT_GROW}
             keyboardShouldPersistTaps="handled"
@@ -811,6 +833,7 @@ function CompactSheetBody({
             </SheetContent>
           </View>
         )}
+        {moreBelowFade}
       </View>
     </SheetVisibleFrame>
   );
@@ -860,7 +883,18 @@ export function getDialogPresentation({
   };
 }
 
+/**
+ * Nothing is built until the sheet is first shown: most sheets are never opened, and a closed one
+ * would run again each time its panel is hidden or shown.
+ */
 export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
+  const { visible } = props;
+  const [used, setUsed] = useState(visible);
+  if (visible && !used) setUsed(true);
+  return used ? <UsedModalSheet {...props} /> : null;
+}
+
+function UsedModalSheet(props: AdaptiveModalSheetProps) {
   // Only a web portal escapes a hidden panel, so only web has a presentation to take down.
   const panelActive = useRetainedPanelActive({ subscribe: isWeb });
   const isCompact = useIsCompactFormFactor();
@@ -903,11 +937,18 @@ export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
     onFadedOut: handleFadedOut,
   });
 
+  const ownerMounted = useIsMountedRef();
   // The app-wide sheet stack unmounts a presentation once its sheet has left.
-  const handleSheetDismissed = useCallback(() => {
-    setMounted(false);
-    if (layout.surface === "sheet") reportDismissal();
-  }, [layout.surface, reportDismissal]);
+  const handleSheetDismissed = useCallback(
+    (replaced: boolean) => {
+      // A window that grew wide moved the open sheet into a dialog. The bottom sheet it left still
+      // slides away, which is not the user closing it.
+      if (replaced && ownerMounted.current) return;
+      setMounted(false);
+      if (layout.surface === "sheet") reportDismissal();
+    },
+    [layout.surface, ownerMounted, reportDismissal],
+  );
 
   useLayoutEffect(() => {
     if (visible) dismissalPending.current = true;
@@ -921,14 +962,29 @@ export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
 
   // A web portal escapes its hidden panel. Unmount its presentation in the inactive commit
   // so a chat that freezes on the next commit cannot strand the overlay above another screen.
+  // Keyed by host: a dialog in the portal loses its place among the open overlays with its card, so
+  // the bottom sheet it becomes in a narrower window has to take its own, or Escape does nothing.
+  // Native keeps one modal in the stack for both, so turning a phone keeps what was typed in it.
   return panelActive && (mounted || visible || dialog.present) ? (
     <AdaptiveModalSheetPresentation
+      key={layout.host}
       {...props}
       layout={layout}
       dialog={dialog}
       onSheetDismissed={handleSheetDismissed}
     />
   ) : null;
+}
+
+function useIsMountedRef() {
+  const isMounted = useRef(true);
+  useLayoutEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
+  return isMounted;
 }
 
 function isFixedDesktopHeight(desktopHeight: DimensionValue | undefined): boolean {
@@ -985,16 +1041,19 @@ function AdaptiveModalSheetPresentation({
   desktopHeight,
   scrollable = true,
   bodyRef,
+  showsMoreBelow,
   presentation,
   contentStyle,
   bodyStyle,
   contextBridge = null,
   keyboard,
   initialFocus,
+  bodyMovesSheet,
 }: AdaptiveModalSheetProps & {
   layout: DialogPresentation;
   dialog: DialogLifetime;
-  onSheetDismissed: () => void;
+  /** `replaced`: the sheet was open when this presentation gave way to one in the other host. */
+  onSheetDismissed: (replaced: boolean) => void;
 }) {
   const { t } = useTranslation();
   const { dismissible, onClose, showCloseButton, autoDismissible, onBackdropPress } =
@@ -1045,10 +1104,11 @@ function AdaptiveModalSheetPresentation({
     onBack: handleBack,
   });
   const modalLayer = useGlobalOverlayLayer("modal", dialog.present);
+  const presented = useIsMountedRef();
   const handleDismiss = useCallback(() => {
     handleSheetDismiss();
-    onSheetDismissed();
-  }, [handleSheetDismiss, onSheetDismissed]);
+    onSheetDismissed(visible && !presented.current);
+  }, [handleSheetDismiss, onSheetDismissed, presented, visible]);
 
   const hasFixedDesktopHeight = isFixedDesktopHeight(desktopHeight);
   const desktopCardStyle = useMemo(
@@ -1104,6 +1164,10 @@ function AdaptiveModalSheetPresentation({
       axis: "vertical",
       disabled: surface !== "dialog" || !scrollable,
     });
+  const desktopMoreBelow = useMoreBelow(
+    desktopDragScrollProps,
+    [showsMoreBelow, scrollable, dialog.present].every(Boolean),
+  );
 
   if (surface === "sheet") {
     return (
@@ -1116,6 +1180,7 @@ function AdaptiveModalSheetPresentation({
         onChange={handleSheetChange}
         onDismiss={handleDismiss}
         backdropOpacity={0.45}
+        enableContentPanningGesture={bodyMovesSheet}
         enablePanDownToClose={autoDismissible}
         backdropDismissible={autoDismissible}
         onBackdropPress={onBackdropPress}
@@ -1136,6 +1201,7 @@ function AdaptiveModalSheetPresentation({
               footer={footerView}
               scrollable={scrollable}
               bodyRef={bodyRef}
+              showsMoreBelow={showsMoreBelow}
               bodyStyle={bodyStyle}
               contentStyle={contentStyle}
             >
@@ -1163,7 +1229,7 @@ function AdaptiveModalSheetPresentation({
         {scrollable ? (
           <ScrollView
             ref={desktopScrollRef}
-            {...desktopDragScrollProps}
+            {...desktopMoreBelow.scrollProps}
             style={styles.desktopScroll}
             contentContainerStyle={SCROLL_CONTENT_GROW}
             keyboardShouldPersistTaps="handled"
@@ -1181,6 +1247,7 @@ function AdaptiveModalSheetPresentation({
         ) : (
           <SheetContent style={[desktopStaticStyle, contentStyle]}>{children}</SheetContent>
         )}
+        {desktopMoreBelow.moreBelowFade}
       </View>
       {footerView}
       {header || !dismissible ? null : (

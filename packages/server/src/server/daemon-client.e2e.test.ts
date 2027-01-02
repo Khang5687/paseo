@@ -5,6 +5,7 @@ import { tmpdir, homedir } from "node:os";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -160,9 +161,7 @@ test("DaemonClient uploads file bytes to daemon temp storage", async () => {
     });
 
     const uploadId = result.file?.id ?? "";
-    expect(uploadId).toMatch(
-      /^upload_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    );
+    expect(uploadId).toMatch(/^\d{4}-\d{2}-\d{2}\/notes\.txt$/);
     expect(result).toEqual({
       requestId: "req-upload-e2e",
       file: {
@@ -171,7 +170,7 @@ test("DaemonClient uploads file bytes to daemon temp storage", async () => {
         fileName: "notes.txt",
         mimeType: "text/plain",
         size: 11,
-        path: path.join(daemon.paseoHome, "uploads", uploadId, "notes.txt"),
+        path: path.join(daemon.paseoHome, "uploads", uploadId),
       },
       error: null,
     });
@@ -315,6 +314,7 @@ test("DaemonClient uploads a >24 MiB multi-photo batch sequentially with support
     expect(createBlocks.filter((block) => block.type === "image")).toHaveLength(1);
 
     // Security invariant: reject paths outside paseoHome/uploads.
+    writeFileSync(path.join(daemon.paseoHome, "local-credential"), "secret");
     await expect(
       client.sendAgentMessage(agent.id, "Leak secret", {
         attachments: [
@@ -512,7 +512,11 @@ export default function contribute(server: { registerProvider(p: ProviderRegistr
       ]);
       expect(Object.keys(imageBlocks[0]!)).toEqual(["type", "data", "mimeType"]);
       expect(JSON.stringify(logged)).not.toContain("uploadedImage");
-      expect(JSON.stringify(logged)).not.toContain(upload.file!.path);
+      // The path is in the prompt once, as the note that lets an agent open the file.
+      expect(JSON.stringify(logged).split(upload.file!.path)).toHaveLength(2);
+      expect(logged.input.content).toContainEqual(
+        expect.objectContaining({ text: `[Image #1]: ${upload.file!.path}` }),
+      );
     }
 
     const timeline = await client.fetchAgentTimeline(agent.id, { projection: "canonical" });
@@ -788,7 +792,9 @@ test("listing commands after importing archived history does not call the provid
     await daemon.close();
 
     // Simulate an archived record from before timelines were stored in SQLite.
-    rmSync(path.join(daemon.paseoHome, "paseo.db"));
+    const database = new DatabaseSync(path.join(daemon.paseoHome, "paseo.db"));
+    database.exec("DELETE FROM timeline_scopes");
+    database.close();
     daemon = await startDaemon();
     client = connectClient(daemon.port);
     await client.connect();
@@ -1357,18 +1363,20 @@ test("handles session actions", async () => {
     },
   });
 
-  await expect(ctx.client.setVoiceMode(true, created.id)).resolves.toMatchObject({
-    enabled: true,
-    agentId: created.id,
-    accepted: true,
-    error: null,
-  });
-  await expect(ctx.client.setVoiceMode(false)).resolves.toMatchObject({
-    enabled: false,
-    agentId: null,
-    accepted: true,
-    error: null,
-  });
+  if (hasAnySpeech) {
+    await expect(ctx.client.setVoiceMode(true, created.id)).resolves.toMatchObject({
+      enabled: true,
+      agentId: created.id,
+      accepted: true,
+      error: null,
+    });
+    await expect(ctx.client.setVoiceMode(false)).resolves.toMatchObject({
+      enabled: false,
+      agentId: null,
+      accepted: true,
+      error: null,
+    });
+  }
 
   await ctx.client.deleteAgent(randomUUID());
   rmSync(cwd, { recursive: true, force: true });

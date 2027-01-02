@@ -3,14 +3,15 @@ import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { useMutation } from "@tanstack/react-query";
-import { getUploadMaxBytes } from "@/attachments/upload-limit";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { AccountAvatar } from "@/components/account-avatar";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { useToast } from "@/contexts/toast-context";
 import { useFilePicker } from "@/hooks/use-file-picker";
+import { readUploadSourceBytes } from "@/attachments/upload-source";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useAccountAvatarUri } from "./avatar";
 import { MAX_NAME_LENGTH, openEditProfileForm, type ProfileFormError } from "./edit-profile-form";
@@ -88,10 +89,10 @@ function OpenEditAccountSheet({
       if (!file) return null;
       return {
         mimeType: file.mimeType,
-        readBytes: () => file.readBytes(getUploadMaxBytes(client)),
+        readBytes: async () => readUploadSourceBytes(await file.openSource()),
       };
     });
-  }, [client, form, pickFiles]);
+  }, [form, pickFiles]);
 
   const submitError =
     state.error?.scope === "submit" ? t("devices.access.changeConnectionLost") : null;
@@ -102,18 +103,12 @@ function OpenEditAccountSheet({
         {submitError ? (
           <Alert size="sm" variant="error" description={submitError} testID="edit-profile-error" />
         ) : null}
-        <View style={styles.footerActions}>
-          <Button
-            variant="secondary"
-            style={styles.footerButton}
-            onPress={handleClose}
-            disabled={isSaving}
-          >
+        <SheetActions>
+          <Button variant="secondary" onPress={handleClose} disabled={isSaving}>
             {t("common.actions.cancel")}
           </Button>
           <Button
             variant="default"
-            style={styles.footerButton}
             onPress={handleSubmit}
             disabled={!canSave}
             loading={isSaving}
@@ -121,7 +116,7 @@ function OpenEditAccountSheet({
           >
             {t("accounts.profile.save")}
           </Button>
-        </View>
+        </SheetActions>
       </View>
     ),
     [canSave, handleClose, handleSubmit, isSaving, submitError, t],
@@ -200,13 +195,5 @@ const styles = StyleSheet.create((theme) => ({
   footer: {
     flex: 1,
     gap: theme.spacing[3],
-  },
-  footerActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
-  },
-  footerButton: {
-    minWidth: 112,
   },
 }));

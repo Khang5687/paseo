@@ -110,6 +110,8 @@ If you don't trust a page, read it in `Source`, which executes nothing. Source i
 
 Paseo wraps agent CLIs (Claude Code, Codex, OpenCode) but does not manage their authentication. Each agent provider handles its own credentials. Paseo never stores or transmits provider API keys. Agents run in your user context with your existing credentials.
 
+Agents, terminals, scripts, and plugins inherit the daemon's environment. List the variables only the daemon needs, such as speech keys, in `PASEO_PRIVATE_ENV` and they stay out of every process it starts. This stops accidental use. It is not a boundary against hostile code, which runs as the same user and can read the files those keys come from.
+
 ## Forge host trust
 
 Paseo only talks to a forge host that is either a known cloud host or one the forge CLI is already authenticated to. It never probes or routes credentials to an unauthenticated, remote-derived host.

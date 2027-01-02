@@ -1,4 +1,8 @@
-import type { DaemonClient, FileReadResult } from "@getpaseo/client/internal/daemon-client";
+import {
+  DaemonConnectionError,
+  type DaemonClient,
+  type FileReadResult,
+} from "@getpaseo/client/internal/daemon-client";
 import type { FileVersion } from "@getpaseo/protocol/messages";
 import { createAssistantImageFilePreviewAttachmentId } from "@/assistant-image/acquisition-cache";
 import {
@@ -19,6 +23,11 @@ import {
   defaultWorkspaceFileCache,
   type WorkspaceFileCache,
 } from "@/attachments/workspace-file-cache";
+import { canServeMedia, openMediaAddress } from "@/media-stream/address";
+import { readHostPieces } from "@/media-stream/copy-pieces";
+import { HostFile, HostFileChangedError } from "@/media-stream/host-file";
+import { LinkPace } from "@/media-stream/link-pace";
+import { openPiecesSource } from "@/media-stream/pieces-source";
 import type { FileKind, FileObservation, FileSession } from "./handle";
 
 export interface DaemonFileFeatures {
@@ -26,6 +35,22 @@ export interface DaemonFileFeatures {
   workspaceFileEditing: boolean;
   // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
   fileByteWrites: boolean;
+  // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
+  fileRangeReads: boolean;
+  // COMPAT(videoSmallCopies): added in v0.22.4, remove gate after 2027-06-29.
+  videoSmallCopies: boolean;
+}
+
+/** Everything a client reads comes over one link, so the next file starts with what is known of it. */
+const paces = new WeakMap<DaemonClient, LinkPace>();
+
+function linkPaceOf(client: DaemonClient): LinkPace {
+  let pace = paces.get(client);
+  if (!pace) {
+    pace = new LinkPace();
+    paces.set(client, pace);
+  }
+  return pace;
 }
 
 export interface DaemonFileSessionOptions {
@@ -189,6 +214,8 @@ export function createDaemonFileSession(
   const resolveUrl = options?.resolvePreviewUrl ?? resolveAttachmentPreviewUrl;
   const releaseUrl = options?.releasePreviewUrl ?? releaseAttachmentPreviewUrl;
   const retainAttachment = options?.retainAttachment ?? retainAttachmentForGarbageCollection;
+  const canRetry = (error: unknown) =>
+    error instanceof DaemonConnectionError || !client.isConnected;
   const persistedByBytes = new WeakMap<Uint8Array, AttachmentMetadata>();
 
   return {
@@ -223,7 +250,8 @@ export function createDaemonFileSession(
       return {
         initial: classify(initial),
         unsubscribe() {
-          void subscription.unsubscribe();
+          // A host that went away mid-unsubscribe has nothing left to stop.
+          subscription.unsubscribe().catch(() => undefined);
         },
       };
     },
@@ -263,6 +291,16 @@ export function createDaemonFileSession(
         ...expected,
       });
     },
+    async create({ cwd, path }) {
+      const nameStart = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+      const created = await client.createFileEntry({
+        cwd,
+        parentPath: path.slice(0, Math.max(nameStart - 1, 0)) || ".",
+        name: path.slice(nameStart),
+        kind: "file",
+      });
+      if (!created.success) throw new Error(created.error ?? "The file could not be created.");
+    },
     async createUrl({ target, bytes, mimeType }) {
       const attachment =
         persistedByBytes.get(bytes) ??
@@ -293,7 +331,82 @@ export function createDaemonFileSession(
         },
       };
     },
+    async openStream(target, stat, keepWhole) {
+      const { size, mimeType, revision } = stat;
+      if (!features.fileRangeReads || !canServeMedia || !revision) return null;
+      const file = new HostFile({
+        size,
+        async readPart(offset, length) {
+          const part = await client.readFileRange(target.cwd, target.path, { offset, length });
+          if (part.revision !== revision) throw new HostFileChangedError();
+          return part.bytes;
+        },
+        canRetry,
+        pace: linkPaceOf(client),
+        ...(keepWhole ? { onWhole: keepWhole.keep, keepWholeBytes: keepWhole.maxBytes } : {}),
+      });
+      const name = `media.${/\.(\w+)$/.exec(target.path)?.[1] ?? "bin"}`;
+      const media = {
+        size,
+        mimeType,
+        version: revision,
+        stream: (start: number, end: number) => file.stream(start, end),
+      };
+      const address = await openMediaAddress((asked) => (asked === name ? media : null));
+      return {
+        url: `${address.base}${name}`,
+        release() {
+          address.close();
+          file.close();
+        },
+      };
+    },
+    linkSpeed: () => linkPaceOf(client).speed(),
+    async findSmallCopy(target, { size, mimeType, revision }) {
+      if (!features.videoSmallCopies || !revision || !mimeType.startsWith("video/")) return null;
+      const copy = await client.getSmallCopy(target.cwd, target.path);
+      if (!copy) return null;
+      const { durationSeconds } = copy;
+      const pace = linkPaceOf(client);
+      return {
+        originalSpeed: (size * 8) / durationSeconds,
+        pace,
+        async open(onRefused) {
+          const viewing = createViewingId();
+          const pieces = readHostPieces({
+            durationSeconds,
+            pace,
+            canRetry,
+            onRefused,
+            async readPart(piece, offset, length) {
+              const range = { offset, length };
+              const wanted = { piece, viewing };
+              const part = await client.readFileRange(target.cwd, target.path, range, wanted);
+              if (part.revision !== revision) throw new HostFileChangedError();
+              return part.bytes;
+            },
+          });
+          const source = await openPiecesSource(pieces);
+          return {
+            url: source.url,
+            pieces: source.pieces,
+            release() {
+              source.close();
+              pieces.close();
+            },
+          };
+        },
+      };
+    },
   };
+}
+
+let viewings = 0;
+
+/** Tells the host one opened player from another, also from those of other devices. */
+function createViewingId(): string {
+  viewings += 1;
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${viewings}`;
 }
 
 function statFromRead(file: FileReadResult): Extract<FileObservation, { status: "ready" }> {

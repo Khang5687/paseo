@@ -1,0 +1,6 @@
+{
+  "pr": 411,
+  "title": "fix(app): mark the file read last in the Changes list",
+  "tests": ["packages/app/src/git/diff-pane.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/changed-file-beside-chat.spec.ts"]
+}

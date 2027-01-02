@@ -1,6 +1,7 @@
 package sh.paseo.switchcover
 
 import android.app.Activity
+import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
 import com.facebook.react.uimanager.PointerEvents
@@ -80,5 +81,22 @@ class SwitchCoverHostOverlayTest {
     } finally {
       down.recycle()
     }
+  }
+
+  @Test
+  fun aSeeThroughCoverHidesTheDeckAndASolidOneKeepsItDrawn() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val overlay = SwitchCoverOverlayViews(activity)
+
+    overlay.setCoverColor(Color.WHITE)
+    overlay.showCover(1080, 2400)
+    assertEquals(1f, overlay.deckContainer.alpha)
+
+    // A background picture can come on while the cover is up.
+    overlay.setCoverColor(Color.TRANSPARENT)
+    assertEquals(0f, overlay.deckContainer.alpha)
+
+    overlay.hideCover()
+    assertEquals(1f, overlay.deckContainer.alpha)
   }
 }

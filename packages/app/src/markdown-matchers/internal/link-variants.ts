@@ -12,7 +12,7 @@ export function buildLinkVariants(
   ordered: readonly HostMarkdownMatcher[],
   { theme, proseColor, builtInLinkPattern }: MarkdownLinkVariantOptions,
 ): MarkdownLinkVariants {
-  const linkLook = markdownLinkLook(theme);
+  const linkLook = markdownLinkLook(theme, proseColor);
   const variants: MarkdownLinkVariants = { [builtInLinkPattern]: linkLook };
   // A matcher without a style still gets an entry, so a later styled one cannot restyle its matches.
   for (const { pattern, style } of ordered) {

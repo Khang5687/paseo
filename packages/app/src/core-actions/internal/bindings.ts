@@ -193,30 +193,54 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Alt+Shift+T",
     when: { desktop: false, commandCenter: false },
   },
-  // --- Workspace index jump ---
+  // --- Project strip jump ---
+  // The plain digit group picks a project in the sidebar's project strip by its
+  // position there. The strip order is one the user sets by dragging, so these
+  // keys keep meaning one project while the rows inside it move around.
   {
-    id: "workspace-navigate-index-cmd-digit-mac",
-    actionId: "paseo/workspace.navigate.index",
+    id: "sidebar-project-navigate-index-cmd-digit-mac",
+    actionId: "paseo/sidebar.project.navigate.index",
     combo: "Cmd+Digit",
     when: { mac: true, desktop: true, commandCenter: false },
   },
   {
-    id: "workspace-navigate-index-ctrl-digit-non-mac",
-    actionId: "paseo/workspace.navigate.index",
+    id: "sidebar-project-navigate-index-ctrl-digit-non-mac",
+    actionId: "paseo/sidebar.project.navigate.index",
     combo: "Ctrl+Digit",
     when: { mac: false, desktop: true, commandCenter: false, terminal: false },
   },
   {
-    id: "workspace-navigate-index-alt-digit-web",
-    actionId: "paseo/workspace.navigate.index",
+    id: "sidebar-project-navigate-index-alt-digit-web",
+    actionId: "paseo/sidebar.project.navigate.index",
     combo: "Alt+Digit",
     when: { desktop: false, commandCenter: false },
   },
-  // --- Tab index jump ---
+  // --- Workspace index jump ---
+  // The project strip took the plain digit group, so the Nth visible row adds Alt.
   {
-    id: "workspace-tab-navigate-index-cmd-alt-digit-mac-desktop",
-    actionId: "paseo/workspace.tab.navigate.index",
+    id: "workspace-navigate-index-cmd-alt-digit-mac",
+    actionId: "paseo/workspace.navigate.index",
     combo: "Cmd+Alt+Digit",
+    when: { mac: true, desktop: true, commandCenter: false },
+  },
+  {
+    id: "workspace-navigate-index-ctrl-alt-digit-non-mac",
+    actionId: "paseo/workspace.navigate.index",
+    combo: "Ctrl+Alt+Digit",
+    when: { mac: false, desktop: true, commandCenter: false, terminal: false },
+  },
+  {
+    id: "workspace-navigate-index-ctrl-alt-digit-web",
+    actionId: "paseo/workspace.navigate.index",
+    combo: "Ctrl+Alt+Digit",
+    when: { desktop: false, commandCenter: false },
+  },
+  // --- Tab index jump ---
+  // Cmd+Alt+Digit went to the row jump on Mac desktop; tabs take the free Ctrl group.
+  {
+    id: "workspace-tab-navigate-index-ctrl-digit-mac-desktop",
+    actionId: "paseo/workspace.tab.navigate.index",
+    combo: "Ctrl+Digit",
     when: { mac: true, desktop: true, commandCenter: false },
   },
   {
@@ -266,6 +290,30 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     id: "workspace-navigate-relative-alt-right-web",
     actionId: "paseo/workspace.next",
     combo: "Alt+]",
+    when: { desktop: false, commandCenter: false },
+  },
+  // --- Next workspace waiting on you ---
+  // The browser keeps Cmd/Ctrl+J for downloads, so web uses Alt+J. A terminal reads Ctrl+J as a
+  // newline, so the Windows and Linux binding leaves terminals alone.
+  {
+    id: "workspace-waiting-next-cmd-j-mac",
+    actionId: "paseo/workspace.waiting.next",
+    combo: "Cmd+J",
+    repeat: false,
+    when: { mac: true, desktop: true, commandCenter: false },
+  },
+  {
+    id: "workspace-waiting-next-ctrl-j-non-mac",
+    actionId: "paseo/workspace.waiting.next",
+    combo: "Ctrl+J",
+    repeat: false,
+    when: { mac: false, desktop: true, commandCenter: false, terminal: false },
+  },
+  {
+    id: "workspace-waiting-next-alt-j-web",
+    actionId: "paseo/workspace.waiting.next",
+    combo: "Alt+J",
+    repeat: false,
     when: { desktop: false, commandCenter: false },
   },
   // --- Fast MRU workspace switcher ---
@@ -423,49 +471,29 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     when: { mac: true, commandCenter: false },
   },
   // --- New terminal ---
-  // Keep the binding ids stable so saved overrides from the former Cmd/Ctrl+Shift+T defaults survive.
+  // Cmd/Ctrl+J is "next workspace waiting on you" and Ctrl+` the chat terminal drawer, so this
+  // keeps Ctrl+Shift+`. Keep the binding ids stable so saved overrides from the former
+  // Cmd/Ctrl+Shift+T defaults survive.
   {
     id: "workspace-terminal-new-cmd-shift-t-mac",
     actionId: "paseo/workspace.terminal.new",
-    combo: "Cmd+J",
+    combo: "Ctrl+Shift+`",
     when: { mac: true, commandCenter: false },
   },
   {
     id: "workspace-terminal-new-ctrl-shift-t-non-mac",
     actionId: "paseo/workspace.terminal.new",
-    combo: "Ctrl+J",
-    when: { mac: false, commandCenter: false },
-    defaultWhen: { mac: false, commandCenter: false, terminal: false },
-  },
-  // Silent compat/muscle-memory aliases: never advertised, conflict-free, and
-  // suppressed when the platform's primary binding is overridden or unassigned.
-  {
-    id: "workspace-terminal-new-ctrl-shift-backquote-mac",
-    actionId: "paseo/workspace.terminal.new",
-    combo: "Ctrl+Shift+`",
-    when: { mac: true, commandCenter: false },
-    silent: true,
-  },
-  {
-    id: "workspace-terminal-new-ctrl-backquote-mac",
-    actionId: "paseo/workspace.terminal.new",
-    combo: "Ctrl+`",
-    when: { mac: true, commandCenter: false },
-    silent: true,
-  },
-  {
-    id: "workspace-terminal-new-ctrl-shift-backquote-non-mac",
-    actionId: "paseo/workspace.terminal.new",
     combo: "Ctrl+Shift+`",
     when: { mac: false, commandCenter: false },
-    silent: true,
   },
+  // --- Chat terminal drawer ---
+  // Ctrl+` on every platform, as VS Code's Toggle Terminal. It also fires from a focused
+  // terminal, so the same key hides the drawer and hands focus back to the composer.
   {
-    id: "workspace-terminal-new-ctrl-backquote-non-mac",
-    actionId: "paseo/workspace.terminal.new",
+    id: "workspace-terminal-drawer-toggle-ctrl-backquote",
+    actionId: "paseo/workspace.terminal.drawer.toggle",
     combo: "Ctrl+`",
-    when: { mac: false, commandCenter: false },
-    silent: true,
+    when: { commandCenter: false },
   },
   // --- Command center ---
   {
@@ -577,6 +605,38 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     actionId: "paseo/theme.cycle",
     combo: "Ctrl+Alt+T",
     when: { mac: false, commandCenter: false, terminal: false },
+  },
+  // --- Screenshot with plain background ---
+  // Mac desktop app only: it opens CleanShot X, a Mac app. macOS keeps Cmd+Shift+3, 4 and 5 for
+  // its own screenshots; Cmd+Shift+2 sits next to them and is free.
+  {
+    id: "capture-plain-background-cmd-shift-2-mac",
+    actionId: "paseo/capture.plain-background",
+    combo: "Cmd+Shift+2",
+    when: { mac: true, desktop: true, commandCenter: false },
+  },
+  // --- Find in the open chat ---
+  // Terminals and browser panes have their own Find on this key. On a Mac Ctrl+F stays the text
+  // caret's.
+  {
+    id: "agent-find-cmd-f-mac",
+    actionId: "paseo/agent.find",
+    combo: "Cmd+F",
+    when: {
+      mac: true,
+      commandCenter: false,
+      focusScope: ["message-input", "editable", "other"],
+    },
+  },
+  {
+    id: "agent-find-ctrl-f-non-mac",
+    actionId: "paseo/agent.find",
+    combo: "Ctrl+F",
+    when: {
+      mac: false,
+      commandCenter: false,
+      focusScope: ["message-input", "editable", "other"],
+    },
   },
   // --- Message input ---
   {

@@ -111,7 +111,7 @@ afterEach(() => {
     hiddenFromTrack: new Set(),
     pendingArchivedIds: new Set(),
     archiveFenceByParent: new Map(),
-    trackedParents: new Set(),
+    trackedParents: new Map(),
   });
   vi.restoreAllMocks();
 });

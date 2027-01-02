@@ -14,14 +14,16 @@ export interface IsolatedSupervisor {
   diagnostics: () => string;
 }
 
-// Launches the dev supervisor on its own home with network services off. No PASEO_ variable from
-// `env` reaches it.
+// Launches the dev supervisor on its own home with network services off. No PASEO_ variable and no
+// provider login from `env` reaches it; a test names the ones it needs in `ownEnv`.
 export function spawnIsolatedSupervisor({
   home,
   env = process.env,
+  ownEnv = {},
 }: {
   home: string;
   env?: NodeJS.ProcessEnv;
+  ownEnv?: Record<string, string>;
 }): IsolatedSupervisor {
   const withoutPaseo = Object.fromEntries(
     Object.entries(env).filter(([key]) => !key.startsWith("PASEO_")),
@@ -41,6 +43,7 @@ export function spawnIsolatedSupervisor({
         PASEO_DICTATION_ENABLED: "0",
         PASEO_VOICE_MODE_ENABLED: "0",
         CI: "true",
+        ...ownEnv,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },

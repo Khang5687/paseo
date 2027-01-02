@@ -42,8 +42,9 @@ const NativeSwitchMountMarker = requireNativeView<SwitchMountMarkerNativeProps>(
   "SwitchMountMarker",
 );
 
+// Over a background picture `canvas` is transparent; the host then hides the deck under the cover.
 const mapCoverTheme = (theme: Theme) => ({
-  coverColor: theme.colors.surface0,
+  coverColor: theme.colors.canvas,
   spinnerColor: theme.colors.foregroundMuted,
 });
 

@@ -3,6 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
 import { RetainedPanel } from "@/components/retained-panel";
 import { ShellLayoutFreezeBoundary } from "@/shell-layout/provider";
+import { DeadLinkView } from "@/navigation/dead-link-view";
 import { useHasHydratedWorkspaces, useWorkspaceExists } from "@/stores/session-store-hooks";
 import { useDirectoryDemand } from "@/hooks/use-directory-demand";
 import { WorkspaceScreen } from "@/screens/workspace/workspace-screen";
@@ -18,6 +19,8 @@ import {
   resolveWorkspaceDeckEntries,
   shouldKeepWorkspaceDeckEntryMounted,
 } from "@/screens/workspace/workspace-deck-retention";
+import { setBuiltWorkspaces } from "@/screens/workspace/built-workspaces";
+import { subscribeWorkspaceDeckMemory } from "@/screens/workspace/workspace-deck-memory";
 import {
   resolveWorkspaceDeckSlots,
   type WorkspaceDeckSlots,
@@ -35,7 +38,7 @@ export default function HostWorkspaceIndexRoute() {
 }
 
 function HostWorkspaceRouteContent() {
-  const activeWorkspace = useHostWorkspaceRoute();
+  const { activeWorkspace, isBrokenLink } = useHostWorkspaceRoute();
   // A restored workspace with no open chat has nothing else demanding its host's directory on a
   // phone, where the sidebar only demands while its panel is active. Without demand the deck
   // waits on workspace hydration that never starts.
@@ -43,6 +46,7 @@ function HostWorkspaceRouteContent() {
   const [deckSlots] = useState(resolveWorkspaceDeckSlots);
   const deckWorkspace = useDeckWorkspace(activeWorkspace);
 
+  if (isBrokenLink) return <DeadLinkView reason="brokenWorkspace" />;
   return (
     <LayoutCommitDeferralProvider value={deckWorkspace?.key ?? null}>
       <WorkspaceDeck activeSelection={deckWorkspace} slots={deckSlots} />
@@ -69,6 +73,17 @@ function WorkspaceDeckImpl({
       ? ([{ selection: activeSelection, inactiveSince: null }] as RetainedWorkspaceSelection[])
       : ([] as RetainedWorkspaceSelection[]),
   }));
+
+  const unmountInactiveWorkspaces = useCallback(() => {
+    setRetentionState((current) => ({
+      ...current,
+      entries: current.entries.filter((entry) => entry.inactiveSince === null),
+    }));
+  }, []);
+  useEffect(
+    () => subscribeWorkspaceDeckMemory(unmountInactiveWorkspaces),
+    [unmountInactiveWorkspaces],
+  );
 
   const reconciliationNow = Date.now();
   let currentRetainedSelections = retentionState.entries;
@@ -111,8 +126,11 @@ function WorkspaceDeckImpl({
   );
 
   useLayoutEffect(() => {
-    models.retain(new Set(currentRetainedSelections.map((entry) => entry.selection.key)));
+    const keys = new Set(currentRetainedSelections.map((entry) => entry.selection.key));
+    models.retain(keys);
+    setBuiltWorkspaces(keys);
   }, [currentRetainedSelections, models]);
+  useLayoutEffect(() => () => setBuiltWorkspaces(new Set()), []);
 
   useEffect(() => {
     const expirationDelay = getNextWorkspaceDeckExpirationDelay({

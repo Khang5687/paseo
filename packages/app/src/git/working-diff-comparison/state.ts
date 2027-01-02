@@ -28,6 +28,15 @@ export function workingDiffComparisonKey(input: WorkingDiffCheckoutIdentity): st
   return `working-diff:server=${encodeURIComponent(input.serverId.trim())}:${checkout}`;
 }
 
+/** Without a base, as in a repository with no commits, everything that changed is uncommitted. */
+export function availableComparison(
+  comparison: WorkingDiffComparison,
+  checkout: { isGit: boolean; baseRef: string | undefined },
+): WorkingDiffComparison {
+  const hasNoBase = checkout.isGit && !checkout.baseRef;
+  return hasNoBase && comparison === "all" ? "uncommitted" : comparison;
+}
+
 export function selectWorkingDiffComparisonInState(
   state: WorkingDiffComparisonState,
   input: WorkingDiffCheckoutIdentity & {

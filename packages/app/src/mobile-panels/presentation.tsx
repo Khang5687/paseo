@@ -6,6 +6,7 @@ import { isWeb } from "@/constants/platform";
 import { useLeadingRegionLayout, useTrailingRegionLayout } from "@/shell-layout";
 import { useWindowChromeCorners, WindowChromeRootRegion } from "@/utils/desktop-window";
 import { usePanelStore, type MobilePanelView } from "@/stores/panel-store";
+import { useClosingOverlayMark } from "./closing-overlay-mark";
 import { isMobilePanelOverlayInteractive } from "./model";
 import { PanelMotionView, usePanelMotionStyles } from "./position-driver";
 import { useIsMobilePanelActive, useMobilePanelsRuntime } from "./provider";
@@ -43,6 +44,7 @@ export function MobilePanelOverlay({
 
   const motionStyles = usePanelMotionStyles(positionDriver, { isLeft, width, docked });
   const { dockedShared } = motionStyles;
+  const markedHostRef = useClosingOverlayMark({ dockedShared, motionState, panel });
 
   // Pointer ownership follows the UI-thread motionTarget, so a close swipe or tap lands as soon as
   // a panel starts opening and passes through as soon as it starts closing, without waiting for
@@ -82,6 +84,7 @@ export function MobilePanelOverlay({
       {/* Fabric needs an always-mounted native host to attach the close handler while the
           retained panel content is hidden. nativeID keeps that host registered. */}
       <Animated.View
+        ref={markedHostRef}
         accessibilityElementsHidden={!isOpen}
         collapsable={false}
         importantForAccessibility={isOpen ? "auto" : "no-hide-descendants"}

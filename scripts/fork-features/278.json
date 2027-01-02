@@ -1,0 +1,5 @@
+{
+  "pr": 278,
+  "title": "fix(fork): skip Mac smoke signing asserts for builds without a Team ID",
+  "tests": ["packages/desktop/src/daemon/desktop-packaging.test.ts"]
+}

@@ -9,7 +9,13 @@
  *   vi.mock("@gorhom/bottom-sheet", async () =>
  *     (await import("@/test/recording-bottom-sheet")).bottomSheetModule);
  */
-import React, { useImperativeHandle, useState, useSyncExternalStore, type ReactNode } from "react";
+import React, {
+  useImperativeHandle,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 
 type SheetEvent = "present" | "dismiss";
 
@@ -23,6 +29,7 @@ function createRecorder() {
   let callbackOwner: symbol | null = null;
   let latestOnChange: ((index: number) => void) | undefined;
   let latestOnDismiss: (() => void) | undefined;
+  let canDragAway: boolean | undefined;
 
   function putPortal(next: ReactNode, owner: symbol | null = null) {
     portalNode = next;
@@ -64,6 +71,13 @@ function createRecorder() {
       latestOnChange = onChange;
       latestOnDismiss = onDismiss;
     },
+    setCanDragAway(next: boolean | undefined) {
+      canDragAway = next;
+    },
+    /** Whether the sheet last drawn can be dragged down until it closes. */
+    get canDragAway() {
+      return canDragAway;
+    },
     /** Gorhom reports the sheet reached a detent. */
     emitChange(index: number) {
       latestOnChange?.(index);
@@ -87,6 +101,7 @@ function createRecorder() {
       callbackOwner = null;
       latestOnChange = undefined;
       latestOnDismiss = undefined;
+      canDragAway = undefined;
     },
   };
 }
@@ -131,10 +146,14 @@ const BottomSheetModal = React.forwardRef(function BottomSheetModal(
     children,
     onChange,
     onDismiss,
+    enablePanDownToClose,
+    backdropComponent: Backdrop,
   }: {
     children?: ReactNode;
     onChange?: (index: number) => void;
     onDismiss?: () => void;
+    enablePanDownToClose?: boolean;
+    backdropComponent?: ComponentType;
   },
   ref,
 ) {
@@ -142,6 +161,7 @@ const BottomSheetModal = React.forwardRef(function BottomSheetModal(
   const ownerRef = React.useRef<symbol | null>(null);
   if (!ownerRef.current) ownerRef.current = Symbol("modal");
   sheetRecorder.setCallbacks(ownerRef.current, onChange, onDismiss);
+  sheetRecorder.setCanDragAway(enablePanDownToClose);
   React.useEffect(() => {
     const owner = ownerRef.current!;
     sheetRecorder.recordMount();
@@ -167,7 +187,12 @@ const BottomSheetModal = React.forwardRef(function BottomSheetModal(
     }),
     [],
   );
-  return presented ? <Portal>{children}</Portal> : null;
+  return presented ? (
+    <Portal>
+      {Backdrop ? <Backdrop /> : null}
+      {children}
+    </Portal>
+  ) : null;
 });
 
 export const bottomSheetModule = {
@@ -193,7 +218,7 @@ export const bottomSheetModule = {
     animatedPosition: shared(0),
     enableDynamicSizing: true,
   }),
-  useBottomSheetModal: () => ({ dismiss: noop }),
+  useBottomSheetModal: () => ({ dismiss: () => sheetRecorder.recordEvent("dismiss") }),
   useBottomSheet: () => ({ close: noop }),
   useBottomSheetModalInternal: () => ({ hostName: "recorder" }),
 };

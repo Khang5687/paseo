@@ -1,7 +1,7 @@
 // A tap on a sidebar section header's label folds the section, like a tap anywhere else on the bar.
 // Android ignores `pointerEvents` on a Text, so a label drawn over the bar's press target took the
-// touch and dropped it. Open the phone sidebar with Pinned, Workspaces and any Plugins expanded and
-// their headers on screen, then run:
+// touch and dropped it. Open the phone sidebar with Pinned and Workspaces expanded and their headers
+// on screen, then run:
 // ANDROID_SERIAL=emulator-5554 node packages/app/e2e/mobile/sidebar-section-header/android.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -11,10 +11,8 @@ const serial = process.env.ANDROID_SERIAL;
 assert.ok(serial, "Set ANDROID_SERIAL to the device owned by this test");
 const session = process.env.PASEO_DEVICE_SESSION ?? "sidebar-section-header";
 
-// Each header, and a node that is on screen only while its section is open. Plugins shows only
-// when a plugin adds sidebar items.
+// Each header, and a node that is on screen only while its section is open.
 const SECTIONS = [
-  { header: "sidebar-plugins-header", body: "sidebar-plugins", optional: true },
   { header: "sidebar-pinned-section-header", body: "sidebar-pinned-list" },
   { header: "sidebar-workspaces-section-header", body: "sidebar-project-list" },
 ];
@@ -86,15 +84,10 @@ const TARGETS = {
   },
 };
 
-const initial = snapshot();
-const sections = SECTIONS.filter(
-  (section) => !section.optional || initial.some((node) => node.identifier === section.header),
-);
-
 // Fold every section, then open them again, so each header moves as the ones above it fold.
 for (const [target, locate] of Object.entries(TARGETS)) {
   for (const open of [false, true]) {
-    for (const section of sections) {
+    for (const section of SECTIONS) {
       const nodes = snapshot();
       assert.equal(
         isOpen(nodes, section),

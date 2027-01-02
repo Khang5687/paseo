@@ -1,6 +1,7 @@
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import type { ProcessEnvRecord } from "./paseo-env.js";
+import { noteWork } from "./stop-recorder.js";
 import { runQuarantinedGitFetch } from "../utils/git-quarantined-fetch.js";
 import { runGitCommand, type RunGitCommand } from "../utils/run-git-command.js";
 
@@ -270,6 +271,7 @@ export async function tryReadWorkspaceGitRefs(
 }
 
 export function parseWorkspaceGitRefs(stdout: string): Map<string, string> {
+  const startedAt = performance.now();
   const refs = new Map<string, string>();
   for (const line of stdout.split("\n")) {
     const [ref, objectId] = line.split("\0");
@@ -277,6 +279,7 @@ export function parseWorkspaceGitRefs(stdout: string): Map<string, string> {
       refs.set(ref, objectId);
     }
   }
+  noteWork("git", startedAt, "refs");
   return refs;
 }
 

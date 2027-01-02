@@ -19,6 +19,8 @@ export interface ChangedFilesTreeProps {
   files: DiffFileHeader[];
   mode: WorkingDiffMode;
   onSelectFile: (path: string) => void;
+  /** The file read beside the chat. The mark follows it, and stays on the last one after it closes. */
+  shownPath?: string | null;
   collapsedFolderPaths: string[];
   onCollapsedFolderPathsChange: (paths: string[]) => void;
 }
@@ -28,10 +30,16 @@ export function ChangedFilesTree({
   files,
   mode,
   onSelectFile,
+  shownPath = null,
   collapsedFolderPaths,
   onCollapsedFolderPathsChange,
 }: ChangedFilesTreeProps) {
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(shownPath);
+  const [followedPath, setFollowedPath] = useState(shownPath);
+  if (shownPath !== followedPath) {
+    setFollowedPath(shownPath);
+    if (shownPath !== null) setSelectedPath(shownPath);
+  }
   const compressedTree = useMemo(() => compressSingleChildChains(buildDiffTree(files)), [files]);
   const allFolderPaths = useMemo(() => collectDirPaths(compressedTree), [compressedTree]);
   const collapsedFolders = useMemo(() => new Set(collapsedFolderPaths), [collapsedFolderPaths]);

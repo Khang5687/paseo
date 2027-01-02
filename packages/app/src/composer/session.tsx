@@ -31,6 +31,8 @@ export interface ComposerInput {
   setText: (text: string) => void;
   /** Inserts at the cursor, replacing the selection. */
   insertText: (text: string) => void;
+  /** Marks the prompt as spoken, as if it came from the message box mic. */
+  markSpoken: () => void;
   attachments: readonly UserComposerAttachment[];
   changeAttachments: (
     updater: (current: UserComposerAttachment[]) => UserComposerAttachment[],

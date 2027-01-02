@@ -19,14 +19,13 @@ export function PromptText(props: PromptTextProps): ReactElement {
   return <PromptTextView {...props} showsSourceRuns={SHOWS_SOURCE_RUNS} />;
 }
 
-const SOURCE_RUNS: Paint<ReactNode> = {
-  text: (source) => source,
-  pill: (pill, start) => (
-    <Text key={start} style={[runStyles[pill.ink], runStyles[pill.fill]]}>
-      {pill.source}
-    </Text>
-  ),
-};
+const paintPill: Paint<ReactNode>["pill"] = (pill, start) => (
+  <Text key={start} style={[runStyles[pill.ink], runStyles[pill.fill]]}>
+    {pill.source}
+  </Text>
+);
+
+const paintAsWritten: Paint<ReactNode>["text"] = (source) => source;
 
 /** `PromptText` with the choice of source runs made by the caller. */
 export function PromptTextView({
@@ -34,11 +33,15 @@ export function PromptTextView({
   prompt,
   style,
   testID,
+  paintText = paintAsWritten,
   showsSourceRuns,
 }: PromptTextProps & { showsSourceRuns: boolean }): ReactElement {
   const content = useMemo(
-    () => (showsSourceRuns ? renderSent(prompt, source, SOURCE_RUNS) : source),
-    [showsSourceRuns, prompt, source],
+    () =>
+      showsSourceRuns
+        ? renderSent(prompt, source, { text: paintText, pill: paintPill })
+        : paintText(source, 0),
+    [showsSourceRuns, prompt, source, paintText],
   );
   return (
     <AppearanceText selectable style={style} testID={testID} dataSet={MESSAGE_TEXT_DATASET}>

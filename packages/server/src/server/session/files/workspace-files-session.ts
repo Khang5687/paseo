@@ -9,12 +9,14 @@ import {
   type FileTransferFrame,
 } from "@getpaseo/protocol/binary-frames/index";
 import type {
+  DirectorySubscribeRequest,
   FileDownloadTokenRequest,
   FileEntryCreateRequest,
   FileEntryDeleteRequest,
   FileEntryDuplicateRequest,
   FileEntryRenameRequest,
   FileExplorerRequest,
+  FileGetSmallCopyRequest,
   FileUploadRequest,
   FileSubscribeRequest,
   FileUnsubscribeRequest,
@@ -33,10 +35,23 @@ import {
   listDirectoryEntries,
   readExplorerFile,
   renameExplorerEntry,
+  resolveExplorerFilePath,
   streamExplorerFile,
   writeExplorerFile,
+  type FileRange,
 } from "../../file-explorer/service.js";
+import {
+  SmallCopyOvertakenError,
+  SmallCopyTakenError,
+  type CopySource,
+  type SmallCopies,
+} from "../../small-copies/index.js";
 import type { FileObserver } from "../../file-explorer/observer.js";
+import {
+  workspaceDirectoryObserver,
+  type DirectoryObserver,
+  type DirectorySubscription,
+} from "../../file-explorer/directory-observer.js";
 import { getProjectIcon } from "../../../utils/project-icon.js";
 import { DAEMON_STATE_ACCESS_MESSAGE, type DaemonStateGuard } from "../../daemon-state-guard.js";
 
@@ -61,6 +76,18 @@ export interface WorkspaceFilesSessionOptions {
   daemonState: DaemonStateGuard;
   logger: pino.Logger;
   fileObserver: FileObserver;
+  directoryObserver?: DirectoryObserver;
+  smallCopies?: SmallCopies;
+}
+
+/** What a binary transfer says about the bytes it brings. */
+interface SentFile {
+  mimeType: string;
+  size: number;
+  encoding: "utf-8" | "binary";
+  modifiedAt: string;
+  revision: string;
+  chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
 }
 
 /**
@@ -77,7 +104,9 @@ export class WorkspaceFilesSession {
   private readonly logger: pino.Logger;
   private readonly fileUploads: FileUploadStore;
   private readonly fileObserver: FileObserver;
+  private readonly directoryObserver: DirectoryObserver;
   private readonly daemonState: DaemonStateGuard;
+  private readonly smallCopies: SmallCopies | undefined;
 
   constructor(options: WorkspaceFilesSessionOptions) {
     this.host = options.host;
@@ -85,7 +114,9 @@ export class WorkspaceFilesSession {
     this.logger = options.logger;
     this.fileUploads = new FileUploadStore({ paseoHome: options.paseoHome });
     this.fileObserver = options.fileObserver;
+    this.directoryObserver = options.directoryObserver ?? workspaceDirectoryObserver;
     this.daemonState = options.daemonState;
+    this.smallCopies = options.smallCopies;
   }
 
   private reachesDaemonState(cwd: string, relativePath: string): boolean {
@@ -167,6 +198,61 @@ export class WorkspaceFilesSession {
           requestId: request.requestId,
         },
       });
+    }
+  }
+
+  async handleDirectorySubscribeRequest(
+    request: DirectorySubscribeRequest,
+    ownership: SessionDelivery,
+  ): Promise<void> {
+    let bootstrap: Promise<DirectorySubscription> | undefined;
+    const owner = ownership.begin(
+      "files",
+      undefined,
+      async () => {
+        await bootstrap?.then(
+          (subscription) => subscription.unsubscribe(),
+          () => undefined,
+        );
+      },
+      `directory:${request.requestId}`,
+    );
+    let ready = false;
+    let pending = false;
+    const emitUpdate = () =>
+      owner.emit({
+        type: "fs.directory.update",
+        payload: { subscriptionId: owner.responseId, cwd: request.cwd, path: request.path },
+      });
+    const respond = (error: string | null) =>
+      this.host.emit({
+        type: "fs.directory.subscribe.response",
+        payload: {
+          subscriptionId: owner.responseId,
+          cwd: request.cwd,
+          path: request.path,
+          error,
+          requestId: request.requestId,
+        },
+      });
+    try {
+      this.assertOutsideDaemonState(request.cwd, request.path);
+      bootstrap = this.directoryObserver.subscribe({ cwd: request.cwd, path: request.path }, () => {
+        if (owner.signal.aborted) return;
+        if (ready) emitUpdate();
+        else pending = true;
+      });
+      const subscription = await bootstrap;
+      if (owner.signal.aborted) {
+        subscription.unsubscribe();
+        return;
+      }
+      respond(null);
+      ready = true;
+      if (pending) emitUpdate();
+    } catch (error) {
+      await owner.release();
+      respond(getErrorMessage(error));
     }
   }
 
@@ -378,40 +464,18 @@ export class WorkspaceFilesSession {
           throw new Error("File is too large to display");
         }
       }
-      if (request.acceptBinary && this.host.hasBinaryChannel()) {
-        await streamExplorerFile({ root: cwd, relativePath: requestedPath }, async (file) => {
-          await this.host.emitBinary(
-            encodeFileTransferFrame({
-              opcode: FileTransferOpcode.FileBegin,
-              requestId,
-              metadata: {
-                mime: file.mimeType,
-                size: file.size,
-                encoding: file.encoding,
-                modifiedAt: file.modifiedAt,
-                revision: file.revision,
-              },
-            }),
-            source,
-          );
-          for await (const chunk of file.chunks) {
-            await this.host.emitBinary(
-              encodeFileTransferFrame({
-                opcode: FileTransferOpcode.FileChunk,
-                requestId,
-                payload: chunk,
-              }),
-              source,
-            );
-          }
-          await this.host.emitBinary(
-            encodeFileTransferFrame({
-              opcode: FileTransferOpcode.FileEnd,
-              requestId,
-            }),
-            source,
-          );
-        });
+      const { range, smallCopy } = request;
+      const binary = request.acceptBinary && this.host.hasBinaryChannel();
+      if ((range || smallCopy) && !binary) {
+        throw new Error("A part of a file needs the binary channel");
+      }
+      if (smallCopy) {
+        const part = await this.readSmallCopy({ cwd, path: requestedPath, range, ...smallCopy });
+        await this.sendFile(part, requestId, source);
+      } else if (binary) {
+        await streamExplorerFile({ root: cwd, relativePath: requestedPath, range }, (file) =>
+          this.sendFile(file, requestId, source),
+        );
       } else {
         const file = await readExplorerFile({
           root: cwd,
@@ -435,7 +499,10 @@ export class WorkspaceFilesSession {
         );
       }
     } catch (error) {
-      this.logger.error(
+      // The player goes on with the original, or with the part it jumped to.
+      const isExpected =
+        error instanceof SmallCopyTakenError || error instanceof SmallCopyOvertakenError;
+      this.logger[isExpected ? "debug" : "error"](
         { err: error, cwd, path: requestedPath },
         `Failed to fulfill file explorer request for workspace ${cwd}`,
       );
@@ -455,6 +522,89 @@ export class WorkspaceFilesSession {
         source,
       );
     }
+  }
+
+  private async sendFile(file: SentFile, requestId: string, source?: object): Promise<void> {
+    await this.host.emitBinary(
+      encodeFileTransferFrame({
+        opcode: FileTransferOpcode.FileBegin,
+        requestId,
+        metadata: {
+          mime: file.mimeType,
+          size: file.size,
+          encoding: file.encoding,
+          modifiedAt: file.modifiedAt,
+          revision: file.revision,
+        },
+      }),
+      source,
+    );
+    for await (const chunk of file.chunks) {
+      await this.host.emitBinary(
+        encodeFileTransferFrame({
+          opcode: FileTransferOpcode.FileChunk,
+          requestId,
+          payload: chunk,
+        }),
+        source,
+      );
+    }
+    await this.host.emitBinary(
+      encodeFileTransferFrame({ opcode: FileTransferOpcode.FileEnd, requestId }),
+      source,
+    );
+  }
+
+  async handleFileGetSmallCopyRequest(request: FileGetSmallCopyRequest): Promise<void> {
+    const { cwd, path: requestedPath, requestId } = request;
+    let copy: { durationSeconds: number } | null = null;
+    let failure: string | null = null;
+    try {
+      this.assertOutsideDaemonState(cwd, requestedPath);
+      const video = await this.findVideo(cwd, requestedPath);
+      copy = (await this.smallCopies?.describe(video)) ?? null;
+    } catch (error) {
+      failure = getErrorMessage(error);
+    }
+    this.host.emit({
+      type: "fs.file.get_small_copy.response",
+      payload: { copy, error: failure, requestId },
+    });
+  }
+
+  /** A part past the end of the piece is empty, so a reader finds the end without knowing the size. */
+  private async readSmallCopy(input: {
+    cwd: string;
+    path: string;
+    piece: number;
+    viewing: string;
+    range?: FileRange;
+  }): Promise<SentFile> {
+    if (!this.smallCopies) throw new Error("This host makes no small copies.");
+    const video = await this.findVideo(input.cwd, input.path);
+    const piece = await this.smallCopies.readPiece(video, input.piece, input.viewing);
+    const { offset, length } = input.range ?? { offset: 0, length: piece.byteLength };
+    const part = piece.subarray(offset, offset + length);
+    return {
+      mimeType: "video/mp2t",
+      size: part.byteLength,
+      encoding: "binary",
+      modifiedAt: video.modifiedAt,
+      revision: video.revision,
+      chunks: part.byteLength > 0 ? [part] : [],
+    };
+  }
+
+  private async findVideo(
+    cwd: string,
+    relativePath: string,
+  ): Promise<CopySource & { modifiedAt: string }> {
+    const target = { root: cwd, relativePath };
+    const version = await getExplorerFileVersion(target);
+    if (version.status !== "ready") throw new Error("File unavailable.");
+    if (!version.mimeType?.startsWith("video/")) throw new Error("This file is not a video.");
+    const { revision, size, modifiedAt } = version;
+    return { file: await resolveExplorerFilePath(target), revision, size, modifiedAt };
   }
 
   handleFileUploadRequest(request: FileUploadRequest, ownership: SessionDelivery): void {

@@ -14,6 +14,7 @@ import {
   type BackgroundVisibility,
 } from "../../agent/directory.js";
 import { resolveEffectiveThinkingOptionId, toAgentPayload } from "../../agent/agent-projections.js";
+import { visibleLabels, type AgentView } from "../../hidden-chats/agent-view.js";
 import type { PersistedWorkspaceRecord } from "../../workspace-registry.js";
 
 type AgentUpdatePayload = Extract<SessionOutboundMessage, { type: "agent_update" }>["payload"];
@@ -24,6 +25,11 @@ type AgentUpdatesFilter = NonNullable<
 interface CanonicalActiveAgent {
   agent: AgentSnapshotPayload;
   project: ProjectPlacementPayload | null;
+}
+
+interface AgentPlacement {
+  project: ProjectPlacementPayload | null;
+  workspace?: PersistedWorkspaceRecord | null;
 }
 
 type PendingAgentUpdate =
@@ -90,6 +96,11 @@ export interface AgentUpdatesServiceDeps {
     backgroundVisibility: BackgroundVisibility,
   ): Promise<boolean>;
   emit(message: SessionOutboundMessage): void;
+  /**
+   * Fork (docs/hidden-chats.md): chats this socket must not hear about. Their updates go to no
+   * subscription, not even as a remove, which would name them.
+   */
+  hides?(agentId: string): boolean;
   enrichAgentPayload(payload: AgentSnapshotPayload): Promise<AgentSnapshotPayload>;
   /** Resolve current live/stored payload when publishing a stored snapshot inside `liveAgentUpdateTails`. */
   resolveLatestAgentPayload(agentId: string): Promise<AgentSnapshotPayload | null>;
@@ -239,6 +250,7 @@ function agentUpdateTargetId(update: PendingAgentUpdate): string {
 }
 
 export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentUpdatesService {
+  const view: AgentView = { hides: (agentId) => deps.hides?.(agentId) ?? false };
   const subscriptions = new Map<string, AgentUpdatesSubscriptionState>();
   const liveAgentUpdateTails = new Map<string, Promise<void>>();
   const pendingWorkspaceUpdates = new Set<Promise<void>>();
@@ -362,10 +374,18 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
     return subscriptions.size > 0;
   }
 
-  async function resolvePlacement(workspaceId: string | undefined): Promise<{
-    project: ProjectPlacementPayload | null;
-    workspace?: PersistedWorkspaceRecord | null;
-  } | null> {
+  function matchesSubscription(
+    sub: AgentUpdatesSubscriptionState,
+    agent: AgentSnapshotPayload,
+    placement: AgentPlacement,
+  ): boolean {
+    // As in a listing (AgentDirectory.scan): a match would tell whose chat this is.
+    const labels = sub.filter?.labels;
+    if (labels && visibleLabels(labels, view) !== labels) return false;
+    return matchesAgentUpdatesFilter({ agent, ...placement, filter: sub.filter });
+  }
+
+  async function resolvePlacement(workspaceId: string | undefined): Promise<AgentPlacement | null> {
     if (!workspaceId) return null;
     if (deps.resolveWorkspacePlacement) {
       return deps.resolveWorkspacePlacement(workspaceId);
@@ -393,19 +413,14 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
         (sub, index) =>
           backgroundVisible[index] &&
           sub.isProviderVisible(payload.provider) &&
-          matchesAgentUpdatesFilter({
-            agent: payload,
-            project: resolved.project,
-            workspace: resolved.workspace,
-            filter: sub.filter,
-          }),
+          matchesSubscription(sub, payload, resolved),
       )
     );
   }
 
   async function publishPayload(payload: AgentSnapshotPayload): Promise<void> {
     const observers = [...subscriptions.values()];
-    if (observers.length === 0) return;
+    if (observers.length === 0 || deps.hides?.(payload.id)) return;
     const resolved = await resolvePlacement(payload.workspaceId);
     const canonical: CanonicalActiveAgent | null =
       resolved !== null && !payload.archivedAt && !payload.internal
@@ -415,12 +430,7 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
       const matches =
         resolved !== null &&
         ((await deps.includesWorkspace?.(payload, sub.backgroundVisibility)) ?? true) &&
-        matchesAgentUpdatesFilter({
-          agent: payload,
-          project: resolved.project,
-          workspace: resolved.workspace,
-          filter: sub.filter,
-        });
+        matchesSubscription(sub, payload, resolved);
       bufferOrEmit(
         sub,
         matches

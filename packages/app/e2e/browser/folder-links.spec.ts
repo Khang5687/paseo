@@ -7,6 +7,7 @@ import {
   openFileExplorer,
   openFileFromExplorer,
 } from "../support/helpers/file-explorer";
+import { followMarkdownEditorLink } from "../support/helpers/markdown-editor";
 import { ensureWorkspaceAgentPaneVisible } from "../support/helpers/workspace-tabs";
 
 async function openMarkdownPreview(page: Page) {
@@ -21,11 +22,7 @@ async function openMarkdownPreview(page: Page) {
 }
 
 async function followPreviewLink(page: Page, name: string) {
-  await page
-    .getByTestId("workspace-file-pane")
-    .filter({ visible: true })
-    .getByRole("link", { name, exact: true })
-    .click();
+  await followMarkdownEditorLink(page, name);
 }
 
 test("Markdown preview folder links reveal Files and file links still open a file", async ({

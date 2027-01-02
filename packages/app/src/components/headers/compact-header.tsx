@@ -15,11 +15,18 @@ import { NavigationContext } from "expo-router/react-navigation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
+import { DownloadStrip } from "@/components/download-bar";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { FLOATING_RAIL } from "@/components/ui/floating-control";
 import { Icon } from "@/components/ui/icon";
+import {
+  TitleActionButton,
+  TitleActionLine,
+  type TitleAction,
+} from "@/components/headers/title-action";
+import { TOUCH_TARGET } from "@/components/ui/control-geometry";
 import {
   resolveWideTouchTopRowPadding,
   ToolbarCapsule,
@@ -163,9 +170,28 @@ export function WideHeaderBarGroups({
   );
 }
 
+/** The top row's trailing side: labelled controls, then the icon groups that are not in the bar. */
+function CompactHeaderActions({
+  actions,
+  barGroups,
+}: {
+  actions: ReactNode;
+  barGroups: readonly VerticalBarGroupSpec<ReactNode>[];
+}) {
+  if (!actions && barGroups.length === 0) return null;
+  return (
+    <View style={styles.actionsIsland}>
+      {actions}
+      {barGroups.length > 0 ? <InlineBarGroups groups={barGroups} /> : null}
+    </View>
+  );
+}
+
 interface CompactHeaderProps {
   /** The leading navigation control: the sidebar menu, or a back button. */
   navigation: "menu" | "back";
+  /** Takes the menu or Back button's place in the row. A window bar keeps its button beside it. */
+  leading?: ReactNode;
   inDesktopTitlebar?: boolean;
   /** Back button action. Defaults to navigating back. */
   onBack?: () => void;
@@ -173,6 +199,8 @@ interface CompactHeaderProps {
   titleTestID?: string;
   /** A line under the title. */
   subtitle?: ReactNode;
+  /** Runs from anywhere on the title and subtitle. */
+  titleAction?: TitleAction | null;
   /** Show a placeholder instead of the title while it loads. */
   loading?: boolean;
   /** Labelled controls kept in the horizontal top row (e.g. Import session, filters, PageLayout buttons). */
@@ -195,11 +223,13 @@ interface CompactHeaderProps {
  */
 export function CompactHeader({
   navigation,
+  leading,
   inDesktopTitlebar = false,
   onBack,
   title,
   titleTestID,
   subtitle,
+  titleAction = null,
   loading = false,
   actions,
   barGroups,
@@ -248,6 +278,7 @@ export function CompactHeader({
     return navigation === "menu" ? <SidebarMenuToggle /> : <BackButton onBack={onBack} />;
   }, [navigation, navigationInBar, onBack]);
   const inlineNavigationNode = useMemo(() => {
+    if (leading) return <View style={styles.island}>{leading}</View>;
     if (navigationInBar) return null;
     if (navigation === "menu") {
       return <SidebarMenuToggle pill pillTestID="compact-header-navigation" />;
@@ -259,7 +290,7 @@ export function CompactHeader({
         </ToolbarPill>
       </View>
     );
-  }, [navigation, navigationInBar, navigationNode]);
+  }, [leading, navigation, navigationInBar, navigationNode]);
   const resolvedBarGroups = barGroups ?? EMPTY_BAR_GROUPS;
 
   const rowStyle = useMemo(
@@ -276,22 +307,19 @@ export function CompactHeader({
     <View style={rootStyle} testID={testID}>
       <View style={rowStyle}>
         {inlineNavigationNode}
-        <View style={styles.titleGroup}>
+        <View style={[styles.titleGroup, titleAction && styles.titleGroupTarget]}>
           <CompactHeaderTitle
             loading={loading}
             title={title}
             titleTestID={titleTestID}
             subtitle={subtitle}
+            titleAction={titleAction}
           />
         </View>
-        {actions || (!actionsInBar && resolvedBarGroups.length > 0) ? (
-          <View style={styles.actionsIsland}>
-            {actions}
-            {!actionsInBar && resolvedBarGroups.length > 0 ? (
-              <InlineBarGroups groups={resolvedBarGroups} />
-            ) : null}
-          </View>
-        ) : null}
+        <CompactHeaderActions
+          actions={actions}
+          barGroups={actionsInBar ? EMPTY_BAR_GROUPS : resolvedBarGroups}
+        />
       </View>
     </View>
   );
@@ -305,11 +333,13 @@ export function CompactHeader({
     );
   }
 
+  // The download strip is its own row under the header: it pushes the screen down.
   return (
     <>
       <ToolbarChrome toolbarStyle={toolbarStyle} bareChromeScope="header-island">
         {headerBody}
       </ToolbarChrome>
+      <DownloadStrip />
       {actionsInBar ? (
         <CenterVerticalBarSlot
           activeOverride={verticalBarActive}
@@ -326,24 +356,29 @@ function CompactHeaderTitle({
   title,
   titleTestID,
   subtitle,
+  titleAction,
 }: Pick<CompactHeaderProps, "title" | "titleTestID" | "subtitle"> & {
   loading: boolean;
+  titleAction: TitleAction | null;
 }) {
   if (loading) {
     return <View style={styles.titleSkeleton} />;
   }
   return (
     <>
-      {title ? (
-        <Text
-          style={subtitle ? styles.title : styles.singleLineTitle}
-          numberOfLines={1}
-          testID={titleTestID}
-        >
-          {title}
-        </Text>
-      ) : null}
+      <TitleActionLine action={titleAction}>
+        {title ? (
+          <Text
+            style={subtitle ? styles.title : styles.singleLineTitle}
+            numberOfLines={1}
+            testID={titleTestID}
+          >
+            {title}
+          </Text>
+        ) : null}
+      </TitleActionLine>
       {subtitle}
+      {titleAction ? <TitleActionButton action={titleAction} /> : null}
     </>
   );
 }
@@ -404,6 +439,10 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     // Both title lines receive the remaining width; text alignment does not size the slot.
     alignItems: "stretch",
+  },
+  titleGroupTarget: {
+    minHeight: TOUCH_TARGET,
+    justifyContent: "center",
   },
   island: {
     flexDirection: "row",

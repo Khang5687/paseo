@@ -1,0 +1,8 @@
+{
+  "pr": 712,
+  "title": "perf(app): save the work of chats nobody sees",
+  "tests": [
+    "packages/app/src/timeline/replica.test.ts",
+    "packages/app/src/timeline/session-stream-reducers.test.ts"
+  ]
+}

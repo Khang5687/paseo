@@ -1,4 +1,15 @@
 // New session subsystems live under `session/<domain>/`, not in this file.
+import type { AgentDraftService } from "./agent-draft/agent-draft-service.js";
+import { dispatchAgentDraftMessage } from "./agent-draft/agent-draft-session.js";
+import { cleanRunCommand } from "@getpaseo/protocol/owner-todo-commands";
+import {
+  commandRunResult,
+  promptWithRunResults,
+  splitRunResults,
+  todoRunResult,
+  withRunResults,
+} from "./todo-run-message.js";
+import { formatTodoSkip } from "./agent/owner-todos.js";
 import {
   findCheckoutWorkspace,
   listCheckoutCandidates,
@@ -8,11 +19,14 @@ import pLimit from "p-limit";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import {
   projectAgentMessageReceipt,
-  type AgentPromptSource,
   type AgentMessageBehavior,
   type AgentMessageDelivery,
   type AgentMessageReceipt,
+  type AgentPromptSource,
 } from "./agent/agent-messages/index.js";
+import { AGENT_TOOLS_SOURCE_ID } from "./agent/host-operations/index.js";
+import type { MessageSearch, MessageSearchHead } from "./agent/message-search/index.js";
+import type { SaveBeforeArchive } from "./save-before-archive/index.js";
 import {
   AgentDirectory,
   type AgentDirectoryCandidate,
@@ -42,12 +56,13 @@ import {
   createWorkspaceBaseBranchService,
   type WorkspaceBaseBranchService,
 } from "./session/workspace-base-branch/service.js";
-import type { WorkspaceBaseBranchSetRequest } from "@getpaseo/protocol/messages";
+import type { AgentOwnerTodo, WorkspaceBaseBranchSetRequest } from "@getpaseo/protocol/messages";
 import {
   AuthenticationSession,
   createAuthenticationSession,
   isAuthenticationRequest,
 } from "./authentication/index.js";
+import type { SearchPage } from "./agent/timeline/index.js";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { BrowserAutomationHostCapabilitySchema } from "@getpaseo/protocol/browser-automation/capabilities";
 import type {
@@ -57,6 +72,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { relative } from "node:path";
 import { isAbsolute } from "node:path";
+import { SidebarSyncStore } from "./sidebar-sync/index.js";
 import { CreationService, type CreatedAgent } from "./creation/index.js";
 import type {
   AgentActiveTurnBehavior,
@@ -65,6 +81,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
 import { switchProviderAndSend } from "./agent/provider-switch-turn.js";
+import { assertUploadedFilesExist } from "./file-upload/index.js";
 import {
   isDaemonBackgroundWorkItem,
   type AgentBackgroundWorkItem,
@@ -82,9 +99,11 @@ import { legacyWireEpoch, readLegacyWireCursor } from "./session/legacy-rewind-e
 import { v4 as uuidv4 } from "uuid";
 import { lstat, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { basename, join, resolve, sep } from "path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import { formatPluginSourceReference } from "@getpaseo/protocol/plugin-source-reference";
+import type { InlineAttachmentRef } from "@getpaseo/protocol/messages";
 import {
   AgentQueueCollection,
   ArchivedAgentHead,
@@ -93,6 +112,7 @@ import {
   serializeAgentStreamEvent,
   type AgentSnapshotPayload,
   type AgentAttachment,
+  type AgentTodoRunResult,
   type FirstAgentContext,
   type QueuedProviderSwitch,
   type SessionInboundMessage,
@@ -126,7 +146,6 @@ import { CursorError } from "./pagination/cursor.js";
 import { type SortSpec } from "./pagination/sortable-pager.js";
 import { prepareAgentHistoryQuery } from "./agent-history-search.js";
 import type { SpeechToTextProvider, TextToSpeechProvider } from "./speech/speech-provider.js";
-import type { TurnDetectionProvider } from "./speech/turn-detection-provider.js";
 import {
   buildConfigOverrides,
   isStoredAgentProviderAvailable,
@@ -137,6 +156,7 @@ import {
 import {
   ensureAgentLoaded,
   loadAgentCommands,
+  findStoredAgentHistory,
   loadAgentHistory,
   type AgentHistorySource,
 } from "./agent/agent-loading.js";
@@ -163,13 +183,15 @@ import {
 import { toWireDaemonConfig, type DaemonConfigStore } from "./daemon-config-store.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@getpaseo/protocol/error-utils";
+import { searchAgents } from "./agent/agent-search.js";
+import { expandUserPath } from "./path-utils.js";
+import { getParentAgentIdFromLabels, isUnseenAgentLabels } from "@getpaseo/protocol/agent-labels";
 import { workspaceStatusForClient } from "./workspace-waiting-status-compat.js";
 import { workspaceProjectlessForClient } from "./workspace-projectless-compat.js";
 import {
   resolveManagedWorkspaceScope,
   resolveManagedWorkspaceScopeAsync,
 } from "../utils/managed-workspace.js";
-import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import { applyRecordPatch } from "./record-patch.js";
 import type {
   WorkspaceGitRuntimeSnapshot,
@@ -181,7 +203,7 @@ import {
   CLIENT_SHUTDOWN_RPC_REASON,
   normalizeClientRestartRpcReason,
 } from "./lifecycle-reasons.js";
-import { DirectorySyncService } from "./directory-sync/index.js";
+import { DirectorySyncService, type SnapshotChange } from "./directory-sync/index.js";
 import {
   assertWorkspaceAutomationAllowedForWorkspace,
   clearWorkspaceAutomationBlock,
@@ -193,8 +215,34 @@ import {
   WorkspaceLabelStorageUncertainError,
   type WorkspaceLabelService,
 } from "./workspace-labels/index.js";
+import type { NotesService } from "./notes/notes-service.js";
+import type { SideTopicsService } from "./side-topics/side-topics-service.js";
+import type { FileCopies } from "./file-copies/service.js";
+import { FileCopiesSession } from "./file-copies/session.js";
+import { FileSendSession, type FileSendBundle } from "./file-send/session.js";
+import type { ForkUpdatesService } from "./fork-updates/service.js";
+import { ForkUpdatesSession } from "./fork-updates/session.js";
+import type { ScriptJobs } from "./agent/script-jobs/index.js";
+import { ScriptJobsSession } from "./agent/script-jobs/session.js";
+import { RunTellsSession } from "./agent/run-tells/session.js";
+import type { RunTells } from "./agent/run-tells/index.js";
+import type { RunEnds } from "../terminal/run-ends.js";
+import { SpendSession } from "./spend/session.js";
+import { HiddenChatsSession } from "./hidden-chats/session.js";
+import {
+  createSocketAgentView,
+  HIDDEN_FROM_AGENTS,
+  HiddenChatWaits,
+  agentSocketRefusal,
+  type SocketAgentView,
+} from "./hidden-chats/session-view.js";
+import type { SpendTracker } from "./spend/tracker.js";
+import type { UsageStoreReader } from "./usage-store/reader.js";
+import type { UsageTapWriter } from "./usage-store/tap-writer.js";
+import { UsageStoreSession } from "./usage-store/session.js";
+import { ReadyAtPushSession } from "./ready-at-push/session.js";
 
-import { AgentManager, AgentRunCancellationError } from "./agent/agent-manager.js";
+import { AgentManager, AgentRunCancellationError, SCRIPT_MESSAGE } from "./agent/agent-manager.js";
 import { buildTimelinePromptIndex } from "./agent/timeline-prompt-index.js";
 import { ProviderSnapshotManager } from "./agent/provider-snapshot-manager.js";
 import type {
@@ -217,8 +265,10 @@ import {
   cancelAgentRunCommand,
   closeAgentCommand,
   detachAgentCommand,
+  unarchiveAgentCommand,
   updateAgentCommand,
 } from "./agent/lifecycle-command.js";
+import { inChatOrder, requestsAhead } from "./agent/chat-order.js";
 import {
   AgentProjector,
   dedupeSlashCommands,
@@ -231,8 +281,11 @@ import {
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
+import type { AskAgentThreads } from "./agent/ask-agent.js";
+import { forkAgent } from "./agent/fork-agent.js";
 import {
   buildAgentPrompt,
+  carriesPictures,
   resolveAgentPrompt,
   type ResolvedAgentPrompt,
   type WorkspaceNamingContext,
@@ -244,6 +297,7 @@ import {
   type AgentPermissionResponse,
   type AgentRunOptions,
   type AgentSessionConfig,
+  type AgentTimelineItem,
 } from "./agent/agent-sdk-types.js";
 import type { StoredAgentRecord } from "./agent/agent-storage.js";
 import type { AgentStorage } from "./agent/agent-storage.js";
@@ -268,9 +322,23 @@ import {
   type WorkspaceMutation,
   type WorkspaceRegistry,
 } from "./workspace-registry.js";
-import { wrapSpokenInput } from "./voice-config.js";
+import { normalizeSnoozedUntil, projectSnoozeField } from "./project-snooze.js";
+import {
+  unwrapSpokenInput,
+  wrapSpokenInput,
+  type SpokenInputSource,
+} from "@getpaseo/protocol/voice/spoken-input";
 import { ProjectIconReader, ProjectIconStore } from "../utils/project-custom-icon.js";
 import { VoiceSessions } from "./session/voice/index.js";
+import type { VoiceSessionHost, VoiceSessionOptions } from "./session/voice/voice-session.js";
+import {
+  buildVoiceChatDirectory,
+  type VoiceChatProject,
+} from "@getpaseo/protocol/voice/chat-directory";
+import { createVoiceSideHelper } from "./session/voice/voice-side-helper.js";
+import { askVoiceSideTopic } from "./session/voice/voice-side-topic.js";
+import { runVoiceHelperAction } from "./session/voice/voice-helper-actions.js";
+import { spokenAttachmentRefs } from "./session/voice/voice-attach-media.js";
 import { CheckoutSession } from "./session/checkout/checkout-session.js";
 import { createWorkspaceGitObserverService } from "./session/workspace-git-observer/workspace-git-observer-service.js";
 import {
@@ -293,6 +361,7 @@ import {
   type SpeechModelsSessionOptions,
 } from "./session/speech/speech-models-session.js";
 import type { FileObserver } from "./file-explorer/observer.js";
+import type { SmallCopies } from "./small-copies/index.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { WorkspaceFilesSession } from "./session/files/workspace-files-session.js";
 import { AgentConfigSession } from "./session/agent-config/agent-config-session.js";
@@ -350,7 +419,6 @@ import {
 } from "../utils/directory-suggestions.js";
 import type { CheckoutDiffManager } from "./checkout-diff-manager.js";
 import type { Resolvable } from "./speech/provider-resolver.js";
-import type { SpeechReadinessSnapshot } from "./speech/speech-runtime.js";
 import type pino from "pino";
 import { ScheduleService } from "./schedule/service.js";
 import {
@@ -445,6 +513,7 @@ import {
 import { runGitCommand } from "../utils/run-git-command.js";
 import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
 import { resolveWorktreeSourceCwd } from "./workspace-source.js";
+import { withWorkspaceTitle } from "./workspace-title.js";
 
 type ProviderSubagentManagerEvent = Extract<
   AgentManagerEvent,
@@ -458,6 +527,42 @@ const LEGACY_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
 const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MIN_VERSION_ALL_PROVIDERS = "0.1.45";
 const MIN_VERSION_EXPLICIT_WORKSPACE_RECOVERY = "0.1.105";
+interface SendAgentMessageOptions {
+  /** The message was spoken: the agent gets it in the spoken-input tag. */
+  spokenInput?: SpokenInputSource;
+  steer?: boolean;
+  attachmentRefs?: InlineAttachmentRef[];
+}
+
+type SendAgentMessageResult = { ok: true } | { ok: false; error: string };
+
+/** The chats a request changes, apart from messages. Reads never wait for a picture. */
+function chatsToKeepInOrder(msg: SessionInboundMessage): string[] {
+  switch (msg.type) {
+    case "cancel_agent_request":
+    case "set_agent_mode_request":
+    case "set_agent_model_request":
+    case "set_agent_feature_request":
+    case "set_agent_thinking_request":
+    case "agent.config.apply.request":
+    case "agent_permission_response":
+    case "archive_agent_request":
+    case "delete_agent_request":
+    case "agent.rewind.request":
+    case "agent.queue.withdraw.request":
+    case "agent.queue.promote.request":
+    // Fork: the owner's message lifts a pause, and a queued picture is not in the queue yet.
+    case "agent.queue.clear.request":
+    case "agent.queue.set_paused.request":
+    case "agent.pause.set.request":
+      return [msg.agentId];
+    case "close_items_request":
+      return [...new Set(msg.agentIds)];
+    default:
+      return [];
+  }
+}
+
 function errorToFriendlyMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
@@ -549,6 +654,20 @@ type FetchAgentsResponsePayload = Extract<
   { type: "fetch_agents_response" }
 >["payload"];
 type FetchAgentsResponseEntry = FetchAgentsResponsePayload["entries"][number];
+/** Where an agent is filed. `workspace` is null when the caller knew the project already. */
+interface AgentPlacement {
+  project: ProjectPlacementPayload | null;
+  workspace: PersistedWorkspaceRecord | null;
+}
+/** The placement of each workspace in turn, null when it or its project is gone. */
+type AgentPlacementLookup = (
+  workspaceIds: readonly (string | undefined)[],
+) => Promise<(AgentPlacement | null)[]>;
+/** An entry of a page, with the agent as it was listed: the next page continues from that. */
+interface MatchedAgent {
+  listed: ListedAgent;
+  entry: FetchAgentsResponseEntry;
+}
 type FetchAgentsResponsePageInfo = FetchAgentsResponsePayload["pageInfo"];
 type AgentUpdatesFilter = FetchAgentsRequestFilter;
 type CreateAgentRequestMessage = Extract<SessionInboundMessage, { type: "create_agent_request" }>;
@@ -684,11 +803,18 @@ export interface SessionOptions {
   agentStorage: AgentStorage;
   messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   agentMessages: AgentMessageDelivery;
+  askThreads?: AskAgentThreads;
+  /** Word search over every chat; null when its index could not be opened. */
+  messageSearch?: MessageSearch | null;
+  /** Fork (docs/save-before-archive.md); null on hosts without it. */
+  saveBeforeArchive?: SaveBeforeArchive | null;
   agentQueue?: AgentQueueBackend;
   /** The daemon's archive heads, shared by every session. A session without them builds its own. */
   archiveHeads?: ArchiveHeads;
   /** The daemon's live heartbeats collection, owned by the WebSocket server and shared by every session. */
   liveHeartbeats: LiveHeartbeatsBackend;
+  /** The daemon's small video copies, owned by the WebSocket server. A session without them offers none. */
+  smallCopies?: SmallCopies;
   /** The daemon's file observer, owned by bootstrap and shared by every session. */
   workspaceFileObserver: FileObserver;
   /** The daemon's project config store, owned by bootstrap and shared by every session. */
@@ -701,6 +827,31 @@ export interface SessionOptions {
   workspaceBaseBranch?: WorkspaceBaseBranchService;
   directorySync?: DirectorySyncService;
   workspaceLabelService?: WorkspaceLabelService;
+  agentDrafts?: AgentDraftService;
+  notesService?: NotesService;
+  /** "By the way" side topics (docs/by-the-way.md). */
+  sideTopics?: SideTopicsService;
+  fileCopies?: FileCopies;
+  fileSend?: FileSendBundle;
+  /** Fork-only: the fork update feed (docs/fork-updates.md). */
+  forkUpdates?: ForkUpdatesService;
+  /** Fork-only: jobs scripts register on agents (docs/script-jobs.md). */
+  scriptJobs?: ScriptJobs;
+  /** Fork-only: "Tell the agent when it ends" on a Run box (docs/run-tells.md). */
+  runTells?: { service: RunTells; runEnds: RunEnds | null };
+  /** Fork-only: each chat's spend, the spend warning, and Pause (docs/spend.md). */
+  spendTracker?: SpendTracker;
+  /**
+   * Fork-only (docs/hidden-chats.md): true while an agent, not the owner's app, holds this
+   * socket. Hidden chats are then out of sight. Absent: the owner's view.
+   */
+  isAgentFacing?: () => boolean;
+  /** Fork-only: reads the usage store for the Agent usage page (docs/usage-page.md). */
+  usageStore?: UsageStoreReader;
+  /** Fork-only: adds the owner's taps to the usage store (docs/usage-page.md). */
+  usageTaps?: UsageTapWriter;
+  /** Shared by every session so one device's reorder reaches the others. */
+  sidebarSync?: SidebarSyncStore;
   filesystem?: SessionFileSystem;
   scheduleService: ScheduleService;
   checkoutDiffManager: CheckoutDiffManager;
@@ -800,21 +951,14 @@ export interface SessionOptions {
   getDaemonTcpPort?: () => number | null;
   getDaemonTcpHost?: () => string | null;
   resolveScriptHealth?: (workspaceId: string, scriptName: string) => ScriptHealthState | null;
-  voice?: {
-    turnDetection?: Resolvable<TurnDetectionProvider | null>;
-  };
+  voice?: VoiceSessionOptions["voice"];
   voiceBridge?: {
     registerVoiceSpeakHandler?: (agentId: string, handler: VoiceSpeakHandler) => void;
     unregisterVoiceSpeakHandler?: (agentId: string) => void;
     registerVoiceCallerContext?: (agentId: string, context: VoiceCallerContext) => void;
     unregisterVoiceCallerContext?: (agentId: string) => void;
   };
-  dictation?: {
-    finalTimeoutMs?: number;
-    stt?: Resolvable<SpeechToTextProvider | null>;
-    sttLanguage?: string;
-    getSpeechReadiness?: () => SpeechReadinessSnapshot;
-  };
+  dictation?: VoiceSessionOptions["dictation"];
   serverId?: string;
   daemonVersion?: string;
   daemonRuntimeConfig?: DaemonRuntimeConfig;
@@ -909,6 +1053,13 @@ function resolveWorkspaceLabelService(
   return service ?? null;
 }
 
+function resolveSidebarSync(
+  store: SidebarSyncStore | undefined,
+  paseoHome: string,
+): SidebarSyncStore {
+  return store ?? new SidebarSyncStore(join(paseoHome, "sidebar-sync.json"));
+}
+
 function withInlineImageCount(
   context: FirstAgentContext,
   images: AgentCreateRequest["images"],
@@ -977,6 +1128,35 @@ function toScopeTarget(record: PersistedWorkspaceRecord): WorkspaceScopeTarget {
   };
 }
 
+function failedTimelineResponse(
+  msg: Extract<SessionInboundMessage, { type: "fetch_agent_timeline_request" }>,
+  direction: AgentTimelineFetchDirection,
+  error: string,
+): SessionOutboundMessage {
+  return {
+    type: "fetch_agent_timeline_response",
+    payload: {
+      requestId: msg.requestId,
+      agentId: msg.agentId,
+      agent: null,
+      direction,
+      projection: "projected",
+      epoch: "",
+      reset: false,
+      staleCursor: false,
+      gap: false,
+      window: { minSeq: 0, maxSeq: 0, nextSeq: 0 },
+      startCursor: null,
+      endCursor: null,
+      hasOlder: false,
+      hasNewer: false,
+      ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
+      entries: [],
+      error,
+    },
+  };
+}
+
 export class Session {
   private readonly connectedHostSession: ConnectedHostSession | null;
   private readonly tunnelSession: TunnelSession | null;
@@ -990,12 +1170,120 @@ export class Session {
     return this.hostSourceId;
   }
   private hostSourceId: string;
-  setHostSource(sourceId: string): void {
+  // The daemon on the far end of a routed connected-host link, and what on it opened the route;
+  // null for direct clients.
+  private producer: { serverId: string; sourceId: string } | null = null;
+  setHostSource(
+    sourceId: string,
+    producer: { serverId: string; sourceId: string } | null = null,
+    openedBy?: string,
+  ): void {
     this.hostSourceId = sourceId;
-    this.connectedHostSession?.setSource(sourceId);
+    this.producer = producer;
+    this.connectedHostSession?.setSource(sourceId, openedBy);
   }
   setRouted(routed: boolean): void {
     this.routed = routed;
+  }
+  private createFileCopiesSession(
+    fileCopies: FileCopies | undefined,
+    paseoHome: string,
+  ): FileCopiesSession | null {
+    if (!fileCopies) return null;
+    return new FileCopiesSession(
+      {
+        emit: (msg, source) => this.emitForSource(msg, source),
+        emitBinary: (frame, source) => this.emitBinaryReply(frame, source),
+        hasBinaryChannel: () => this.onBinaryMessage !== null,
+        producerServerId: () => (this.routed ? (this.producer?.serverId ?? null) : null),
+      },
+      fileCopies,
+      paseoHome,
+      this.sessionLogger,
+    );
+  }
+
+  private createForkUpdatesSession(
+    forkUpdates: ForkUpdatesService | undefined,
+  ): ForkUpdatesSession | null {
+    if (!forkUpdates) return null;
+    return new ForkUpdatesSession(
+      (msg, source) => this.emitForSource(msg, source),
+      forkUpdates,
+      this.sessionLogger,
+    );
+  }
+
+  private createRunTellsSession(runTells: SessionOptions["runTells"]): RunTellsSession | null {
+    if (!runTells) return null;
+    return new RunTellsSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      runTells: runTells.service,
+      runEnds: runTells.runEnds,
+      permissions: () => this.getPermissions(),
+      requestSignal: () => this.delivery.requestSignal,
+      resolveAgentId: (identifier) => this.resolveAgentIdentifier(identifier),
+    });
+  }
+
+  private createScriptJobsSession(scriptJobs: ScriptJobs | undefined): ScriptJobsSession | null {
+    if (!scriptJobs) return null;
+    return new ScriptJobsSession(
+      (msg, source) => this.emitForSource(msg, source),
+      scriptJobs,
+      (identifier) => this.resolveAgentIdentifier(identifier),
+      this.sessionLogger,
+    );
+  }
+
+  private createUsageStoreSession(
+    reader: UsageStoreReader | undefined,
+    taps: UsageTapWriter | undefined,
+  ): UsageStoreSession | null {
+    if (!reader || !taps) return null;
+    return new UsageStoreSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      reader,
+      taps,
+      logger: this.sessionLogger,
+    });
+  }
+
+  private createSpendSession(
+    options: SessionOptions,
+    tracker: SpendTracker | undefined,
+  ): SpendSession | null {
+    if (!tracker) return null;
+    return new SpendSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      tracker,
+      agentManager: options.agentManager,
+      agentStorage: options.agentStorage,
+      workspaceRegistry: options.workspaceRegistry,
+      projectRegistry: options.projectRegistry,
+      resolveAgentId: (identifier) => this.resolveAgentIdentifier(identifier),
+      logger: this.sessionLogger,
+    });
+  }
+
+  /** The owner's own message resumes a paused chat before it is sent (docs/pause.md). */
+  private async resumePausedForOwner(agentId: string): Promise<void> {
+    const live = this.agentManager.getAgent(agentId);
+    const pausedAt = live ? live.pausedAt : (await this.agentStorage.get(agentId))?.pausedAt;
+    if (pausedAt) await this.agentManager.setPaused(agentId, false);
+  }
+
+  private createFileSendSession(fileSend: FileSendBundle | undefined): FileSendSession | null {
+    if (!fileSend) return null;
+    return new FileSendSession(
+      {
+        emit: (msg, source) => this.emitForSource(msg, source),
+        clientId: () => this.clientId,
+      },
+      fileSend.service,
+      fileSend.registry,
+      this.sessionLogger,
+    );
   }
   readonly delivery = new SessionDelivery(
     (source, message) => {
@@ -1053,6 +1341,8 @@ export class Session {
   private readonly worktreesRoot: string | undefined;
   private readonly daemonState: DaemonStateGuard;
   private readonly rewindInitiators = new Map<string, object | undefined>();
+  /** The background work summary each agent payload last carried, to skip output-only updates. */
+  private readonly forwardedBackgroundWorkSummaries = new Map<string, string>();
 
   private agentManager: AgentManager;
   private readonly agentStorage: AgentStorage;
@@ -1080,6 +1370,7 @@ export class Session {
   private readonly orchestrationSkills: SessionOptions["orchestrationSkills"];
   private unsubscribeAgentEvents: (() => void) | null = null;
   private unsubscribeProjectMutations: (() => void) | null = null;
+  private readonly unsubscribeSnapshotChanges: () => void;
   private unsubscribePluginChanges: (() => void) | null = null;
   private unsubscribeUsageReports: (() => void) | null = null;
   private unsubscribeWorkspaceMutations: (() => void) | null = null;
@@ -1101,6 +1392,23 @@ export class Session {
   private unsubscribeProjectConfigChanges: (() => void) | null = null;
   private readonly agentUpdates: AgentUpdatesService;
   private readonly workspaceLabelService: WorkspaceLabelService | null;
+  private readonly agentDrafts: AgentDraftService | undefined;
+  private readonly notesService: NotesService | undefined;
+  private readonly sideTopics: SideTopicsService | undefined;
+  private readonly fileCopiesSession: FileCopiesSession | null;
+  private readonly fileSend: FileSendBundle | undefined;
+  private readonly fileSendSession: FileSendSession | null;
+  private readonly forkUpdatesSession: ForkUpdatesSession | null;
+  private readonly scriptJobsSession: ScriptJobsSession | null;
+  private readonly runTellsSession: RunTellsSession | null;
+  private readonly spendSession: SpendSession | null;
+  private readonly hiddenChatsSession: HiddenChatsSession;
+  /** Fork-only (docs/hidden-chats.md): what this socket may see. The owner's app sees all. */
+  private readonly agentFacingView: SocketAgentView;
+  private readonly hiddenChatWaits = new HiddenChatWaits();
+  private readonly usageStoreSession: UsageStoreSession | null;
+  private readonly readyAtPushSession: ReadyAtPushSession;
+  private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
     string,
     { owner: OwnedSubscription; events: Set<SessionEventSubscription>; notifications: boolean }
@@ -1144,6 +1452,9 @@ export class Session {
   private readonly workspaceScripts: WorkspaceScriptsService;
   private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   private readonly agentMessages: AgentMessageDelivery;
+  private readonly askThreads: AskAgentThreads | undefined;
+  private readonly messageSearch: MessageSearch | null;
+  private readonly saveBeforeArchive: SaveBeforeArchive | null | undefined;
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
   private readonly archiveHeads: ArchiveHeads;
@@ -1180,6 +1491,17 @@ export class Session {
       workspaceRegistry,
       directorySync,
       workspaceLabelService,
+      agentDrafts,
+      notesService,
+      fileCopies,
+      fileSend,
+      forkUpdates,
+      scriptJobs,
+      runTells,
+      spendTracker,
+      usageStore,
+      usageTaps,
+      sidebarSync,
       filesystem,
       scheduleService,
       checkoutDiffManager,
@@ -1234,9 +1556,17 @@ export class Session {
     this.tunnelSession = createTunnelSession(options, this);
     this.mcpServerSession = createMcpServerSession(options, this);
     this.accessSession = createAccessSession(options, this);
-    this.onMessage = onMessage;
+    this.agentFacingView = createSocketAgentView(options.agentStorage, options.isAgentFacing);
+    // Fork (docs/hidden-chats.md): agent-facing sockets never hear news about hidden chats.
+    // Lists and links are scrubbed earlier, in messageForClient: delivery proofs are per object.
+    this.onMessage = (message) => {
+      if (!this.agentFacingView.isHiddenNews(message)) onMessage(message);
+    };
     this.onMessageToSource = onMessageToSource
-      ? (source, message) => this.observeSourceSend(() => onMessageToSource(source, message))
+      ? (source, message) => {
+          if (this.agentFacingView.isHiddenNews(message)) return undefined;
+          return this.observeSourceSend(() => onMessageToSource(source, message));
+        }
       : null;
     this.onBinaryMessage = onBinaryMessage ?? null;
     this.onBinaryMessageToSource = onBinaryMessageToSource
@@ -1250,18 +1580,13 @@ export class Session {
     this.paseoHome = paseoHome;
     this.messageReceipts = options.messageReceipts;
     this.agentMessages = options.agentMessages;
+    this.askThreads = options.askThreads;
+    this.messageSearch = options.messageSearch ?? null;
+    this.saveBeforeArchive = options.saveBeforeArchive;
     this.ownsAgentQueue = !options.agentQueue;
     this.agentQueue = this.resolveAgentQueue(options);
     this.ownsArchiveHeads = !options.archiveHeads;
-    this.archiveHeads =
-      options.archiveHeads ??
-      createArchiveHeads({
-        workspaceRegistry: options.workspaceRegistry,
-        projectRegistry: options.projectRegistry,
-        agentStorage: options.agentStorage,
-        onError: (error, resource) =>
-          this.sessionLogger.error({ err: error, resource }, "Failed to emit archive head update"),
-      });
+    this.archiveHeads = this.resolveArchiveHeads(options);
     this.liveHeartbeats = options.liveHeartbeats;
     this.creationService = options.creationService;
     this.worktreesRoot = worktreesRoot;
@@ -1300,6 +1625,26 @@ export class Session {
       paseoHome,
       daemonState: this.daemonState,
       fileObserver: this.workspaceFileObserver,
+      smallCopies: options.smallCopies,
+      logger: this.sessionLogger,
+    });
+    this.fileCopiesSession = this.createFileCopiesSession(fileCopies, paseoHome);
+    this.fileSend = fileSend;
+    this.fileSendSession = this.createFileSendSession(fileSend);
+    this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
+    this.scriptJobsSession = this.createScriptJobsSession(scriptJobs);
+    this.runTellsSession = this.createRunTellsSession(runTells);
+    this.spendSession = this.createSpendSession(options, spendTracker);
+    this.hiddenChatsSession = new HiddenChatsSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      agentManager: options.agentManager,
+      isAgentFacing: this.agentFacingView.isAgentFacing,
+      logger: this.sessionLogger,
+    });
+    this.usageStoreSession = this.createUsageStoreSession(usageStore, usageTaps);
+    this.readyAtPushSession = new ReadyAtPushSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      paseoHome,
       logger: this.sessionLogger,
     });
     this.agentManager = agentManager;
@@ -1307,7 +1652,22 @@ export class Session {
     this.projectRegistry = projectRegistry;
     this.workspaceRegistry = workspaceRegistry;
     this.directorySync = resolveDirectorySync(directorySync);
+    this.unsubscribeSnapshotChanges = this.directorySync.observeSnapshotChanges(
+      (change, origin) => {
+        if (origin === this) return;
+        void this.republishSnapshotChange(change).catch((error) =>
+          this.sessionLogger.warn(
+            { err: error, collection: change.collection },
+            "Failed to publish a change another session's snapshot found",
+          ),
+        );
+      },
+    );
     this.workspaceLabelService = resolveWorkspaceLabelService(workspaceLabelService);
+    this.agentDrafts = agentDrafts;
+    this.notesService = notesService;
+    this.sideTopics = options.sideTopics;
+    this.sidebarSync = resolveSidebarSync(sidebarSync, paseoHome);
     this.filesystem = filesystem ?? nodeSessionFileSystem;
     this.github = github ?? createGitHubService();
     this.renameCurrentBranch = renameCurrentBranch ?? renameCurrentBranchDefault;
@@ -1514,6 +1874,8 @@ export class Session {
     this.scheduleSession = new ScheduleSession({
       host: { emit: (msg) => this.emit(msg) },
       scheduleService,
+      view: this.agentFacingView,
+      findAgent: (agentId) => this.resolveAgentIdentifier(agentId),
       logger: this.sessionLogger,
       flushLiveHeartbeats: () => this.liveHeartbeats.flush({}),
     });
@@ -1671,6 +2033,9 @@ export class Session {
       subscribeTerminalMetadata: (listener) =>
         this.scriptRuntimeStore?.subscribe(listener) ?? (() => {}),
       getClientBufferedAmount: (source) => this.getTransportBufferedAmount(source),
+      runLogDir: join(this.paseoHome, "command-runs"),
+      onClosing: (terminalId) => runTells?.runEnds?.noteClosing(terminalId),
+      onInput: (terminalId, data) => runTells?.runEnds?.noteInput(terminalId, data),
     });
     this.agentDirectory = new AgentDirectory({
       manager: this.agentManager,
@@ -1683,11 +2048,13 @@ export class Session {
       projectStored: (record, providers) => this.buildStoredAgentPayload(record, providers),
       isProviderVisible: (provider) => this.isProviderVisibleToClient(provider),
       registeredProviders: () => this.providerSnapshotManager.listRegisteredProviderIds(),
+      view: this.agentFacingView,
     });
     this.agentUpdates = createAgentUpdatesService({
       includesWorkspace: (agent, backgroundVisibility) =>
         this.agentDirectory.includes(agent, backgroundVisibility),
       emit: (message) => this.emit(message),
+      hides: (agentId) => this.agentFacingView.hides(agentId),
       enrichAgentPayload: (payload) => this.enrichAgentPayload(payload),
       resolveLatestAgentPayload: async (agentId) => {
         const stored = await this.agentStorage.get(agentId);
@@ -1775,6 +2142,7 @@ export class Session {
     });
     this.workspaceDirectory = new WorkspaceDirectory({
       getArchivingAt: (workspaceId) => this.workspaceArchiveOperations.getArchivingAt(workspaceId),
+      getArchiveSave: (workspaceId) => this.saveBeforeArchive?.state(workspaceId) ?? null,
       logger: this.sessionLogger,
       projectRegistry: this.projectRegistry,
       workspaceRegistry: this.workspaceRegistry,
@@ -1819,21 +2187,119 @@ export class Session {
             }),
           reloadAgentSession: (agentId, overrides, reloadOptions) =>
             this.agentManager.reloadAgentSession(agentId, overrides, reloadOptions),
+          respondToPermission: async (agentId, requestId, response) => {
+            await this.agentManager.respondToPermission(agentId, requestId, response);
+          },
           rewriteClosedAgentConfig: (rewrite) =>
             this.agentManager.rewriteClosedAgentConfig(rewrite),
-          sendSpokenInput: async (agentId, text) => {
+          sendSpokenInput: async (agentId, text, { speakToolReady, attachments }) => {
             await this.handleSendAgentMessage(
               agentId,
               text,
+              // With picks the daemon records the message itself, as for a typed one, so the chat
+              // shows the photo's thumbnail and the video's file chip.
+              attachments ? uuidv4() : undefined,
               undefined,
+              attachments,
               undefined,
-              undefined,
-              undefined,
-              { spokenInput: true },
+              {
+                spokenInput: speakToolReady ? "voice" : "voice-without-speak-tool",
+                ...(attachments ? { attachmentRefs: spokenAttachmentRefs(attachments) } : {}),
+              },
             );
+          },
+          saveSpokenDraft: async (agentId, text) => {
+            if (!this.agentDrafts) throw new Error("This host does not keep drafts.");
+            const saved = await this.agentDrafts.appendText(agentId, { text, clientId: "voice" });
+            if (!saved) throw new Error(`Agent not found: ${agentId}`);
           },
           interruptAgentIfRunning: (agentId) => this.interruptAgentIfRunning(agentId),
           hasActiveAgentRun: (agentId) => this.hasActiveAgentRun(agentId),
+          waitForAgentIdle: (agentId, signal) => this.waitForAgentIdle(agentId, signal),
+          describeSpokenContext: async (agentId) => {
+            const record = await this.agentStorage.get(agentId);
+            return record
+              ? { chatTitle: record.title, workspaceName: basename(record.cwd), cwd: record.cwd }
+              : {};
+          },
+          listVoiceChats: async () => (await this.readVoiceChats()).directory,
+          askSideHelper: createVoiceSideHelper({
+            manager: this.agentManager,
+            readChats: () => this.readVoiceChats(),
+            loadTimeline: async (agentId, limit) => {
+              await ensureAgentLoaded(agentId, {
+                agentManager: this.agentManager,
+                agentStorage: this.agentStorage,
+                logger: this.sessionLogger,
+                purpose: "history",
+              });
+              const items: AgentTimelineItem[] = [];
+              const newestFirst = this.agentManager.walkTimelineBack(agentId, { batchSize: limit });
+              for await (const row of newestFirst) {
+                items.push(row.item);
+                if (items.length >= limit) break;
+              }
+              return items.toReversed();
+            },
+            model: () => this.daemonConfigStore.get().features?.voiceMode.sideHelperModel,
+            scratchDir: async () => {
+              const dir = join(tmpdir(), "paseo-voice-helper");
+              await this.filesystem.ensureDirectory(dir);
+              return dir;
+            },
+            logger: this.sessionLogger,
+          }),
+          runSideHelperAction: (action) =>
+            runVoiceHelperAction(action, {
+              sendMessage: async (agentId, text) => {
+                const sent = await this.handleSendAgentMessage(
+                  agentId,
+                  text,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  { steer: true },
+                );
+                if (!sent.ok) throw new Error(sent.error);
+              },
+              respondToPermission: (agentId, requestId, response) =>
+                respondToAgentPermission({
+                  agentManager: this.agentManager,
+                  agentId,
+                  requestId,
+                  response,
+                  logger: this.sessionLogger,
+                }),
+              startChat: async (chat) => {
+                await this.createSessionAgent({
+                  type: "create_agent_request",
+                  config: {
+                    provider: chat.provider,
+                    cwd: chat.cwd,
+                    ...(chat.model ? { model: chat.model } : {}),
+                    ...(chat.modeId ? { modeId: chat.modeId } : {}),
+                    ...(chat.thinkingOptionId ? { thinkingOptionId: chat.thinkingOptionId } : {}),
+                  },
+                  workspaceId: chat.workspaceId,
+                  initialPrompt: chat.text,
+                  labels: {},
+                  requestId: uuidv4(),
+                });
+              },
+              stopRun: async (agentId) => {
+                await cancelAgentRunCommand(
+                  {
+                    agentManager: this.agentManager,
+                    agentStorage: this.agentStorage,
+                    logger: this.sessionLogger,
+                  },
+                  agentId,
+                );
+              },
+              logger: this.sessionLogger,
+            }),
+          ...this.voiceSideTopicHost(),
         },
         logger: this.sessionLogger,
         sessionId: this.sessionId,
@@ -2017,8 +2483,17 @@ export class Session {
 
   // COMPAT(timelineItemCapabilities): plugin items added in v0.8.0, notifications in v0.7.2,
   // provider switches in v0.18.0. Remove each gate after its client floor advances.
-  private supportsTimelineItem(item: { type: string }, source?: object): boolean {
+  private supportsTimelineItem(
+    item: { type: string; compaction?: unknown },
+    source?: object,
+  ): boolean {
     let capability: ClientCapability;
+    if (item.type === "error" && item.compaction === true) {
+      const readsOutcome = source
+        ? this.supportsForSource(CLIENT_CAPS.compactionOutcomes, source)
+        : this.supports(CLIENT_CAPS.compactionOutcomes);
+      return !readsOutcome;
+    }
     if (item.type === "notification") capability = CLIENT_CAPS.timelineNotifications;
     else if (item.type === "plugin") capability = CLIENT_CAPS.pluginTimelineItems;
     else if (item.type === "provider_switch") capability = CLIENT_CAPS.timelineProviderSwitches;
@@ -2263,6 +2738,11 @@ export class Session {
     return metadata;
   }
 
+  /** The id this session's app is listed under in the file device registry. */
+  public getDeviceId(): string {
+    return this.fileSendSession?.deviceId() ?? this.clientId;
+  }
+
   public getClientActivity(source = this.delivery.currentSource): ClientActivity | null {
     return source ? (this.clientSources.get(source)?.activity ?? null) : null;
   }
@@ -2419,6 +2899,28 @@ export class Session {
       return false;
     }
     return this.agentManager.hasInFlightRun(agentId);
+  }
+
+  /** Resolves once the agent has no run in flight, or the signal aborts. */
+  private waitForAgentIdle(agentId: string, signal?: AbortSignal): Promise<void> {
+    return new Promise((settle) => {
+      if (signal?.aborted || !this.agentManager.hasInFlightRun(agentId)) {
+        settle();
+        return;
+      }
+      const done = () => {
+        unsubscribe();
+        signal?.removeEventListener("abort", done);
+        settle();
+      };
+      const unsubscribe = this.agentManager.subscribe(
+        () => {
+          if (!this.agentManager.hasInFlightRun(agentId)) done();
+        },
+        { agentId, replayState: false },
+      );
+      signal?.addEventListener("abort", done, { once: true });
+    });
   }
 
   private handleAgentRunError(agentId: string, error: unknown, context: string): void {
@@ -2736,6 +3238,31 @@ export class Session {
     }
   }
 
+  private forwardAgentState(agent: ManagedAgent): void {
+    this.sessionLogger.trace(
+      {
+        agentId: agent.id,
+        provider: agent.provider,
+        providerSessionId: agent.persistence?.sessionId ?? undefined,
+        turnId: agent.activeForegroundTurnId ?? undefined,
+        lifecycle: agent.lifecycle,
+      },
+      "agent.session.forward_update",
+    );
+    this.workspaceObservation.onAgentState({
+      id: agent.id,
+      workspaceId: agent.workspaceId,
+      cwd: agent.cwd,
+      internal: agent.internal,
+      background: agent.background,
+      lifecycle: agent.lifecycle,
+      pendingPermissionCount: agent.pendingPermissions?.size ?? 0,
+      requiresAttention: agent.attention?.requiresAttention === true,
+      attentionReason: agent.attention?.requiresAttention ? agent.attention.attentionReason : null,
+    });
+    void this.agentUpdates.forwardLiveAgent(agent);
+  }
+
   private subscribeToAgentEvents(): void {
     if (this.unsubscribeAgentEvents) {
       this.unsubscribeAgentEvents();
@@ -2780,30 +3307,7 @@ export class Session {
         }
 
         if (event.type === "agent_state") {
-          this.sessionLogger.trace(
-            {
-              agentId: event.agent.id,
-              provider: event.agent.provider,
-              providerSessionId: event.agent.persistence?.sessionId ?? undefined,
-              turnId: event.agent.activeForegroundTurnId ?? undefined,
-              lifecycle: event.agent.lifecycle,
-            },
-            "agent.session.forward_update",
-          );
-          this.workspaceObservation.onAgentState({
-            id: event.agent.id,
-            workspaceId: event.agent.workspaceId,
-            cwd: event.agent.cwd,
-            internal: event.agent.internal,
-            background: event.agent.background,
-            lifecycle: event.agent.lifecycle,
-            pendingPermissionCount: event.agent.pendingPermissions?.size ?? 0,
-            requiresAttention: event.agent.attention?.requiresAttention === true,
-            attentionReason: event.agent.attention?.requiresAttention
-              ? event.agent.attention.attentionReason
-              : null,
-          });
-          void this.agentUpdates.forwardLiveAgent(event.agent);
+          this.forwardAgentState(event.agent);
           return;
         }
 
@@ -2833,6 +3337,12 @@ export class Session {
             ),
           );
           return;
+        }
+
+        if (event.event.type === "permission_requested") {
+          // Voice mode reads questions and prompts aloud; a no-op when voice is off for this agent.
+          // Requests the agent's tool policy answers (voice mode's speak) never reach here.
+          this.voiceSessions.announcePermissionRequest(event.agentId, event.event.request);
         }
 
         const serializedEvent = serializeAgentStreamEvent(event.event);
@@ -2869,6 +3379,7 @@ export class Session {
               },
             });
           } else if (event.event.type === "permission_resolved") {
+            this.voiceSessions.handlePermissionResolved(event.agentId, event.event.requestId);
             // A provider event is not the outcome of whichever request is currently running.
             this.emitSubscribedEvent({
               type: "agent_permission_resolved",
@@ -2921,18 +3432,53 @@ export class Session {
     else if (record) await this.agentUpdates.forwardStoredAgent(record);
   }
 
+  // Another session's sequenced read found these entries changed with nothing live announcing them.
+  // Rerunning the live path sends each one with the sequence number that read gave it, so this
+  // session's cursor never moves past a change it never heard.
+  private async republishSnapshotChange(change: SnapshotChange): Promise<void> {
+    if (change.collection === "workspaces") {
+      await this.workspaceUpdates.emitForWorkspaceIds(change.ids);
+      return;
+    }
+    if (change.collection === "projects") {
+      await Promise.all(
+        change.ids.map(async (projectId) => {
+          const project = await this.projectRegistry.get(projectId);
+          await this.emitProjectUpdate(
+            project && !project.archivedAt
+              ? { kind: "upsert", project }
+              : { kind: "remove", projectId },
+          );
+        }),
+      );
+      return;
+    }
+    await Promise.all(
+      change.ids.map(async (agentId) => {
+        const agent = this.agentManager.getAgent(agentId);
+        if (agent) return this.agentUpdates.forwardLiveAgent(agent);
+        const record = await this.agentStorage.get(agentId);
+        if (record) return this.agentUpdates.forwardStoredAgent(record);
+        return this.agentUpdates.removeAgent(agentId);
+      }),
+    );
+  }
+
   private async forwardBackgroundWork(agentId: string): Promise<void> {
     const target = await this.resolveVisibleAgent(agentId);
     if ("error" in target) return;
     const { agent, record } = target;
     // The inventory may have changed while resolving a dormant agent.
-    const items = this.agentManager.getAgentBackgroundWorkSummary(agentId)
-      ? this.agentManager.listAgentBackgroundWork(agentId)
-      : [];
+    const summary = this.agentManager.getAgentBackgroundWorkSummary(agentId);
+    const items = summary ? this.agentManager.listAgentBackgroundWork(agentId) : [];
     this.emit({
       type: "agent.background_work.update",
       payload: { agentId, items: this.projectBackgroundWorkItems(items) },
     });
+    // Live output changes the items every second; the agent payload only carries the summary.
+    const summaryKey = JSON.stringify(summary ?? null);
+    if (this.forwardedBackgroundWorkSummaries.get(agentId) === summaryKey) return;
+    this.forwardedBackgroundWorkSummaries.set(agentId, summaryKey);
     if (agent) await this.agentUpdates.forwardLiveAgent(agent);
     else if (record) await this.agentUpdates.forwardStoredAgent(record);
   }
@@ -3094,7 +3640,14 @@ export class Session {
     workspace: PersistedWorkspaceRecord;
   } | null> {
     const workspace = await this.workspaceRegistry.get(workspaceId);
-    if (!workspace) return null;
+    return workspace && this.placeWorkspace(workspace);
+  }
+
+  /** Null when the workspace's project is gone. */
+  private async placeWorkspace(workspace: PersistedWorkspaceRecord): Promise<{
+    project: ProjectPlacementPayload | null;
+    workspace: PersistedWorkspaceRecord;
+  } | null> {
     if (workspace.projectId === null) {
       return { project: null, workspace };
     }
@@ -3115,18 +3668,14 @@ export class Session {
   private async listWorkspaceProjectKeys(
     workspaceIds: readonly string[],
   ): Promise<Map<string, string | null>> {
-    const uniqueWorkspaceIds = [...new Set(workspaceIds)];
-    const workspaces = await Promise.all(
-      uniqueWorkspaceIds.map((workspaceId) => this.workspaceRegistry.get(workspaceId)),
-    );
-    const validWorkspaces = workspaces.filter(
-      (workspace): workspace is PersistedWorkspaceRecord => workspace !== null,
-    );
+    const keysByWorkspaceId = await this.workspaceRegistry.listProjectIds([
+      ...new Set(workspaceIds),
+    ]);
     const uniqueProjectIds = [
       ...new Set(
-        validWorkspaces
-          .map((workspace) => workspace.projectId)
-          .filter((projectId): projectId is string => projectId !== null),
+        [...keysByWorkspaceId.values()].filter(
+          (projectId): projectId is string => projectId !== null,
+        ),
       ),
     ];
     const projects = await Promise.all(
@@ -3135,12 +3684,9 @@ export class Session {
     const validProjectIds = new Set(
       uniqueProjectIds.filter((_, index) => projects[index] !== null),
     );
-    const keysByWorkspaceId = new Map<string, string | null>();
-    for (const workspace of validWorkspaces) {
-      if (workspace.projectId === null) {
-        keysByWorkspaceId.set(workspace.workspaceId, null);
-      } else if (validProjectIds.has(workspace.projectId)) {
-        keysByWorkspaceId.set(workspace.workspaceId, workspace.projectId);
+    for (const [workspaceId, projectId] of keysByWorkspaceId) {
+      if (projectId !== null && !validProjectIds.has(projectId)) {
+        keysByWorkspaceId.delete(workspaceId);
       }
     }
     return keysByWorkspaceId;
@@ -3151,6 +3697,25 @@ export class Session {
    */
   public async handleMessage(msg: SessionInboundMessage, source?: object): Promise<void> {
     return this.delivery.request(source, msg, () => this.handleRequest(msg, source));
+  }
+
+  /** Fork (docs/hidden-chats.md): to an agent, a hidden chat's id names nothing. */
+  private refuseHiddenChatRequest(msg: SessionInboundMessage): boolean {
+    const refusal = agentSocketRefusal(msg, this.agentFacingView);
+    if (!refusal) return false;
+    const requestId = sessionRequestId(msg);
+    if (requestId) {
+      this.emit({
+        type: "rpc_error",
+        payload: {
+          requestId,
+          requestType: msg.type,
+          error: refusal.error,
+          code: refusal.code,
+        },
+      });
+    }
+    return true;
   }
 
   private async handleRequest(msg: SessionInboundMessage, source?: object): Promise<void> {
@@ -3189,6 +3754,7 @@ export class Session {
         }
         return;
       }
+      if (this.refuseHiddenChatRequest(msg)) return;
       if (this.authorization.hasScope()) {
         await this.scopeResolver.refresh();
         const scopeCheck = await checkInboundScope(msg, this.scopeResolver);
@@ -3215,7 +3781,7 @@ export class Session {
       }
       try {
         if (isAuthenticationRequest(msg)) await this.authenticationSession.handle(msg, source);
-        else await this.dispatchInboundMessage(msg, source);
+        else await this.dispatchInChatOrder(msg, source);
       } catch (error) {
         if (error instanceof PluginAccessDeniedError) {
           this.emitAccessDenied({
@@ -3469,7 +4035,10 @@ export class Session {
   }): void {
     if (!this.pluginRuntime) return;
     const caller = this.getAccessCallerContext?.();
-    const account = resolvePluginActorAccount(this.accessService, caller?.accountId);
+    const account = resolvePluginActorAccount(
+      this.accessService,
+      caller?.accountId ?? caller?.actorAccountId,
+    );
     const origin =
       this.getAuditOrigin?.() ??
       (caller
@@ -3656,6 +4225,8 @@ export class Session {
     if (msg.type === "browser.host.register.request") return this.registerBrowserHost(msg);
     if (msg.type === "provider.installation.update.subscribe.request")
       return this.subscribeProviderUpdates(msg);
+    // The WebSocket server asked, and takes the answer.
+    if (msg.type === "client.screen.check.response") return Promise.resolve();
     if (msg.type === "browser.automation.execute.response") {
       if (source)
         this.browserToolsBroker?.receiveResponse(
@@ -3685,12 +4256,25 @@ export class Session {
     );
   }
 
+  /** A message takes its own place, where it knows when its pictures are ready. */
+  private dispatchInChatOrder(msg: SessionInboundMessage, source?: object): Promise<void> {
+    const agentIds = chatsToKeepInOrder(msg);
+    const dispatch = () => this.dispatchInboundMessage(msg, source);
+    return agentIds.reduce((run, agentId) => () => inChatOrder(agentId, run), dispatch)();
+  }
+
   private async dispatchInboundMessage(msg: SessionInboundMessage, source?: object): Promise<void> {
     // A dispatcher in this `??` chain must not be `async`: it would always return a Promise, even
     // for messages it does not handle, and no later dispatcher would run.
     const promise =
       this.dispatchDomainSessionMessage(msg) ??
       this.dispatchSubscriptionMessage(msg, source) ??
+      dispatchAgentDraftMessage(msg, {
+        service: this.agentDrafts,
+        delivery: this.delivery,
+        clientId: this.clientId,
+        emit: (message) => this.emit(message),
+      }) ??
       this.dispatchVoiceAndControlMessage(msg) ??
       this.dispatchAgentObservationMessage(msg, source) ??
       this.dispatchHubExecutionMessage(msg) ??
@@ -3703,9 +4287,7 @@ export class Session {
       this.dispatchWorkspaceFileMessage(msg, source) ??
       this.dispatchProviderMessage(msg) ??
       this.dispatchOrchestrationSkillsMessage(msg) ??
-      this.dispatchPluginDirectoryMessage(msg) ??
-      this.dispatchPluginMessage(msg) ??
-      this.dispatchPluginRpcMessage(msg) ??
+      this.dispatchPluginFamilyMessage(msg) ??
       this.dispatchHostServiceMessage(msg) ??
       this.dispatchMiscMessage(msg);
     if (promise) await promise;
@@ -3718,7 +4300,17 @@ export class Session {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
       this.dispatchAgentRelationshipMessage(msg) ??
-      this.dispatchAgentTimelineMessage(msg, source)
+      this.dispatchAgentMessagesSearchMessage(msg, source) ??
+      this.dispatchAgentTimelineMessage(msg, source) ??
+      this.dispatchAgentQueueControlMessage(msg)
+    );
+  }
+
+  private dispatchPluginFamilyMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    return (
+      this.dispatchPluginDirectoryMessage(msg) ??
+      this.dispatchPluginMessage(msg) ??
+      this.dispatchPluginRpcMessage(msg)
     );
   }
 
@@ -3726,6 +4318,8 @@ export class Session {
     return (
       this.dispatchTerminalMessage(msg) ??
       this.dispatchScheduleMessage(msg) ??
+      this.dispatchNotesMessage(msg) ??
+      this.dispatchSideTopicsMessage(msg) ??
       this.speechModelsSession.dispatch(msg)
     );
   }
@@ -3734,6 +4328,7 @@ export class Session {
     return (
       this.dispatchWorkspaceStateMessage(msg) ??
       this.dispatchWorkspaceLabelMessage(msg) ??
+      this.dispatchSidebarSyncMessage(msg) ??
       this.dispatchWorkspaceSetupMessage(msg) ??
       this.dispatchMetadataMessage(msg) ??
       this.dispatchWorkspaceAndProjectMessage(msg)
@@ -4159,6 +4754,11 @@ export class Session {
       case "abort_request":
       case "audio_played":
       case "set_voice_mode":
+      case "voice.navigate.find_chats.response":
+      case "voice.attach_media.response":
+      case "voice.wake":
+      case "voice.capture":
+      case "voice.wake_error":
       case "dictation_stream_start":
       case "dictation_stream_chunk":
       case "dictation_stream_finish":
@@ -4201,7 +4801,11 @@ export class Session {
       case "agent.rewind.request":
         return this.handleAgentRewindRequest(msg, source);
       case "agent.provider.switch.request":
-        return this.handleAgentProviderSwitchRequest(msg, source);
+        return inChatOrder(
+          msg.agentId,
+          (letOthersPass) => this.handleAgentProviderSwitchRequest(msg, letOthersPass, source),
+          { slow: carriesPictures(msg) },
+        );
       default:
         return undefined;
     }
@@ -4211,6 +4815,56 @@ export class Session {
     switch (msg.type) {
       case "agent.detach.request":
         return this.handleDetachAgentRequest(msg.agentId, msg.requestId);
+      case "agent.close.request":
+        return this.handleCloseAgentRequest(msg.agentId, msg.requestId);
+      case "agent.search.request":
+        return this.handleSearchAgentsRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  /** Fork: reorder, clear, and pause the queue (`agentQueueControls`). */
+  private dispatchAgentQueueControlMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.queue.move.request":
+        return this.handleAgentQueueMoveRequest(msg);
+      case "agent.queue.clear.request":
+        return this.handleAgentQueueClearRequest(msg);
+      case "agent.queue.set_paused.request":
+        return this.handleAgentQueueSetPausedRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  private dispatchAgentMessagesSearchMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.messages.search.request":
+        return this.handleAgentMessagesSearchRequest(msg, source);
+      case "agent.messages.copy.state.request":
+        return this.handleAgentMessagesCopyStateRequest(msg, source);
+      case "agent.messages.copy.put.request":
+        return this.handleAgentMessagesCopyPutRequest(msg, source);
+      default:
+        return undefined;
+    }
+  }
+
+  private dispatchProviderSubagentMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.provider_subagents.list.request":
+        return this.handleProviderSubagentListRequest(msg);
+      case "agent.provider_subagents.archive.request":
+        return this.handleProviderSubagentArchiveRequest(msg);
+      case "agent.provider_subagents.timeline.get.request":
+        return this.handleProviderSubagentTimelineRequest(msg, source);
       default:
         return undefined;
     }
@@ -4229,10 +4883,6 @@ export class Session {
         return this.handleAgentTimelineSearchRequest(msg, source);
       case "agent.timeline.list_prompts.request":
         return this.handleAgentTimelineListPromptsRequest(msg, source);
-      case "agent.provider_subagents.list.request":
-        return this.handleProviderSubagentListRequest(msg);
-      case "agent.provider_subagents.archive.request":
-        return this.handleProviderSubagentArchiveRequest(msg);
       case "agent.background_work.list.request":
         return this.handleAgentBackgroundWorkListRequest(msg);
       case "agent.background_work.stop.request":
@@ -4249,41 +4899,49 @@ export class Session {
         return this.handleAgentQueueWithdrawRequest(msg);
       case "agent.queue.promote.request":
         return this.handleAgentQueuePromoteRequest(msg);
-      case "agent.provider_subagents.timeline.get.request":
-        return this.handleProviderSubagentTimelineRequest(msg, source);
-      case "session.events.set_subscription.request": {
-        const owner = this.delivery.begin("events", undefined, async (id) => {
-          this.eventSubscriptions.delete(id);
-          this.refreshObservationProducers();
-          if (msg.events.includes("checkout_status_update"))
-            await this.workspaceObservation.reconcileNow();
-        });
-        this.eventSubscriptions.set(owner.id, {
-          owner,
-          events: new Set(msg.events),
-          notifications: msg.notifications === true,
-        });
-        this.emitForSource(
-          {
-            type: "session.events.set_subscription.response",
-            payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
-          },
-          source,
-        );
-        this.refreshObservationProducers();
-        if (!msg.events.includes("checkout_status_update")) return undefined;
-        return this.workspaceObservation.reconcileNow().catch(async (error) => {
-          await owner.release();
-          throw error;
-        });
-      }
+      case "session.events.set_subscription.request":
+        return this.handleSessionEventsSubscription(msg, source);
       case "agent.timeline.set_subscription.request":
         return this.handleAgentTimelineSubscription(msg, source);
       case "agent.fork_context.request":
         return this.handleAgentForkContextRequest(msg);
+      case "agent.fork.request":
+        return this.handleAgentForkRequest(msg);
+      case "agent.ask.request":
+        return this.handleAgentAskRequest(msg);
       default:
-        return undefined;
+        return this.dispatchProviderSubagentMessage(msg, source);
     }
+  }
+
+  private handleSessionEventsSubscription(
+    msg: Extract<SessionInboundMessage, { type: "session.events.set_subscription.request" }>,
+    source?: object,
+  ): Promise<void> | undefined {
+    const owner = this.delivery.begin("events", undefined, async (id) => {
+      this.eventSubscriptions.delete(id);
+      this.refreshObservationProducers();
+      if (msg.events.includes("checkout_status_update"))
+        await this.workspaceObservation.reconcileNow();
+    });
+    this.eventSubscriptions.set(owner.id, {
+      owner,
+      events: new Set(msg.events),
+      notifications: msg.notifications === true,
+    });
+    this.emitForSource(
+      {
+        type: "session.events.set_subscription.response",
+        payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
+      },
+      source,
+    );
+    this.refreshObservationProducers();
+    if (!msg.events.includes("checkout_status_update")) return undefined;
+    return this.workspaceObservation.reconcileNow().catch(async (error) => {
+      await owner.release();
+      throw error;
+    });
   }
 
   private dispatchHubExecutionMessage(msg: SessionInboundMessage): Promise<void> | undefined {
@@ -4347,7 +5005,13 @@ export class Session {
       case "project.icon.set.request":
         return this.handleProjectIconSetRequest(msg);
       case "send_agent_message_request":
-        return this.handleSendAgentMessageRequest(msg);
+        return inChatOrder(
+          msg.agentId,
+          (letOthersPass) => this.handleSendAgentMessageRequest(msg, letOthersPass),
+          {
+            slow: carriesPictures(msg),
+          },
+        );
       case "wait_for_finish_request":
         return this.handleWaitForFinish(msg.agentId, msg.requestId, msg.timeoutMs);
       case "create_agent_request":
@@ -4364,6 +5028,29 @@ export class Session {
         return this.handleAgentPermissionResponse(msg.agentId, msg.requestId, msg.response);
       case "clear_agent_attention":
         return this.handleClearAgentAttention(msg.agentId, msg.requestId);
+      default:
+        return this.dispatchAgentQueueMessage(msg);
+    }
+  }
+
+  private dispatchAgentQueueMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.question.answer.set.request":
+        return this.handleAgentQuestionAnswerSetRequest(msg);
+      case "agent.question.close.request":
+        return this.handleAgentQuestionCloseRequest(msg);
+      case "agent.todo.done.request":
+        return this.handleAgentTodoDoneRequest(msg);
+      case "agent.todo.skip.request":
+        return this.handleAgentTodoSkipRequest(msg);
+      case "agent.todo.ran.request":
+        return this.handleAgentTodoRanRequest(msg);
+      case "agent.run_result.add.request":
+        return this.handleAgentRunResultAddRequest(msg);
+      case "agent.run_result.drop.request":
+        return this.handleAgentRunResultDropRequest(msg);
+      case "agent.permission.draft.set.request":
+        return this.handleAgentPermissionDraftSetRequest(msg);
       default:
         return undefined;
     }
@@ -4489,6 +5176,8 @@ export class Session {
         return this.checkoutSession.handleCheckoutSwitchBranchRequest(msg);
       case "checkout.rename_branch.request":
         return this.checkoutSession.handleCheckoutRenameBranchRequest(msg);
+      case "checkout.commit.get_changes.request":
+        return this.checkoutSession.handleCommitChangesRequest(msg);
       case "checkout_commit_request":
         return this.checkoutSession.handleCheckoutCommitRequest(msg);
       case "checkout_merge_request":
@@ -4569,7 +5258,7 @@ export class Session {
       case "project.remove.request":
         return this.handleProjectRemoveRequest(msg);
       case "workspace.title.set.request":
-        return this.handleWorkspaceTitleSetRequest(msg.workspaceId, msg.title, msg.requestId);
+        return this.handleWorkspaceTitleSetRequest(msg);
       case "workspace.pin.set.request":
         return this.handleWorkspacePinSetRequest(msg.workspaceId, msg.pinned, msg.requestId);
       case "workspace.base_branch.set.request":
@@ -4613,10 +5302,14 @@ export class Session {
     switch (msg.type) {
       case "file_explorer_request":
         return this.workspaceFilesSession.handleFileExplorerRequest(msg, source);
+      case "fs.file.get_small_copy.request":
+        return this.workspaceFilesSession.handleFileGetSmallCopyRequest(msg);
       case "fs.file.subscribe.request":
         return this.workspaceFilesSession.handleFileSubscribeRequest(msg, this.delivery);
       case "fs.file.unsubscribe.request":
         return this.workspaceFilesSession.handleFileUnsubscribeRequest(msg, this.delivery);
+      case "fs.directory.subscribe.request":
+        return this.workspaceFilesSession.handleDirectorySubscribeRequest(msg, this.delivery);
       case "fs.file.write.request":
         return this.workspaceFilesSession.handleFileWriteRequest(msg);
       case "fs.entry.create.request":
@@ -4637,8 +5330,26 @@ export class Session {
         this.workspaceFilesSession.handleFileUploadRequest(msg, this.delivery);
         return undefined;
       default:
-        return undefined;
+        return this.dispatchForkSessionMessage(msg, source);
     }
+  }
+
+  /** Fork-only session handlers, each answering only its own message types. */
+  private dispatchForkSessionMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    return (
+      this.fileSendSession?.dispatch(msg, source) ??
+      this.fileCopiesSession?.dispatch(msg, source) ??
+      this.forkUpdatesSession?.dispatch(msg, source) ??
+      this.scriptJobsSession?.dispatch(msg, source) ??
+      this.runTellsSession?.dispatch(msg, source) ??
+      this.spendSession?.dispatch(msg, source) ??
+      this.hiddenChatsSession.dispatch(msg, source) ??
+      this.usageStoreSession?.dispatch(msg, source) ??
+      this.readyAtPushSession.dispatch(msg, source)
+    );
   }
 
   private dispatchWorkspaceStateMessage(msg: SessionInboundMessage): Promise<void> | undefined {
@@ -4653,10 +5364,16 @@ export class Session {
         return this.handleWorkspaceRecoveryRestoreRequest(msg);
       case "workspace.archive.undo.request":
         return this.handleWorkspaceArchiveUndoRequest(msg);
+      case "workspace.archive.get_open_work.request":
+        return this.handleWorkspaceArchiveGetOpenWorkRequest(msg);
+      case "workspace.archive.save_and_archive.request":
+        return this.handleWorkspaceArchiveSaveAndArchiveRequest(msg);
       case "workspace.clear_attention.request":
         return this.handleWorkspaceClearAttentionRequest(msg);
       case "workspace.mark_unread.request":
         return this.handleWorkspaceMarkUnreadRequest(msg);
+      case "project.snooze.set.request":
+        return this.handleProjectSnoozeSetRequest(msg);
       default:
         return undefined;
     }
@@ -4741,6 +5458,286 @@ export class Session {
     }
   }
 
+  private dispatchNotesMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "notes.list.request":
+        return this.handleNotesList(msg);
+      case "notes.create.request":
+      case "notes.edit.request":
+      case "notes.delete.request":
+        return this.handleNotesMutation(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  private requireNotes(): NotesService {
+    if (!this.notesService) {
+      throw new SessionRequestError("notes_unavailable", "Notes unavailable");
+    }
+    return this.notesService;
+  }
+
+  private async handleNotesList(
+    request: Extract<SessionInboundMessage, { type: "notes.list.request" }>,
+  ): Promise<void> {
+    if (!this.notesService) {
+      this.emit({
+        type: "notes.list.response",
+        payload: { requestId: request.requestId, notes: [], error: "Notes unavailable" },
+      });
+      return;
+    }
+    const service = this.notesService;
+    if (!request.subscribe) {
+      this.emit({
+        type: "notes.list.response",
+        payload: { requestId: request.requestId, notes: service.list(), error: null },
+      });
+      return;
+    }
+    let unsubscribe: (() => void) | undefined;
+    const owner = this.delivery.begin("notes", request.subscribe.subscriptionId, () => {
+      unsubscribe?.();
+    });
+    unsubscribe = service.subscribe((change) => {
+      if (owner.signal.aborted) return;
+      owner.emit({ type: "notes.changed", payload: change });
+    });
+    this.emit({
+      type: "notes.list.response",
+      payload: {
+        requestId: request.requestId,
+        subscriptionId: owner.responseId,
+        notes: service.list(),
+        error: null,
+      },
+    });
+  }
+
+  private async handleNotesMutation(
+    request: Extract<
+      SessionInboundMessage,
+      { type: "notes.create.request" | "notes.edit.request" | "notes.delete.request" }
+    >,
+  ): Promise<void> {
+    try {
+      const service = this.requireNotes();
+      switch (request.type) {
+        case "notes.create.request": {
+          const note = await service.create(request);
+          this.emit({
+            type: "notes.create.response",
+            payload: { requestId: request.requestId, note, error: null },
+          });
+          return;
+        }
+        case "notes.edit.request": {
+          const note = await service.edit(request);
+          this.emit({
+            type: "notes.edit.response",
+            payload: { requestId: request.requestId, note, error: null },
+          });
+          return;
+        }
+        case "notes.delete.request":
+          await service.delete(request.noteId);
+          this.emit({
+            type: "notes.delete.response",
+            payload: { requestId: request.requestId, noteId: request.noteId, error: null },
+          });
+          return;
+      }
+    } catch (error) {
+      const message = getErrorMessage(error);
+      this.sessionLogger.warn({ err: error, requestType: request.type }, "Note request failed");
+      if (request.type === "notes.delete.request") {
+        this.emit({
+          type: "notes.delete.response",
+          payload: { requestId: request.requestId, noteId: request.noteId, error: message },
+        });
+        return;
+      }
+      this.emit({
+        type:
+          request.type === "notes.create.request" ? "notes.create.response" : "notes.edit.response",
+        payload: { requestId: request.requestId, note: null, error: message },
+      });
+    }
+  }
+
+  private dispatchSideTopicsMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "side_topics.list.request":
+        return this.handleSideTopicsList(msg);
+      case "side_topics.ask.request":
+        return this.handleSideTopicsAsk(msg);
+      case "side_topics.close.request":
+        return this.handleSideTopicsClose(msg);
+      case "side_topics.seen.request":
+        return this.handleSideTopicsSeen(msg);
+      case "side_topics.make_chat.request":
+        return this.handleSideTopicsMakeChat(msg);
+      case "side_topics.summary.request":
+        return this.handleSideTopicsSummary(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  private requireSideTopics(): SideTopicsService {
+    if (!this.sideTopics) throw new Error("Side topics are not available on this host");
+    return this.sideTopics;
+  }
+
+  /** Voice asks side topics only on a host that has them; without one it uses the side helper. */
+  private voiceSideTopicHost(): Pick<VoiceSessionHost, "askSideTopic"> {
+    const sideTopics = this.sideTopics;
+    if (!sideTopics) return {};
+    return { askSideTopic: (input) => askVoiceSideTopic(sideTopics, input) };
+  }
+
+  private async handleSideTopicsList(
+    request: Extract<SessionInboundMessage, { type: "side_topics.list.request" }>,
+  ): Promise<void> {
+    const service = this.sideTopics;
+    if (!service) {
+      this.emit({
+        type: "side_topics.list.response",
+        payload: {
+          requestId: request.requestId,
+          topics: [],
+          error: "Side topics are not available on this host",
+        },
+      });
+      return;
+    }
+    if (!request.subscribe) {
+      this.emit({
+        type: "side_topics.list.response",
+        payload: { requestId: request.requestId, topics: service.list(), error: null },
+      });
+      return;
+    }
+    let unsubscribe: (() => void) | undefined;
+    const owner = this.delivery.begin("side_topics", request.subscribe.subscriptionId, () => {
+      unsubscribe?.();
+    });
+    unsubscribe = service.subscribe((change) => {
+      if (owner.signal.aborted) return;
+      owner.emit({ type: "side_topics.changed", payload: change });
+    });
+    this.emit({
+      type: "side_topics.list.response",
+      payload: {
+        requestId: request.requestId,
+        subscriptionId: owner.responseId,
+        topics: service.list(),
+        error: null,
+      },
+    });
+  }
+
+  private async handleSideTopicsAsk(
+    request: Extract<SessionInboundMessage, { type: "side_topics.ask.request" }>,
+  ): Promise<void> {
+    try {
+      const { topic } = await this.requireSideTopics().ask({
+        agentId: request.agentId,
+        topicId: request.topicId,
+        question: request.question,
+      });
+      this.emit({
+        type: "side_topics.ask.response",
+        payload: { requestId: request.requestId, topic, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "side_topics.ask.response",
+        payload: { requestId: request.requestId, topic: null, error: getErrorMessage(error) },
+      });
+    }
+  }
+
+  private async handleSideTopicsSeen(
+    request: Extract<SessionInboundMessage, { type: "side_topics.seen.request" }>,
+  ): Promise<void> {
+    try {
+      const topic = await this.requireSideTopics().markSeen(request.topicId);
+      this.emit({
+        type: "side_topics.seen.response",
+        payload: { requestId: request.requestId, topic, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "side_topics.seen.response",
+        payload: { requestId: request.requestId, topic: null, error: getErrorMessage(error) },
+      });
+    }
+  }
+
+  private async handleSideTopicsClose(
+    request: Extract<SessionInboundMessage, { type: "side_topics.close.request" }>,
+  ): Promise<void> {
+    let error: string | null = null;
+    try {
+      await this.requireSideTopics().close(request.topicId);
+    } catch (caught) {
+      error = getErrorMessage(caught);
+    }
+    this.emit({
+      type: "side_topics.close.response",
+      payload: { requestId: request.requestId, topicId: request.topicId, error },
+    });
+  }
+
+  private async handleSideTopicsMakeChat(
+    request: Extract<SessionInboundMessage, { type: "side_topics.make_chat.request" }>,
+  ): Promise<void> {
+    try {
+      const { topic, agentId } = await this.requireSideTopics().makeChat(request.topicId);
+      const created = this.agentManager.getAgent(agentId);
+      if (created) await this.agentUpdates.forwardLiveAgent(created);
+      this.emit({
+        type: "side_topics.make_chat.response",
+        payload: { requestId: request.requestId, topic, agentId, error: null },
+      });
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "side_topics.make_chat failed");
+      this.emit({
+        type: "side_topics.make_chat.response",
+        payload: {
+          requestId: request.requestId,
+          topic: null,
+          agentId: null,
+          error: getErrorMessage(error),
+        },
+      });
+    }
+  }
+
+  private async handleSideTopicsSummary(
+    request: Extract<SessionInboundMessage, { type: "side_topics.summary.request" }>,
+  ): Promise<void> {
+    try {
+      const summary = await this.requireSideTopics().summary(request.topicId);
+      this.emit({
+        type: "side_topics.summary.response",
+        payload: { requestId: request.requestId, topicId: request.topicId, summary, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "side_topics.summary.response",
+        payload: {
+          requestId: request.requestId,
+          topicId: request.topicId,
+          summary: null,
+          error: getErrorMessage(error),
+        },
+      });
+    }
+  }
+
   private async dispatchMiscMessage(msg: SessionInboundMessage): Promise<void> {
     switch (msg.type) {
       case "list_commands_request":
@@ -4751,6 +5748,7 @@ export class Session {
         return;
       case "push.unregister.request":
         this.pushNotifications.revoke(msg.token);
+        this.fileSend?.registry.removeByToken(msg.token);
         if (this.currentClientMetadata().pushToken?.trim() === msg.token.trim()) {
           this.currentClientMetadata().pushToken = null;
         }
@@ -4924,6 +5922,7 @@ export class Session {
             workspaceId: knownAgent.workspaceId,
             internal: knownAgent.internal,
             title,
+            openQuestions: knownAgent.openQuestions,
           },
           preClosure,
         );
@@ -4982,50 +5981,6 @@ export class Session {
     return { agentId, archivedAt, workspaceId };
   }
 
-  private async handleUnarchiveAgentRequest(agentId: string, requestId: string): Promise<void> {
-    this.sessionLogger.info({ agentId, requestId }, `Unarchiving agent ${agentId}`);
-
-    try {
-      const preRecord = await this.agentStorage.get(agentId);
-      const preLiveAgent = this.agentManager.getAgent(agentId);
-      if ((!preRecord && !preLiveAgent) || preLiveAgent?.internal || preRecord?.internal) {
-        throw new Error(`Unknown agent '${agentId}'`);
-      }
-
-      await unarchiveAgentState(this.agentStorage, this.agentManager, agentId);
-      const record = await this.agentStorage.get(agentId);
-      const liveAgent = this.agentManager.getAgent(agentId);
-      if ((!record && !liveAgent) || liveAgent?.internal || record?.internal) {
-        throw new Error(`Unknown agent '${agentId}'`);
-      }
-      if (record && !record.internal) {
-        // Wait for any queued agent_update (including from a concurrent unarchive) so
-        // agent.unarchive.response lands after the upsert.
-        await this.agentUpdates.flushAgentUpdates(agentId);
-      }
-
-      this.emit({
-        type: "agent.unarchive.response",
-        payload: {
-          requestId,
-          agentId,
-          error: null,
-        },
-      });
-    } catch (error) {
-      const message = getErrorMessageOr(error, "Failed to unarchive agent");
-      this.sessionLogger.error({ err: error, agentId, requestId }, "Failed to unarchive agent");
-      this.emit({
-        type: "agent.unarchive.response",
-        payload: {
-          requestId,
-          agentId,
-          error: message,
-        },
-      });
-    }
-  }
-
   private async handleDetachAgentRequest(agentId: string, requestId: string): Promise<void> {
     this.sessionLogger.info({ agentId, requestId }, "Detaching agent from parent");
 
@@ -5073,6 +6028,127 @@ export class Session {
           accepted: false,
           error: message,
         },
+      });
+    }
+  }
+
+  private async handleUnarchiveAgentRequest(agentId: string, requestId: string): Promise<void> {
+    this.sessionLogger.info({ agentId, requestId }, "Unarchiving agent");
+    try {
+      if (!(await this.agentStorage.get(agentId))) {
+        // A live agent not yet persisted was never archived: answer as a no-op.
+        const liveAgent = this.agentManager.getAgent(agentId);
+        if (!liveAgent || liveAgent.internal) throw new Error(`Unknown agent '${agentId}'`);
+        this.emit({
+          type: "agent.unarchive.response",
+          payload: {
+            requestId,
+            agentId,
+            accepted: true,
+            error: null,
+            wasArchived: false,
+            workspaceId: null,
+            workspaceRestored: false,
+            warning: null,
+          },
+        });
+        return;
+      }
+      const result = await unarchiveAgentCommand(
+        {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+          getWorkspace: (workspaceId) => this.workspaceRegistry.get(workspaceId),
+          restoreWorkspace: async (workspace) => {
+            const restored =
+              await this.workspaceProvisioning.ensureWorkspaceRecordUnarchived(workspace);
+            await this.publishRecoveredWorkspaceRecord(restored);
+          },
+          isDirectory: (path) => this.filesystem.isDirectory(path),
+        },
+        agentId,
+      );
+      // Wait for any queued agent_update (including from a concurrent unarchive) so
+      // agent.unarchive.response lands after the upsert.
+      await this.agentUpdates.flushAgentUpdates(agentId);
+      this.emit({
+        type: "agent.unarchive.response",
+        payload: { requestId, accepted: true, error: null, ...result },
+      });
+    } catch (error) {
+      const message = getErrorMessageOr(error, "Failed to unarchive agent");
+      this.sessionLogger.error({ err: error, agentId, requestId }, "Failed to unarchive agent");
+      this.emit({
+        type: "agent.unarchive.response",
+        payload: { requestId, agentId, accepted: false, error: message },
+      });
+    }
+  }
+
+  private async handleCloseAgentRequest(agentId: string, requestId: string): Promise<void> {
+    this.sessionLogger.info({ agentId, requestId }, "Closing agent session");
+    try {
+      await closeAgentCommand({ agentManager: this.agentManager }, agentId);
+      this.emit({
+        type: "agent.close.response",
+        payload: { requestId, agentId, accepted: true, error: null },
+      });
+    } catch (error) {
+      const message = getErrorMessageOr(error, "Failed to close agent");
+      this.sessionLogger.error({ err: error, agentId, requestId }, "Failed to close agent");
+      this.emit({
+        type: "agent.close.response",
+        payload: { requestId, agentId, accepted: false, error: message },
+      });
+    }
+  }
+
+  private async handleSearchAgentsRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.search.request" }>,
+  ): Promise<void> {
+    try {
+      const registeredProviderIds = new Set(
+        this.providerSnapshotManager.listRegisteredProviderIds(),
+      );
+      const cwd = msg.cwd?.trim();
+      const result = await searchAgents(
+        {
+          manager: this.agentManager,
+          storage: this.agentStorage,
+          projectLive: (agent) => this.buildAgentPayload(agent),
+          projectStored: (record) => this.buildStoredAgentPayload(record, registeredProviderIds),
+        },
+        {
+          query: msg.query,
+          includeArchived: msg.includeArchived ?? true,
+          ...(cwd ? { cwd: expandUserPath(cwd) } : {}),
+          ...(msg.workspaceId ? { workspaceId: msg.workspaceId } : {}),
+          ...(msg.provider ? { provider: msg.provider } : {}),
+          ...(msg.sinceHours !== undefined ? { sinceHours: msg.sinceHours } : {}),
+          limit: Math.max(1, Math.min(Math.trunc(msg.limit ?? 10), 50)),
+        },
+      );
+      this.emit({
+        type: "agent.search.response",
+        payload: {
+          requestId: msg.requestId,
+          accepted: true,
+          error: null,
+          matches: result.matches.map(({ agent, matchedFields, snippet }) => ({
+            agent,
+            matchedFields,
+            snippet,
+          })),
+          scanned: result.scanned,
+          truncated: result.truncated,
+        },
+      });
+    } catch (error) {
+      const message = getErrorMessageOr(error, "Failed to search agents");
+      this.sessionLogger.error({ err: error, requestId: msg.requestId }, "Failed to search agents");
+      this.emit({
+        type: "agent.search.response",
+        payload: { requestId: msg.requestId, accepted: false, error: message },
       });
     }
   }
@@ -5347,6 +6423,52 @@ export class Session {
     }
   }
 
+  private async handleProjectSnoozeSetRequest(
+    request: Extract<SessionInboundMessage, { type: "project.snooze.set.request" }>,
+  ): Promise<void> {
+    const { projectId, requestId } = request;
+    const reject = (error: string) =>
+      this.emit({
+        type: "project.snooze.set.response",
+        payload: { requestId, projectId, accepted: false, snoozedUntil: null, error },
+      });
+    try {
+      const snoozedUntil = normalizeSnoozedUntil(request.snoozedUntil, Date.now());
+      if (snoozedUntil === undefined) {
+        reject("Not a time");
+        return;
+      }
+      const existing = await this.projectRegistry.get(projectId);
+      if (!existing) {
+        reject("Project not found");
+        return;
+      }
+      const updated = { ...existing, snoozedUntil, updatedAt: new Date().toISOString() };
+      await this.projectRegistry.upsert(updated);
+      this.emit({
+        type: "project.snooze.set.response",
+        payload: { requestId, projectId, accepted: true, snoozedUntil, error: null },
+      });
+
+      // Same fan-out as a rename: empty projects get project.update, the rest get their
+      // workspace descriptors again, so every device sees the snooze.
+      await this.emitProjectUpdate({ kind: "upsert", project: updated });
+      const workspaces = await this.workspaceRegistry.listActive();
+      const affectedWorkspaceIds = workspaces
+        .filter((workspace) => workspace.projectId === projectId)
+        .map((workspace) => workspace.workspaceId);
+      if (affectedWorkspaceIds.length > 0) {
+        await this.workspaceUpdates.emitForWorkspaceIds(affectedWorkspaceIds);
+      }
+    } catch (error) {
+      this.sessionLogger.error(
+        { err: error, projectId, requestId },
+        "session: project.snooze.set.request error",
+      );
+      reject(getErrorMessageOr(error, "Failed to snooze project"));
+    }
+  }
+
   private async handleProjectIconSetRequest(
     request: Extract<SessionInboundMessage, { type: "project.icon.set.request" }>,
   ): Promise<void> {
@@ -5617,24 +6739,23 @@ export class Session {
   }
 
   private async handleWorkspaceTitleSetRequest(
-    workspaceId: string,
-    title: string | null,
-    requestId: string,
+    request: Extract<SessionInboundMessage, { type: "workspace.title.set.request" }>,
   ): Promise<void> {
+    const { workspaceId, title, requestId } = request;
     this.sessionLogger.info(
       { workspaceId, requestId, hasTitle: typeof title === "string" },
       "session: workspace.title.set.request",
     );
 
     try {
-      const trimmed = title?.trim() ?? "";
-      const nextTitle = trimmed.length === 0 ? null : trimmed;
-      const updatedAt = new Date().toISOString();
-      const updated = await this.workspaceRegistry.update(workspaceId, (existing) => ({
-        ...existing,
-        title: nextTitle,
-        updatedAt,
-      }));
+      const change = {
+        title,
+        followsChat: request.followsChat === true,
+        updatedAt: new Date().toISOString(),
+      };
+      const updated = await this.workspaceRegistry.update(workspaceId, (existing) =>
+        withWorkspaceTitle(existing, change),
+      );
       if (!updated) {
         this.emit({
           type: "workspace.title.set.response",
@@ -5655,7 +6776,7 @@ export class Session {
           requestId,
           workspaceId,
           accepted: true,
-          title: nextTitle,
+          title: updated.title,
           error: null,
         },
       });
@@ -5908,15 +7029,51 @@ export class Session {
   /**
    * Handle text message to agent (with optional image attachments)
    */
-  private async handleSendAgentMessage(
+  private handleSendAgentMessage(
     agentId: string,
     text: string,
     messageId?: string,
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: AgentAttachment[],
     runOptions?: AgentRunOptions,
-    options?: { spokenInput?: boolean },
-  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    options?: SendAgentMessageOptions,
+  ): Promise<SendAgentMessageResult> {
+    return inChatOrder(
+      agentId,
+      (letOthersPass) =>
+        this.sendAgentMessageInOrder({
+          agentId,
+          text,
+          messageId,
+          images,
+          attachments,
+          runOptions,
+          options,
+          letOthersPass,
+        }),
+      { slow: carriesPictures({ images, attachments }) },
+    );
+  }
+
+  private async sendAgentMessageInOrder({
+    agentId,
+    text,
+    messageId,
+    images,
+    attachments,
+    runOptions,
+    options,
+    letOthersPass,
+  }: {
+    agentId: string;
+    text: string;
+    messageId?: string;
+    images?: Array<{ data: string; mimeType: string }>;
+    attachments?: AgentAttachment[];
+    runOptions?: AgentRunOptions;
+    options?: SendAgentMessageOptions;
+    letOthersPass: () => void;
+  }): Promise<SendAgentMessageResult> {
     this.sessionLogger.info(
       {
         agentId,
@@ -5933,10 +7090,21 @@ export class Session {
       }`,
     );
 
-    const promptText = options?.spokenInput ? wrapSpokenInput(text) : text;
-    const prompt = buildAgentPrompt(promptText, images, attachments);
+    const promptText = options?.spokenInput ? wrapSpokenInput(text, options.spokenInput) : text;
+    // Uploads with `role: "image"` become image blocks, as for a typed message.
+    await assertUploadedFilesExist(attachments);
+    const { prompt, uploadedImages } = await resolveAgentPrompt({
+      paseoHome: this.paseoHome,
+      text: promptText,
+      images,
+      attachments,
+      attachmentRefs: options?.attachmentRefs,
+      logger: this.sessionLogger,
+    });
+    letOthersPass();
 
     try {
+      await this.resumePausedForOwner(agentId);
       const identity = this.promptIdentity(this.accessSession?.promptAuthor());
       await sendPromptToAgent({
         agentMessages: this.agentMessages,
@@ -5944,9 +7112,14 @@ export class Session {
         agentStorage: this.agentStorage,
         agentId,
         prompt,
+        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
         identity,
         messageId,
         runOptions,
+        // Speech never replaces a run in progress: a spoken turn joins it, like a typed
+        // message sent with the default "steer" send behavior. So does a message the voice
+        // helper sends to another chat (`steer`).
+        activeTurnBehavior: options?.spokenInput || options?.steer ? "steer" : undefined,
         // A typed or spoken message from the human answers any permission the
         // agent is blocked on.
         clearPendingPermissions: true,
@@ -6361,6 +7534,7 @@ export class Session {
       autoArchive,
       images,
       attachments,
+      attachmentRefs,
       env,
     } = msg;
     this.sessionLogger.info(
@@ -6390,6 +7564,7 @@ export class Session {
           text: trimmedPrompt ?? "",
           images,
           attachments,
+          attachmentRefs,
           logger: this.sessionLogger,
         }));
       const { provisionalTitle } = resolveCreateAgentTitles({
@@ -6428,6 +7603,7 @@ export class Session {
           paseoHome: this.paseoHome,
           worktreesRoot: this.worktreesRoot,
           providerSnapshotManager: this.providerSnapshotManager,
+          agentMessages: () => this.agentMessages,
         },
         {
           kind: "session",
@@ -6439,6 +7615,7 @@ export class Session {
           config: resolvedIntent.config,
           workspaceId: resolvedIntent.intent.workspaceId,
           background: resolvedIntent.background,
+          hiddenFromAgents: this.createsHiddenAgent(msg),
           initialPrompt,
           source: msg.callerAgentId
             ? { kind: "agent-message", agentId: msg.callerAgentId }
@@ -6494,6 +7671,12 @@ export class Session {
       });
       throw error;
     }
+  }
+
+  /** Fork (docs/hidden-chats.md): the owner's switch, or a hidden caller's own subagent. */
+  private createsHiddenAgent(msg: CreateAgentRequestMessage): boolean {
+    if (msg.hiddenFromAgents) return true;
+    return Boolean(msg.callerAgentId && this.agentStorage.isHiddenFromAgents(msg.callerAgentId));
   }
 
   private async resolveSessionCreateAgentIntent(input: {
@@ -7083,6 +8266,10 @@ export class Session {
     const metadata = this.currentClientMetadata();
     const previousFocusedAgentId = metadata.activity?.focusedAgentId ?? null;
     const previousFocusedTerminalId = metadata.activity?.focusedTerminalId ?? null;
+    // After a change of network the phone's old connection lingers and still says what he did then.
+    if (msg.deviceType === "mobile") {
+      for (const other of this.clientSources.values()) other.activity = null;
+    }
     metadata.activity = {
       deviceType: msg.deviceType,
       focusedAgentId: msg.focusedAgentId,
@@ -7263,7 +8450,16 @@ export class Session {
   }
 
   private async handleDirectorySuggestionsRequest(msg: DirectorySuggestionsRequest): Promise<void> {
-    const { query, limit, requestId, cwd, includeFiles, includeDirectories, matchMode } = msg;
+    const {
+      query,
+      limit,
+      requestId,
+      cwd,
+      includeFiles,
+      includeDirectories,
+      matchMode,
+      includeIgnored,
+    } = msg;
 
     try {
       const workspaceCwd = cwd?.trim();
@@ -7285,7 +8481,8 @@ export class Session {
           ? WORKSPACE_SEARCH_HIDDEN_DIRECTORIES
           : [],
         confidentResultScanThreshold: searchesWorkspace ? undefined : 5_000,
-        respectGitIgnore: searchesWorkspace,
+        respectGitIgnore: searchesWorkspace && !includeIgnored,
+        walkBuildOutputDirectories: searchesWorkspace && includeIgnored === true,
         excludedDiscoveryPaths,
         includeFiles,
         includeDirectories,
@@ -7406,12 +8603,42 @@ export class Session {
     return this.agentDirectory.list(filter);
   }
 
+  /** The chats voice can name (active workspaces only) and the agents behind them. */
+  private async readVoiceChats(): Promise<{
+    directory: VoiceChatProject[];
+    agents: AgentSnapshotPayload[];
+    workspaces: Array<{ workspaceId: string; projectId: string; cwd: string }>;
+  }> {
+    const [projects, activeWorkspaces] = await Promise.all([
+      this.projectRegistry.list(),
+      this.workspaceRegistry.listActive(),
+    ]);
+    // Voice names chats by project; a workspace with no project has no name to reach it by.
+    const workspaces = activeWorkspaces.filter(
+      (workspace): workspace is typeof workspace & { projectId: string } =>
+        workspace.projectId !== null,
+    );
+    const agents = await this.listAgentPayloads({
+      workspaceIds: workspaces.map((workspace) => workspace.workspaceId),
+    });
+    return {
+      directory: buildVoiceChatDirectory({ projects, workspaces, agents }),
+      agents,
+      workspaces,
+    };
+  }
+
   private async resolveAgentIdentifier(
     identifier: string,
   ): Promise<{ ok: true; agentId: string } | { ok: false; notFound: boolean; error: string }> {
     const trimmed = identifier.trim();
     if (!trimmed) {
       return { ok: false, notFound: false, error: "Agent identifier cannot be empty" };
+    }
+
+    // Fork (docs/hidden-chats.md): to an agent-facing socket a hidden chat is not there.
+    if (this.agentFacingView.hides(trimmed)) {
+      return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
     }
 
     // An internal agent, live or recently archived, is addressable by its exact
@@ -7434,6 +8661,10 @@ export class Session {
     for (const agent of this.agentManager.listAgents()) {
       if (agent.id.startsWith(trimmed)) knownIds.add(agent.id);
     }
+    // Fork (docs/hidden-chats.md): an agent-facing socket finds no hidden chat by prefix either.
+    for (const id of knownIds) {
+      if (this.agentFacingView.hides(id)) knownIds.delete(id);
+    }
 
     if (knownIds.has(trimmed)) {
       return { ok: true, agentId: trimmed };
@@ -7454,7 +8685,9 @@ export class Session {
       };
     }
 
-    const titleMatches = await this.agentStorage.listIdsByTitle(trimmed);
+    const titleMatches = (await this.agentStorage.listIdsByTitle(trimmed)).filter(
+      (id) => !this.agentFacingView.hides(id),
+    );
     if (titleMatches.length === 1) {
       return { ok: true, agentId: titleMatches[0] };
     }
@@ -7574,20 +8807,18 @@ export class Session {
   private async collectFetchAgentsEntries(params: {
     candidates: ListedAgent[];
     limit: number;
-    getPlacement: (workspaceId: string | undefined) => Promise<{
-      project: ProjectPlacementPayload | null;
-      workspace: PersistedWorkspaceRecord | null;
-    } | null>;
+    getPlacements: AgentPlacementLookup;
     filter: AgentUpdatesFilter | undefined;
     includeProjectless: boolean;
     search?: string;
-  }): Promise<FetchAgentsResponseEntry[]> {
-    const { candidates, limit, getPlacement, filter, includeProjectless, search } = params;
+  }): Promise<MatchedAgent[]> {
+    const { candidates, limit, getPlacements, filter, includeProjectless, search } = params;
     const matchesSearch = search
       ? prepareAgentHistoryQuery(search, { oneWorkspace: Boolean(filter?.workspaceId) })
       : null;
-    const matchedEntries: FetchAgentsResponseEntry[] = [];
+    const matchedEntries: MatchedAgent[] = [];
     let start = 0;
+    let archivedReads = 0;
     while (start < candidates.length && matchedEntries.length <= limit) {
       // No more than the page still needs, so records past it stay unread.
       const batch = candidates.slice(
@@ -7595,9 +8826,10 @@ export class Session {
         start + Math.min(25, limit + 1 - matchedEntries.length),
       );
       start += batch.length;
-      const batchEntries = await Promise.all(
-        batch.map(async (candidate) => {
-          const resolved = await getPlacement(candidate.workspaceId);
+      const placements = await getPlacements(batch.map((candidate) => candidate.workspaceId));
+      const placed = await Promise.all(
+        batch.map(async (candidate, index) => {
+          const resolved = placements[index];
           if (!resolved || (!includeProjectless && !resolved.project)) return null;
           // Search reads names only, so it rules an agent out before its record is read.
           if (matchesSearch) {
@@ -7605,24 +8837,33 @@ export class Session {
             const named = { title: candidate.title ?? null };
             if (!matchesSearch({ agent: named, project: resolved.project, workspace })) return null;
           }
-          const agent = await candidate.load();
-          return agent && { agent, project: resolved.project };
+          return { listed: candidate, project: resolved.project };
         }),
       );
-      for (const entry of batchEntries) {
-        if (!entry) {
-          continue;
-        }
+      const wanted = placed.filter((item): item is NonNullable<typeof item> => item !== null);
+      const agents = await this.agentDirectory.load(wanted.map(({ listed }) => listed));
+      const batchEntries = wanted.flatMap(({ listed, project }, index): MatchedAgent[] => {
+        const agent = agents[index];
+        return agent ? [{ listed, entry: { agent, project } }] : [];
+      });
+      // Archived records come from the database, so a long page of them lets other work in between.
+      // Active agents are in memory. Their list is a sequenced snapshot, which a pause could reorder.
+      archivedReads += batchEntries.filter((match) => match.entry.agent.archivedAt).length;
+      if (archivedReads >= 25) {
+        archivedReads = 0;
+        await yieldToEventLoop();
+      }
+      for (const match of batchEntries) {
         if (
           !matchesAgentUpdatesFilter({
-            agent: entry.agent,
-            project: entry.project,
+            agent: match.entry.agent,
+            project: match.entry.project,
             filter,
           })
         ) {
           continue;
         }
-        matchedEntries.push(entry);
+        matchedEntries.push(match);
         if (matchedEntries.length > limit) {
           break;
         }
@@ -7726,13 +8967,13 @@ export class Session {
       cursor: cursorToken ? this.decodeAgentCursor(cursorToken, sort) : null,
       firstBatchSize: limit + 1,
     });
-    const getPlacement = this.createAgentPlacementLookup(null);
-    const matched: FetchAgentsResponseEntry[] = [];
+    const getPlacements = this.createAgentPlacementLookup(null);
+    const matched: MatchedAgent[] = [];
     for await (const candidates of scan) {
       const found = await this.collectFetchAgentsEntries({
         candidates,
         limit: limit - matched.length,
-        getPlacement,
+        getPlacements,
         filter,
         includeProjectless,
         search,
@@ -7745,22 +8986,20 @@ export class Session {
 
   /** `matched` holds one entry more than `limit` when there is a next page. */
   private fetchAgentsPage(input: {
-    matched: FetchAgentsResponseEntry[];
+    matched: MatchedAgent[];
     limit: number;
     sort: SortSpec<FetchAgentsRequestSort["key"]>[];
     cursorToken: string | undefined;
     totalCount?: number;
   }): { entries: FetchAgentsResponseEntry[]; pageInfo: FetchAgentsResponsePageInfo } {
     const { matched, limit, sort, cursorToken, totalCount } = input;
-    const entries = matched.slice(0, limit);
+    const page = matched.slice(0, limit);
     const hasMore = matched.length > limit;
+    const last = page.at(-1);
     return {
-      entries,
+      entries: page.map(({ entry }) => entry),
       pageInfo: {
-        nextCursor:
-          hasMore && entries.length > 0
-            ? this.agentsPager.encode(entries[entries.length - 1].agent, sort)
-            : null,
+        nextCursor: hasMore && last ? this.agentsPager.encode(last.listed, sort) : null,
         prevCursor: cursorToken ?? null,
         hasMore,
         ...(totalCount !== undefined ? { totalCount } : {}),
@@ -7802,29 +9041,26 @@ export class Session {
       cursorToken,
     } = input;
     try {
-      const result = await this.agentDirectory.queryAgents(
-        {
-          query: filter?.query,
-          order,
-          workspaceId: filter?.workspaceId,
-          cwd: filter?.cwd,
-          statuses: filter?.statuses,
-          labels: filter?.labels,
-          projectKeys: filter?.projectKeys,
-          requiresAttention: filter?.requiresAttention,
-          thinkingOptionId: filter?.thinkingOptionId,
-          includeArchived: filter?.includeArchived,
-          archivedOnly: filter?.archivedOnly,
-          excludeSubagents: filter?.excludeSubagents,
-          includeBackground: backgroundVisibility,
-          activePlacementsByWorkspaceId,
-          requireProjectPlacement: true,
-          includeProjectless,
-          limit,
-          cursor: cursorToken,
-        },
-        (listFilter) => this.listAgentPayloads(listFilter),
-      );
+      const result = await this.agentDirectory.queryAgents({
+        query: filter?.query,
+        order,
+        workspaceId: filter?.workspaceId,
+        cwd: filter?.cwd,
+        statuses: filter?.statuses,
+        labels: filter?.labels,
+        projectKeys: filter?.projectKeys,
+        requiresAttention: filter?.requiresAttention,
+        thinkingOptionId: filter?.thinkingOptionId,
+        includeArchived: filter?.includeArchived,
+        archivedOnly: filter?.archivedOnly,
+        excludeSubagents: filter?.excludeSubagents,
+        includeBackground: backgroundVisibility,
+        activePlacementsByWorkspaceId,
+        requireProjectPlacement: true,
+        includeProjectless,
+        limit,
+        cursor: cursorToken,
+      });
       return {
         entries: result.entries,
         pageInfo: {
@@ -7842,35 +9078,29 @@ export class Session {
     }
   }
 
+  /** Reads the workspaces it does not know yet together, and each of them once. */
   private createAgentPlacementLookup(
     activePlacementsByWorkspaceId: Map<string, ProjectPlacementPayload | null> | null,
-  ): (workspaceId: string | undefined) => Promise<{
-    project: ProjectPlacementPayload | null;
-    workspace: PersistedWorkspaceRecord | null;
-  } | null> {
-    const placementByWorkspaceId = new Map<
-      string,
-      Promise<{
-        project: ProjectPlacementPayload | null;
-        workspace: PersistedWorkspaceRecord | null;
-      } | null>
-    >();
-    return (workspaceId) => {
-      if (!workspaceId) return Promise.resolve(null);
-      if (activePlacementsByWorkspaceId) {
-        if (!activePlacementsByWorkspaceId.has(workspaceId)) {
-          return Promise.resolve(null);
+  ): AgentPlacementLookup {
+    const known = new Map<string, AgentPlacement | null>();
+    for (const [workspaceId, project] of activePlacementsByWorkspaceId ?? []) {
+      known.set(workspaceId, { project, workspace: null });
+    }
+    return async (workspaceIds) => {
+      if (!activePlacementsByWorkspaceId) {
+        const unread = new Set<string>();
+        for (const id of workspaceIds) if (id && !known.has(id)) unread.add(id);
+        if (unread.size > 0) {
+          const workspaces = await this.workspaceRegistry.getMany([...unread]);
+          await Promise.all(
+            Array.from(unread, async (id) => {
+              const workspace = workspaces.get(id);
+              known.set(id, workspace ? await this.placeWorkspace(workspace) : null);
+            }),
+          );
         }
-        return Promise.resolve({
-          project: activePlacementsByWorkspaceId.get(workspaceId) ?? null,
-          workspace: null,
-        });
       }
-      const existing = placementByWorkspaceId.get(workspaceId);
-      if (existing) return existing;
-      const placementPromise = this.resolveWorkspacePlacementEntry(workspaceId);
-      placementByWorkspaceId.set(workspaceId, placementPromise);
-      return placementPromise;
+      return workspaceIds.map((id) => (id && known.get(id)) || null);
     };
   }
 
@@ -7879,15 +9109,12 @@ export class Session {
     filter: AgentUpdatesFilter | undefined;
     activePlacementsByWorkspaceId: Map<string, ProjectPlacementPayload | null> | null;
     includeProjectless: boolean;
-    getPlacement: (workspaceId: string | undefined) => Promise<{
-      project: ProjectPlacementPayload | null;
-      workspace: PersistedWorkspaceRecord | null;
-    } | null>;
+    getPlacements: AgentPlacementLookup;
   }): Promise<AgentDirectoryCandidate[]> {
-    const { candidates, filter, activePlacementsByWorkspaceId, includeProjectless, getPlacement } =
+    const { candidates, filter, activePlacementsByWorkspaceId, includeProjectless, getPlacements } =
       input;
     const prefiltered = filter
-      ? candidates.filter((agent) => matchesAgentSnapshotFilters(agent.snapshot(), filter))
+      ? candidates.filter((agent) => matchesAgentSnapshotFilters(agent.facts, filter))
       : candidates;
 
     const projectKeys =
@@ -7900,32 +9127,26 @@ export class Session {
       if (activePlacementsByWorkspaceId) {
         return prefiltered;
       }
-      const uniqueWorkspaceIds = [
-        ...new Set(
-          prefiltered.map((agent) => agent.workspaceId).filter((id): id is string => Boolean(id)),
-        ),
-      ];
-      const placements = await Promise.all(uniqueWorkspaceIds.map((id) => getPlacement(id)));
-      const validWorkspaceIds = new Set(
-        uniqueWorkspaceIds.filter((_, index) => {
-          const placement = placements[index];
-          return placement !== null && (includeProjectless || placement.project !== null);
-        }),
+      const projectKeysByWorkspaceId = await this.listWorkspaceProjectKeys(
+        prefiltered.map((agent) => agent.workspaceId).filter((id): id is string => Boolean(id)),
       );
-      return prefiltered.filter(
-        (agent) => agent.workspaceId !== undefined && validWorkspaceIds.has(agent.workspaceId),
-      );
+      return prefiltered.filter((agent) => {
+        if (!agent.workspaceId) return false;
+        const projectKey = projectKeysByWorkspaceId.get(agent.workspaceId);
+        return projectKey !== undefined && (includeProjectless || projectKey !== null);
+      });
     }
 
+    const placements = await getPlacements(prefiltered.map((agent) => agent.workspaceId));
     const matched: AgentDirectoryCandidate[] = [];
-    for (const agent of prefiltered) {
+    for (const [index, agent] of prefiltered.entries()) {
       if (
         await this.matchesSortedAgentCandidate({
-          agent: agent.snapshot(),
+          agent: agent.facts,
           projectKeys,
           queryText,
           includeProjectless,
-          getPlacement,
+          resolved: placements[index] ?? null,
         })
       ) {
         matched.push(agent);
@@ -7937,10 +9158,7 @@ export class Session {
   /** A workspace without a project has no placement, so a search reads its names from the record. */
   private async workspaceForAgentSearch(
     workspaceId: string | undefined,
-    resolved: {
-      project: ProjectPlacementPayload | null;
-      workspace: PersistedWorkspaceRecord | null;
-    },
+    resolved: AgentPlacement,
   ): Promise<PersistedWorkspaceRecord | null> {
     if (resolved.workspace) return resolved.workspace;
     if (resolved.project || !workspaceId) return null;
@@ -7948,17 +9166,13 @@ export class Session {
   }
 
   private async matchesSortedAgentCandidate(input: {
-    agent: AgentSnapshotPayload;
+    agent: AgentDirectoryCandidate["facts"];
     projectKeys: ReadonlySet<string> | null;
     queryText: string;
     includeProjectless: boolean;
-    getPlacement: (workspaceId: string | undefined) => Promise<{
-      project: ProjectPlacementPayload | null;
-      workspace: PersistedWorkspaceRecord | null;
-    } | null>;
+    resolved: AgentPlacement | null;
   }): Promise<boolean> {
-    const { agent, projectKeys, queryText, includeProjectless, getPlacement } = input;
-    const resolved = await getPlacement(agent.workspaceId);
+    const { agent, projectKeys, queryText, includeProjectless, resolved } = input;
     if (!resolved) return false;
     if (!includeProjectless && !resolved.project) return false;
     if (projectKeys?.size && (!resolved.project || !projectKeys.has(resolved.project.projectKey))) {
@@ -8024,14 +9238,14 @@ export class Session {
       activePlacementsByWorkspaceId,
       sort,
     });
-    const getPlacement = this.createAgentPlacementLookup(activePlacementsByWorkspaceId);
+    const getPlacements = this.createAgentPlacementLookup(activePlacementsByWorkspaceId);
 
     candidates = await this.filterSortedAgentCandidates({
       candidates,
       filter,
       activePlacementsByWorkspaceId,
       includeProjectless,
-      getPlacement,
+      getPlacements,
     });
     const totalCount = candidates.length;
 
@@ -8044,7 +9258,7 @@ export class Session {
     const matched = await this.collectFetchAgentsEntries({
       candidates,
       limit,
-      getPlacement,
+      getPlacements,
       filter,
       includeProjectless,
     });
@@ -8119,6 +9333,7 @@ export class Session {
         : result.workspace.projectId,
       projectCustomName: projectRecord?.customName ?? null,
       projectCustomIconRevision: projectRecord?.customIconRevision ?? null,
+      ...projectSnoozeField(projectRecord),
       projectRootPath: projectRecord?.rootPath ?? result.repoRoot,
       workspaceDirectory: result.workspace.cwd,
       setupStatus: this.workspaceSetupObservation.status(result.workspace),
@@ -8248,6 +9463,7 @@ export class Session {
       projectDisplayName: resolveProjectDisplayName(project),
       projectCustomName: project.customName ?? null,
       projectCustomIconRevision: project.customIconRevision ?? null,
+      ...projectSnoozeField(project),
       projectIconRevision: icon.revision,
       projectRootPath: project.rootPath,
       projectKind: project.kind,
@@ -8301,13 +9517,19 @@ export class Session {
     if (!workspace) {
       throw new Error(`Recovered workspace record not found: ${workspaceId}`);
     }
+    await this.publishRecoveredWorkspaceRecord(workspace);
+  }
+
+  private async publishRecoveredWorkspaceRecord(
+    workspace: PersistedWorkspaceRecord,
+  ): Promise<void> {
     if (this.onWorkspaceRecovered) {
       try {
         await this.onWorkspaceRecovered(workspace);
         return;
       } catch (error) {
         this.sessionLogger.warn(
-          { err: error, workspaceId },
+          { err: error, workspaceId: workspace.workspaceId },
           "Failed to publish workspace recovery to active sessions",
         );
       }
@@ -8722,7 +9944,7 @@ export class Session {
           .map((project) => this.buildProjectDescriptor(project)),
       );
       const synchronized = request.sync
-        ? this.directorySync.synchronizeProjects(projects, request.sync)
+        ? this.directorySync.synchronizeProjects(projects, request.sync, this)
         : null;
       this.emit({
         type: "project.list.response",
@@ -8785,6 +10007,160 @@ export class Session {
       throw new SessionRequestError("workspace_labels_unavailable", "Workspace labels unavailable");
     }
     return this.workspaceLabelService;
+  }
+
+  private dispatchSidebarSyncMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "sidebar.project_order.get.request":
+        return this.handleSidebarProjectOrderGet(msg);
+      case "sidebar.project_order.set.request":
+        return this.handleSidebarProjectOrderSet(msg);
+      case "sidebar.workspace_order.get.request":
+        return this.handleSidebarWorkspaceOrderGet(msg);
+      case "sidebar.workspace_order.set.request":
+        return this.handleSidebarWorkspaceOrderSet(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  private emitSidebarSyncError(request: { requestId: string; type: string }, error: unknown): void {
+    this.emit({
+      type: "rpc_error",
+      payload: {
+        requestId: request.requestId,
+        requestType: request.type,
+        error: error instanceof Error ? error.message : "Sidebar sync failed",
+      },
+    });
+  }
+
+  private async handleSidebarProjectOrderGet(
+    request: Extract<SessionInboundMessage, { type: "sidebar.project_order.get.request" }>,
+  ): Promise<void> {
+    if (!request.subscribe) {
+      try {
+        const projectOrder = await this.sidebarSync.getProjectOrder();
+        this.emit({
+          type: "sidebar.project_order.get.response",
+          payload: { requestId: request.requestId, ...projectOrder },
+        });
+      } catch (error) {
+        this.emitSidebarSyncError(request, error);
+      }
+      return;
+    }
+    let unsubscribe: (() => void) | null = null;
+    const owner = this.delivery.begin(
+      "sidebarProjectOrder",
+      request.subscribe.subscriptionId,
+      () => {
+        unsubscribe?.();
+      },
+    );
+    try {
+      // Subscribe before reading so an order set in between still reaches this device.
+      unsubscribe = this.sidebarSync.subscribe((projectOrder) => {
+        if (owner.signal.aborted) return;
+        owner.emit({ type: "sidebar.project_order.update", payload: projectOrder });
+      });
+      const projectOrder = await this.sidebarSync.getProjectOrder();
+      if (owner.signal.aborted) return;
+      this.emit({
+        type: "sidebar.project_order.get.response",
+        payload: {
+          requestId: request.requestId,
+          subscriptionId: owner.responseId,
+          ...projectOrder,
+        },
+      });
+    } catch (error) {
+      await owner.release();
+      this.emitSidebarSyncError(request, error);
+    }
+  }
+
+  private async handleSidebarProjectOrderSet(
+    request: Extract<SessionInboundMessage, { type: "sidebar.project_order.set.request" }>,
+  ): Promise<void> {
+    try {
+      const result = await this.sidebarSync.setProjectOrder({
+        order: request.order,
+        updatedAt: request.updatedAt,
+      });
+      this.emit({
+        type: "sidebar.project_order.set.response",
+        payload: {
+          requestId: request.requestId,
+          accepted: result.accepted,
+          ...result.projectOrder,
+        },
+      });
+    } catch (error) {
+      this.emitSidebarSyncError(request, error);
+    }
+  }
+
+  private async handleSidebarWorkspaceOrderGet(
+    request: Extract<SessionInboundMessage, { type: "sidebar.workspace_order.get.request" }>,
+  ): Promise<void> {
+    if (!request.subscribe) {
+      try {
+        const workspaceOrder = await this.sidebarSync.getWorkspaceOrder();
+        this.emit({
+          type: "sidebar.workspace_order.get.response",
+          payload: { requestId: request.requestId, ...workspaceOrder },
+        });
+      } catch (error) {
+        this.emitSidebarSyncError(request, error);
+      }
+      return;
+    }
+    let unsubscribe: (() => void) | null = null;
+    const owner = this.delivery.begin(
+      "sidebarWorkspaceOrder",
+      request.subscribe.subscriptionId,
+      () => {
+        unsubscribe?.();
+      },
+    );
+    try {
+      // Subscribe before reading so an order set in between still reaches this device.
+      unsubscribe = this.sidebarSync.subscribeWorkspaceOrder((workspaceOrder) => {
+        if (owner.signal.aborted) return;
+        owner.emit({ type: "sidebar.workspace_order.update", payload: workspaceOrder });
+      });
+      const workspaceOrder = await this.sidebarSync.getWorkspaceOrder();
+      if (owner.signal.aborted) return;
+      this.emit({
+        type: "sidebar.workspace_order.get.response",
+        payload: {
+          requestId: request.requestId,
+          subscriptionId: owner.responseId,
+          ...workspaceOrder,
+        },
+      });
+    } catch (error) {
+      await owner.release();
+      this.emitSidebarSyncError(request, error);
+    }
+  }
+
+  private async handleSidebarWorkspaceOrderSet(
+    request: Extract<SessionInboundMessage, { type: "sidebar.workspace_order.set.request" }>,
+  ): Promise<void> {
+    try {
+      const workspaceOrder = await this.sidebarSync.mergeWorkspaceOrder({
+        projects: request.projects,
+        ...(request.sort ? { sort: request.sort } : {}),
+      });
+      this.emit({
+        type: "sidebar.workspace_order.set.response",
+        payload: { requestId: request.requestId, ...workspaceOrder },
+      });
+    } catch (error) {
+      this.emitSidebarSyncError(request, error);
+    }
   }
 
   private emitWorkspaceLabelError(
@@ -8938,6 +10314,7 @@ export class Session {
       snapshot.entries,
       request.sync ?? {},
       backgroundVisibility,
+      this,
     );
     const snapshotAgentIds = (
       await Promise.all(
@@ -8976,6 +10353,7 @@ export class Session {
       allWorkspaces,
       request.sync ?? {},
       request.includeBackground,
+      this,
     );
     const matchesVisibility = (workspace: WorkspaceDescriptorPayload) =>
       request.includeBackground || !workspace.background;
@@ -9927,6 +11305,63 @@ export class Session {
     );
   }
 
+  private async handleWorkspaceArchiveGetOpenWorkRequest(
+    msg: Extract<SessionInboundMessage, { type: "workspace.archive.get_open_work.request" }>,
+  ): Promise<void> {
+    try {
+      const service = this.saveBeforeArchive;
+      if (!service) throw new Error("Save before archive is not available on this host");
+      const workspaceIds = [...new Set(msg.workspaceIds)];
+      const workspaces = await Promise.all(
+        workspaceIds.map(async (workspaceId) => ({
+          workspaceId,
+          chats: await service.openWork(workspaceId, workspaceIds),
+        })),
+      );
+      this.emit({
+        type: "workspace.archive.get_open_work.response",
+        payload: {
+          requestId: msg.requestId,
+          workspaces: workspaces.filter((workspace) => workspace.chats.length > 0),
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.archive.get_open_work.response",
+        payload: {
+          requestId: msg.requestId,
+          workspaces: [],
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async handleWorkspaceArchiveSaveAndArchiveRequest(
+    msg: Extract<SessionInboundMessage, { type: "workspace.archive.save_and_archive.request" }>,
+  ): Promise<void> {
+    try {
+      if (!this.saveBeforeArchive) {
+        throw new Error("Save before archive is not available on this host");
+      }
+      const started = await this.saveBeforeArchive.start(msg.workspaceIds, msg.handovers);
+      this.emit({
+        type: "workspace.archive.save_and_archive.response",
+        payload: { requestId: msg.requestId, started, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.archive.save_and_archive.response",
+        payload: {
+          requestId: msg.requestId,
+          started: [],
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
   private buildWorkspaceArchiveDependencies(): ArchiveDependencies {
     return {
       lifecycle: this.commandLifecycle,
@@ -10008,6 +11443,9 @@ export class Session {
           if (!existing) {
             throw new Error(`Workspace not found: ${request.workspaceId}`);
           }
+          // A message sent before this request would bring its chat back into the archive.
+          const chats = await this.agentStorage.listByWorkspace(existing.workspaceId);
+          await Promise.all(chats.map((chat) => requestsAhead(chat.id)));
           return this.createWorkspaceArchive().archive({
             scope: { kind: "workspace", workspaceId: existing.workspaceId },
             force: request.force,
@@ -10061,6 +11499,8 @@ export class Session {
           directoryLeftBehind: outcome.result.directoryLeftBehind,
         },
       });
+      // "Archive now" after a failed save: the workspace is gone, so is its mark.
+      this.saveBeforeArchive?.clear(request.workspaceId);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to archive workspace";
       this.sessionLogger.error(
@@ -10183,13 +11623,25 @@ export class Session {
         // Clearing attention is scoped to the workspace that OWNS the agent, by
         // workspaceId — never by comparing cwd strings. A sibling workspace
         // sharing the same directory keeps its own agents' attention.
-        const clearableAgentIds = agents
+        const workspaceAgents = agents
           .filter((agent) => !agent.archivedAt)
-          .filter((agent) => agent.workspaceId === workspace.workspaceId)
-          .filter((agent) => agent.requiresAttention === true)
-          .filter((agent) => (agent.pendingPermissions?.length ?? 0) === 0)
-          .filter((agent) => agent.attentionReason !== "permission")
+          .filter((agent) => agent.workspaceId === workspace.workspaceId);
+        const isWaitingOnPermission = (agent: AgentSnapshotPayload) =>
+          (agent.pendingPermissions?.length ?? 0) > 0 || agent.attentionReason === "permission";
+        const clearableAgentIds = workspaceAgents
+          // New main agents not opened yet are cleared too, so they stop being new.
+          .filter((agent) => agent.requiresAttention === true || isUnseenAgentLabels(agent.labels))
+          .filter((agent) => !isWaitingOnPermission(agent))
           .map((agent) => agent.id);
+        // A new main agent waiting on a permission only stops being new: the permission still
+        // needs an answer, so its attention stays.
+        const seenOnlyAgentIds = workspaceAgents
+          .filter((agent) => isUnseenAgentLabels(agent.labels) && isWaitingOnPermission(agent))
+          .map((agent) => agent.id);
+
+        for (const agentId of seenOnlyAgentIds) {
+          await this.agentManager.markAgentSeen(agentId);
+        }
 
         for (const agentId of clearableAgentIds) {
           const liveAgent = this.agentManager.getAgent(agentId);
@@ -10204,7 +11656,7 @@ export class Session {
             !record ||
             record.internal ||
             record.archivedAt ||
-            record.requiresAttention !== true
+            (record.requiresAttention !== true && !isUnseenAgentLabels(record.labels))
           ) {
             continue;
           }
@@ -10372,7 +11824,17 @@ export class Session {
     const cursor = msg.cursor ? this.readWireCursor(msg.cursor, source) : undefined;
 
     try {
-      const historySource = await this.resolveAgentHistorySource(msg.agentId);
+      const historySource =
+        msg.storedOnly === true
+          ? await findStoredAgentHistory(msg.agentId, {
+              agentManager: this.agentManager,
+              agentStorage: this.agentStorage,
+            })
+          : await this.resolveAgentHistorySource(msg.agentId);
+      if (!historySource) {
+        this.emitForSource(failedTimelineResponse(msg, direction, "No stored history"), source);
+        return;
+      }
       const historyProvider =
         historySource.kind === "live"
           ? historySource.agent.provider
@@ -10484,28 +11946,11 @@ export class Session {
         "Failed to handle fetch_agent_timeline_request",
       );
       this.emitForSource(
-        {
-          type: "fetch_agent_timeline_response",
-          payload: {
-            requestId: msg.requestId,
-            agentId: msg.agentId,
-            agent: null,
-            direction,
-            projection,
-            epoch: "",
-            reset: false,
-            staleCursor: false,
-            gap: false,
-            window: { minSeq: 0, maxSeq: 0, nextSeq: 0 },
-            startCursor: null,
-            endCursor: null,
-            hasOlder: false,
-            hasNewer: false,
-            ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
-            entries: [],
-            error: error instanceof Error ? error.message : String(error),
-          },
-        },
+        failedTimelineResponse(
+          msg,
+          direction,
+          error instanceof Error ? error.message : String(error),
+        ),
         source,
       );
     }
@@ -10528,17 +11973,112 @@ export class Session {
     });
   }
 
+  private async handleAgentMessagesSearchRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.messages.search.request" }>,
+    source?: object,
+  ): Promise<void> {
+    try {
+      if (!this.messageSearch) throw new Error("Search is not available on this host");
+      const { type: _type, ...request } = msg;
+      const page = await this.messageSearch.search(request);
+      this.emitForSource(
+        {
+          type: "agent.messages.search.response",
+          payload: {
+            requestId: msg.requestId,
+            results: page.results.map(({ hit: { head, ...hit }, ...result }) => ({
+              ...result,
+              hit: { ...hit, epoch: this.wireEpoch(head.epoch, head.retirementCount, source) },
+            })),
+            nextCursor: page.nextCursor,
+            indexing: page.indexing,
+            error: null,
+          },
+        },
+        source,
+      );
+    } catch (error) {
+      this.sessionLogger.error({ err: error }, "Failed to handle agent.messages.search.request");
+      this.emitForSource(
+        {
+          type: "agent.messages.search.response",
+          payload: {
+            requestId: msg.requestId,
+            results: [],
+            nextCursor: null,
+            indexing: { indexed: 0, total: 0, backfill: "done" },
+            error: error instanceof Error ? error.message : String(error),
+          },
+        },
+        source,
+      );
+    }
+  }
+
+  /** The source of a pushed search copy: only a connected host, named by its routed link. */
+  private requireCopySource(): { search: MessageSearch; sourceServerId: string } {
+    if (!this.messageSearch) throw new Error("Search is not available on this host");
+    const sourceServerId = this.routed ? this.producer?.serverId : null;
+    if (!sourceServerId) throw new Error("Only a connected host can send a search copy");
+    return { search: this.messageSearch, sourceServerId };
+  }
+
+  private async handleAgentMessagesCopyStateRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.messages.copy.state.request" }>,
+    source?: object,
+  ): Promise<void> {
+    let payload: Extract<
+      SessionOutboundMessage,
+      { type: "agent.messages.copy.state.response" }
+    >["payload"];
+    try {
+      const { search, sourceServerId } = this.requireCopySource();
+      payload = { requestId: msg.requestId, ...search.copyState(sourceServerId), error: null };
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "Failed to read the search copy state");
+      payload = {
+        requestId: msg.requestId,
+        scopes: [],
+        chatHashes: {},
+        full: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    this.emitForSource({ type: "agent.messages.copy.state.response", payload }, source);
+  }
+
+  private async handleAgentMessagesCopyPutRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.messages.copy.put.request" }>,
+    source?: object,
+  ): Promise<void> {
+    let payload: Extract<
+      SessionOutboundMessage,
+      { type: "agent.messages.copy.put.response" }
+    >["payload"];
+    try {
+      const { search, sourceServerId } = this.requireCopySource();
+      const { type: _type, requestId: _requestId, ...put } = msg;
+      payload = { requestId: msg.requestId, ...search.applyCopy(sourceServerId, put), error: null };
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "Failed to take a search copy");
+      payload = {
+        requestId: msg.requestId,
+        full: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    this.emitForSource({ type: "agent.messages.copy.put.response", payload }, source);
+  }
+
   private async handleAgentTimelineSearchRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.timeline.search.request" }>,
     source?: object,
   ): Promise<void> {
     try {
-      await this.loadAgentHistoryPayload(msg.agentId);
-      const result = await this.agentManager.searchTimeline(msg.agentId, {
-        query: msg.query,
-        cursor: msg.cursor,
-      });
-      const epoch = this.wireEpoch(result.epoch, result.retirementCount, source);
+      await this.resolveAgentHistorySource(msg.agentId);
+      const { head, page } =
+        (await this.messageSearch?.findInChat(msg)) ?? (await this.searchWholeTimeline(msg));
+      const epoch = this.wireEpoch(head.epoch, head.retirementCount, source);
       this.emitForSource(
         {
           type: "agent.timeline.search.response",
@@ -10546,8 +12086,7 @@ export class Session {
             requestId: msg.requestId,
             agentId: msg.agentId,
             epoch,
-            locations: result.locations,
-            nextCursor: result.nextCursor,
+            ...page,
             error: null,
           },
         },
@@ -10569,6 +12108,19 @@ export class Session {
         source,
       );
     }
+  }
+
+  /** Find in one chat without the message index: the rows are read and parsed page by page. */
+  private async searchWholeTimeline(
+    msg: Extract<SessionInboundMessage, { type: "agent.timeline.search.request" }>,
+  ): Promise<{ head: MessageSearchHead; page: SearchPage }> {
+    const { epoch, retirementCount, locations, nextCursor } =
+      await this.agentManager.searchTimeline(msg.agentId, {
+        query: msg.query,
+        cursor: msg.cursor,
+        anyAccent: msg.anyAccent,
+      });
+    return { head: { epoch, retirementCount }, page: { locations, nextCursor } };
   }
 
   private async handleAgentTimelineListPromptsRequest(
@@ -10617,15 +12169,25 @@ export class Session {
 
   /**
    * Provider children are part of their parent's history: a stored parent, archived or not, is
-   * read without resuming its provider.
+   * read without resuming its provider. `storedOnly` fails when that history is not held, where
+   * the default resumes the provider to import it.
    */
-  private async loadProviderSubagentParent(parentAgentId: string): Promise<void> {
-    const source = await loadAgentHistory(parentAgentId, {
-      agentManager: this.agentManager,
-      agentStorage: this.agentStorage,
-      logger: this.sessionLogger,
-      purpose: "history",
-    });
+  private async loadProviderSubagentParent(
+    parentAgentId: string,
+    options?: { storedOnly: boolean },
+  ): Promise<void> {
+    const source = options?.storedOnly
+      ? await findStoredAgentHistory(parentAgentId, {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+        })
+      : await loadAgentHistory(parentAgentId, {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+          logger: this.sessionLogger,
+          purpose: "history",
+        });
+    if (!source) throw new Error("No stored history");
     if (source.kind === "stored" && source.record.internal) {
       throw new Error(`Unknown agent '${parentAgentId}'`);
     }
@@ -10635,7 +12197,9 @@ export class Session {
     msg: Extract<SessionInboundMessage, { type: "agent.provider_subagents.list.request" }>,
   ): Promise<void> {
     try {
-      await this.loadProviderSubagentParent(msg.parentAgentId);
+      await this.loadProviderSubagentParent(msg.parentAgentId, {
+        storedOnly: msg.storedOnly === true,
+      });
       this.emit({
         type: "agent.provider_subagents.list.response",
         payload: {
@@ -10749,6 +12313,17 @@ export class Session {
     }
   }
 
+  private resolveArchiveHeads(options: SessionOptions): ArchiveHeads {
+    if (options.archiveHeads) return options.archiveHeads;
+    return createArchiveHeads({
+      workspaceRegistry: options.workspaceRegistry,
+      projectRegistry: options.projectRegistry,
+      agentStorage: options.agentStorage,
+      onError: (error, resource) =>
+        this.sessionLogger.error({ err: error, resource }, "Failed to emit archive head update"),
+    });
+  }
+
   private resolveAgentQueue(options: SessionOptions): AgentQueueBackend {
     if (options.agentQueue) return options.agentQueue;
     return createAgentQueueBackend({
@@ -10773,8 +12348,10 @@ export class Session {
         const target = await this.resolveVisibleAgent(agentId);
         if ("error" in target) throw new SyncRefusedError("not_found", target.error);
       },
+      // Fork (docs/hidden-chats.md): a queue update names no chat, so isHiddenNews cannot stop it.
       allow: ({ agentId }) =>
-        !this.authorization.hasScope() || this.scopeResolver.allowsAgentIdSync(agentId),
+        !this.agentFacingView.hides(agentId) &&
+        (!this.authorization.hasScope() || this.scopeResolver.allowsAgentIdSync(agentId)),
     });
   }
 
@@ -10972,6 +12549,12 @@ export class Session {
       if ("error" in target) throw new Error(target.error);
       const result = await this.agentMessages.withdraw(msg.agentId, msg.messageId);
       if (result.status === "withdrawn") await this.agentQueue.flush({ agentId: msg.agentId });
+      let item = result.status === "withdrawn" ? toQueuedAgentMessagePayload(result.item) : null;
+      if (item?.sender.kind === "user" && msg.restoreRunResults) {
+        const { text, results } = splitRunResults(item.text, new Date().toISOString());
+        await this.agentManager.restoreRunResults(msg.agentId, results);
+        item = { ...item, text };
+      }
       this.emit({
         type: "agent.queue.withdraw.response",
         payload:
@@ -10981,7 +12564,7 @@ export class Session {
                 agentId: msg.agentId,
                 messageId: msg.messageId,
                 withdrawn: true,
-                item: toQueuedAgentMessagePayload(result.item),
+                item,
                 reason: null,
                 error: null,
               }
@@ -11059,6 +12642,92 @@ export class Session {
           messageId: msg.messageId,
           promoted: false,
           reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /** Fork: the owner moved a queued message to a new place in line. */
+  private async handleAgentQueueMoveRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.move.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const outcome = await this.agentMessages.move(msg.agentId, msg.messageId, msg.toIndex);
+      if (outcome === "moved") await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.move.response",
+        payload: {
+          ...reply,
+          success: outcome === "moved",
+          reason: outcome === "moved" ? null : outcome,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.move.response",
+        payload: {
+          ...reply,
+          success: false,
+          reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /** Fork: the owner dropped every queued message for an agent. */
+  private async handleAgentQueueClearRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.clear.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const removedCount = await this.agentMessages.clear(msg.agentId);
+      if (removedCount > 0) await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.clear.response",
+        payload: { ...reply, removedCount, success: true, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.clear.response",
+        payload: {
+          ...reply,
+          removedCount: 0,
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /** Fork: the owner paused or resumed an agent's queue. */
+  private async handleAgentQueueSetPausedRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.set_paused.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const paused = await this.agentMessages.setHeld(msg.agentId, msg.paused);
+      await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.set_paused.response",
+        payload: { ...reply, paused, success: paused === msg.paused, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.set_paused.response",
+        payload: {
+          ...reply,
+          paused: !msg.paused,
+          success: false,
           error: error instanceof Error ? error.message : String(error),
         },
       });
@@ -11247,6 +12916,97 @@ export class Session {
     }
   }
 
+  private async handleAgentForkRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.fork.request" }>,
+  ): Promise<void> {
+    try {
+      const snapshot = await ensureAgentLoaded(msg.agentId, {
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        logger: this.sessionLogger,
+      });
+      const agentPayload = await this.buildAgentPayload(snapshot);
+      const forked = await forkAgent({
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        logger: this.sessionLogger,
+        agentId: msg.agentId,
+        boundaryCursor: msg.boundaryCursor,
+        boundaryMessageId: msg.boundaryMessageId,
+        agentTitle: agentPayload.title,
+      });
+      await this.agentUpdates.forwardLiveAgent(forked.agent);
+      this.emit({
+        type: "agent.fork.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          forkedAgentId: forked.agent.id,
+          method: forked.method,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.sessionLogger.error(
+        { err: error, agentId: msg.agentId },
+        "Failed to handle agent.fork.request",
+      );
+      this.emit({
+        type: "agent.fork.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          forkedAgentId: null,
+          method: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async handleAgentAskRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.ask.request" }>,
+  ): Promise<void> {
+    try {
+      if (!this.askThreads) throw new Error("ask_agent is not configured on this daemon");
+      const { answer, thread, reply } = await this.askThreads.act({
+        action: msg.threadAction,
+        agentId: msg.agentId,
+        question: msg.question,
+        threadId: msg.threadId,
+        askerId: msg.askerAgentId,
+        callerKey: `client:${this.clientId}`,
+        cursor: msg.readCursor,
+        paged: msg.replyPaging !== undefined,
+        askedBy: msg.askedBy,
+        timeoutMs: msg.timeoutMs,
+        signal: this.delivery.requestSignal,
+      });
+      this.emit({
+        type: "agent.ask.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          answer,
+          error: null,
+          thread,
+          reply,
+        },
+      });
+    } catch (error) {
+      this.sessionLogger.warn({ err: error, agentId: msg.agentId }, "agent.ask.request failed");
+      this.emit({
+        type: "agent.ask.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          answer: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
   private async describeAgentForMessagePolicy(agentId: string) {
     const agent = this.agentManager.getAgent(agentId);
     if (agent) {
@@ -11349,6 +13109,255 @@ export class Session {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Daemon-owned message queue
+  // ---------------------------------------------------------------------------
+
+  private async handleAgentQuestionAnswerSetRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.question.answer.set.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, accepted: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.question.answer.set.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId,
+          questionId: msg.questionId,
+          accepted,
+          error,
+        },
+      });
+    // A stored agent is answered in its record: saving a half answer must not start a runtime.
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, resolved.error);
+      return;
+    }
+    try {
+      const accepted = await this.agentManager.setOpenQuestionAnswer(
+        resolved.agentId,
+        msg.questionId,
+        msg.answer,
+      );
+      respond(resolved.agentId, accepted, null);
+    } catch (error) {
+      respond(resolved.agentId, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async handleAgentQuestionCloseRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.question.close.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, closed: string[], error: string | null) =>
+      this.emit({
+        type: "agent.question.close.response",
+        payload: { requestId: msg.requestId, agentId, closed, error },
+      });
+    // A stored agent is closed in its record: closing questions must not start a runtime.
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, [], resolved.error);
+      return;
+    }
+    try {
+      respond(
+        resolved.agentId,
+        await this.agentManager.closeOpenQuestions(resolved.agentId, msg.labels),
+        null,
+      );
+    } catch (error) {
+      respond(resolved.agentId, [], error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async handleAgentTodoDoneRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.todo.done.request" }>,
+  ): Promise<void> {
+    const result = await this.closeOwnerTodo(
+      msg,
+      (agentId, todoId) => this.agentManager.markOwnerTodoDone(agentId, todoId),
+      (todo) => `done: ${todo.text}`,
+    );
+    this.emit({
+      type: "agent.todo.done.response",
+      payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
+    });
+  }
+
+  private async handleAgentTodoSkipRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.todo.skip.request" }>,
+  ): Promise<void> {
+    const result = await this.closeOwnerTodo(
+      msg,
+      (agentId, todoId) => this.agentManager.skipOwnerTodo(agentId, todoId),
+      (todo) => formatTodoSkip(todo, msg.reason),
+    );
+    this.emit({
+      type: "agent.todo.skip.response",
+      payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
+    });
+  }
+
+  // Changes the list first, so every device drops the to-do at once, then tells the chat `message`
+  // the way a queued user message goes: now when idle, after the turn when running.
+  private async closeOwnerTodo(
+    request: { agentId: string; todoId: string },
+    close: (agentId: string, todoId: string) => Promise<AgentOwnerTodo | null>,
+    message: (todo: AgentOwnerTodo) => string,
+  ): Promise<{ agentId: string; accepted: boolean; error: string | null }> {
+    const resolved = await this.resolveAgentIdentifier(request.agentId);
+    if (!resolved.ok) return { agentId: request.agentId, accepted: false, error: resolved.error };
+    const agentId = resolved.agentId;
+    try {
+      const todo = await close(agentId, request.todoId);
+      if (todo) await this.queueTodoMessage(agentId, message(todo));
+      return { agentId, accepted: todo !== null, error: null };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return { agentId, accepted: false, error: reason };
+    }
+  }
+
+  /**
+   * A Run of a to-do's command ended. Exit 0 ticks the to-do off like Done; another code stays on
+   * its row. Either way nothing is sent now: the result waits on the chat as a chip and goes with
+   * the owner's next message (owner decisions Q606, Q607), once per run.
+   */
+  private async handleAgentTodoRanRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.todo.ran.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, accepted: boolean, ticked: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.todo.ran.response",
+        payload: { requestId: msg.requestId, agentId, todoId: msg.todoId, accepted, ticked, error },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, false, resolved.error);
+      return;
+    }
+    const agentId = resolved.agentId;
+    try {
+      // The host tells the agent about this run itself, and knows better how it ended.
+      if (await this.agentManager.tellsAgentOfRun(agentId, msg.runId)) {
+        respond(agentId, true, false, null);
+        return;
+      }
+      const result = await this.agentManager.recordOwnerTodoRun(agentId, {
+        todoId: msg.todoId,
+        label: msg.label,
+        exitCode: msg.exitCode,
+        runId: msg.runId,
+      });
+      if (!result) {
+        respond(agentId, false, false, null);
+        return;
+      }
+      await this.agentManager.addRunResult(agentId, todoRunResult(msg, new Date().toISOString()));
+      respond(agentId, true, result.kind === "ticked", null);
+    } catch (error) {
+      respond(agentId, false, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /**
+   * The owner sent a finished run to the chat ("Send output to agent"). It waits as a chip like a
+   * to-do's run: nothing is sent now.
+   */
+  private async handleAgentRunResultAddRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.run_result.add.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, added: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.run_result.add.response",
+        payload: { requestId: msg.requestId, agentId, runId: msg.runId, added, error },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, resolved.error);
+      return;
+    }
+    const agentId = resolved.agentId;
+    const text = cleanRunCommand(msg.command);
+    if (!text) {
+      respond(agentId, false, "The run names no command");
+      return;
+    }
+    try {
+      const cNumber = await this.agentManager.findCommandLabel(agentId, text);
+      const result = commandRunResult(msg, { text, cNumber }, new Date().toISOString());
+      respond(agentId, await this.agentManager.addRunResult(agentId, result), null);
+    } catch (error) {
+      respond(agentId, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** The owner dropped a waiting run result (its chip's ✕); every device loses the chip. */
+  private async handleAgentRunResultDropRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.run_result.drop.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, dropped: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.run_result.drop.response",
+        payload: { requestId: msg.requestId, agentId, runId: msg.runId, dropped, error },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, resolved.error);
+      return;
+    }
+    try {
+      respond(
+        resolved.agentId,
+        await this.agentManager.dropRunResult(resolved.agentId, msg.runId),
+        null,
+      );
+    } catch (error) {
+      respond(resolved.agentId, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Tells the chat what the owner did with a to-do, after any turn in progress. */
+  private async queueTodoMessage(agentId: string, text: string): Promise<void> {
+    await this.prepareAgentMessage(agentId, text);
+    const receipt = await this.agentMessages.enqueue({
+      recipientId: agentId,
+      text,
+      activeTurnBehavior: "queue",
+      clearPendingPermissions: false,
+    });
+    void receipt.dispatched.catch((error) => {
+      this.handleAgentRunError(agentId, error, "Failed to send to-do message");
+    });
+  }
+
+  private async handleAgentPermissionDraftSetRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.permission.draft.set.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, accepted: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.permission.draft.set.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId,
+          permissionId: msg.permissionId,
+          accepted,
+          error,
+        },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, resolved.error);
+      return;
+    }
+    const accepted = this.agentManager.setPendingPermissionDraft(
+      resolved.agentId,
+      msg.permissionId,
+      msg.draft,
+    );
+    respond(resolved.agentId, accepted, null);
+  }
+
   /** An agent sender's message steers by default (or queues if its provider cannot steer). */
   private agentSenderBehavior(
     requested: AgentActiveTurnBehavior | undefined,
@@ -11363,6 +13372,7 @@ export class Session {
 
   private async handleAgentProviderSwitchRequest(
     msg: AgentProviderSwitchRequest,
+    letOthersPass: () => void,
     source?: object,
   ): Promise<void> {
     type Outcome = Omit<
@@ -11388,7 +13398,11 @@ export class Session {
       const queued =
         msg.text === undefined
           ? await this.switchAgentProvider(agentId, msg)
-          : await this.switchAgentProviderAndSend(agentId, { ...msg, text: msg.text });
+          : await this.switchAgentProviderAndSend(
+              agentId,
+              { ...msg, text: msg.text },
+              letOthersPass,
+            );
       const agent = await this.getAgentPayloadById(agentId);
       respond(agentId, {
         accepted: true,
@@ -11418,6 +13432,7 @@ export class Session {
         "A provider switch without a prompt cannot be queued. Send a message with `providerSwitch` instead.",
       );
     }
+    await this.resumePausedForOwner(agentId);
     // In line with the agent's prompts, so a message sent while the target opens runs there.
     await this.agentMessages.runInOrder(agentId, () =>
       this.agentManager.switchAgentProvider(agentId, {
@@ -11437,15 +13452,19 @@ export class Session {
   private async switchAgentProviderAndSend(
     agentId: string,
     msg: AgentProviderSwitchRequest & { text: string },
+    letOthersPass: () => void,
   ): Promise<{ deliveryStatus: "queued"; messageId: string } | undefined> {
     const messageId = msg.messageId ?? uuidv4();
-    const { prompt, uploadedImages, clientUploadedImages, attachments } = await resolveAgentPrompt({
-      paseoHome: this.paseoHome,
-      text: msg.text,
-      images: msg.images,
-      attachments: msg.attachments,
-      logger: this.sessionLogger,
-    });
+    const { prompt, uploadedImages, clientUploadedImages, attachments, attachmentRefs } =
+      await resolveAgentPrompt({
+        paseoHome: this.paseoHome,
+        text: msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+        attachmentRefs: msg.attachmentRefs,
+        logger: this.sessionLogger,
+      });
+    letOthersPass();
     const providerSwitch: QueuedProviderSwitch = {
       provider: msg.provider,
       model: msg.model,
@@ -11465,20 +13484,34 @@ export class Session {
     };
     const fingerprint = fingerprintRequest(request);
     const identity = this.promptIdentity(this.accessSession?.promptAuthor());
+    await this.resumePausedForOwner(agentId);
+    // The run results waiting on the chat go with this message too, once it is admitted.
+    let carriedRunResults: AgentTodoRunResult[] = [];
     const enqueue = async (): Promise<void> => {
       await this.enqueueAgentMessage({
         agentId,
         messageId,
         fingerprint,
         text: msg.text,
+        takeText: async () => {
+          await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
+          carriedRunResults = await this.takeRunResultsForMessage(agentId, msg);
+          return withRunResults(msg.text, carriedRunResults);
+        },
         attachments,
+        attachmentRefs,
         identity,
         activeTurnBehavior: "queue",
         providerSwitch,
       });
     };
     if (msg.activeTurnBehavior === "queue") {
-      await this.messageReceipts.accept({ agentId, messageId, request, admit: enqueue });
+      try {
+        await this.messageReceipts.accept({ agentId, messageId, request, admit: enqueue });
+      } catch (error) {
+        await this.giveBackRunResults(agentId, carriedRunResults);
+        throw error;
+      }
       await this.agentQueue.flush({ agentId });
       return { deliveryStatus: "queued", messageId };
     }
@@ -11501,9 +13534,22 @@ export class Session {
         messageId,
         caller: identity?.caller,
       });
+      carriedRunResults = await this.takeRunResultsForMessage(agentId, msg);
       try {
         const sent = await this.agentMessages.sendDirect(
-          { recipientId: agentId, prompt, uploadedImages, identity, messageId, fingerprint },
+          {
+            recipientId: agentId,
+            prompt: promptWithRunResults(prompt, carriedRunResults),
+            // How it waits when the chat compacts its context first.
+            text: withRunResults(msg.text, carriedRunResults),
+            attachments,
+            attachmentRefs,
+            providerSwitch,
+            uploadedImages,
+            identity,
+            messageId,
+            fingerprint,
+          },
           (joined) =>
             switchProviderAndSend({
               agentManager: this.agentManager,
@@ -11517,6 +13563,7 @@ export class Session {
               caller: identity?.caller,
               messageId,
               idleOnly: true,
+              keptBy: "sender",
               beforeDispatch: async () => {
                 await this.setProvisionalTitle(agentId, msg.text);
                 await beforeDispatch();
@@ -11543,7 +13590,12 @@ export class Session {
         throw error;
       }
     };
-    await this.messageReceipts.send({ agentId, messageId, request, send });
+    try {
+      await this.messageReceipts.send({ agentId, messageId, request, send });
+    } catch (error) {
+      await this.giveBackRunResults(agentId, carriedRunResults);
+      throw error;
+    }
     return queued ? { deliveryStatus: "queued", messageId } : undefined;
   }
 
@@ -11553,36 +13605,27 @@ export class Session {
     messageId?: string;
     fingerprint?: string;
     text: string;
+    /** Prepares an admitted message and gives the text to queue. */
+    takeText: () => Promise<string>;
     attachments: AgentAttachment[];
+    attachmentRefs?: InlineAttachmentRef[];
     identity?: PromptCallerIdentity;
     /** The agent that sent it. Absent for a person's message. */
-    sender?: { agentId: string; serverId?: string };
+    source?: AgentPromptSource;
     activeTurnBehavior: AgentMessageBehavior;
     sessionMode?: string;
     providerSwitch?: QueuedProviderSwitch;
   }): Promise<AgentMessageReceipt> {
-    const { agentId, messageId, text, identity, sender, activeTurnBehavior } = input;
+    const { agentId, messageId, identity, source, activeTurnBehavior } = input;
     await this.enforceAgentMessagePolicy({
       agentId,
-      text,
-      source: sender ? "agent" : "queue",
+      text: input.text,
+      source: source ? "agent" : "queue",
       activeTurnBehavior,
       messageId,
       caller: identity?.caller,
     });
-    let source: AgentPromptSource | undefined;
-    if (sender) {
-      source = {
-        kind: "agent-message",
-        agentId: sender.agentId,
-        serverId: sender.serverId,
-        title: sender.serverId
-          ? undefined
-          : await resolveLocalSenderTitle(sender.agentId, this.agentManager, this.agentStorage),
-      };
-    } else {
-      await this.prepareAgentMessage(agentId, text, identity?.caller);
-    }
+    const text = await input.takeText();
     const author = toQueuedSenderFromIdentity(identity);
     const receipt = await this.agentMessages.enqueue({
       recipientId: agentId,
@@ -11590,6 +13633,7 @@ export class Session {
       fingerprint: input.fingerprint,
       text,
       attachments: input.attachments,
+      attachmentRefs: input.attachmentRefs,
       ...(author ? { author } : {}),
       ...(source ? { source } : {}),
       activeTurnBehavior,
@@ -11604,8 +13648,69 @@ export class Session {
     return receipt;
   }
 
+  /**
+   * Takes the run results waiting on the chat for the owner's message (owner decision Q606). A
+   * message with no words is sent only for its results, and another device can be first.
+   */
+  private async takeRunResultsForMessage(
+    agentId: string,
+    message: { text: string; images?: readonly unknown[]; attachments?: readonly unknown[] },
+  ): Promise<AgentTodoRunResult[]> {
+    const results = await this.agentManager.takeRunResults(agentId);
+    if (
+      results.length === 0 &&
+      !message.text.trim() &&
+      !message.images?.length &&
+      !message.attachments?.length
+    )
+      throw new Error("Nothing to send: the output already went with another message");
+    return results;
+  }
+
+  /** The message did not go, so its run results wait for the next one. */
+  private async giveBackRunResults(
+    agentId: string,
+    results: readonly AgentTodoRunResult[],
+  ): Promise<void> {
+    await this.agentManager
+      .restoreRunResults(agentId, results)
+      .catch((error) =>
+        this.sessionLogger.warn({ err: error }, "agent.run_results.restore_failed"),
+      );
+  }
+
+  /** The agent behind a sent message; undefined for a person's. */
+  private async agentSourceOf(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+  ): Promise<AgentPromptSource | undefined> {
+    // Fork (docs/hidden-chats.md): only another daemon's agent tools vouch for an owner relay;
+    // they set it for a hidden caller alone. From anyone else the field means nothing.
+    if (msg.ownerRelay && this.routed && this.producer?.sourceId === AGENT_TOOLS_SOURCE_ID)
+      return { kind: "owner-relay" };
+    if (!msg.sourceAgentId) return undefined;
+    return {
+      kind: "agent-message",
+      agentId: msg.sourceAgentId,
+      serverId: msg.sourceAgentServerId,
+      title: !msg.sourceAgentServerId
+        ? await resolveLocalSenderTitle(msg.sourceAgentId, this.agentManager, this.agentStorage)
+        : undefined,
+    };
+  }
+
+  /** What the owner typed or dictated, for the edits of dictated text. */
+  private noteOwnerWords(agentId: string, text: string, notOwner: boolean): void {
+    if (notOwner) return;
+    this.voiceSessions.noteOwnerMessage(
+      agentId,
+      unwrapSpokenInput(text) ?? text,
+      async () => (await this.agentStorage.get(agentId))?.cwd ?? null,
+    );
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+    letOthersPass: () => void,
   ): Promise<void> {
     const resolved = await this.resolveAgentIdentifier(msg.agentId);
     if (!resolved.ok) {
@@ -11621,20 +13726,24 @@ export class Session {
       return;
     }
 
+    // The run results waiting on the chat go with the owner's message (owner decision Q606).
+    // Taken only once the message is admitted, so a retried request cannot take them twice.
+    let carriedRunResults: AgentTodoRunResult[] = [];
     try {
       const agentId = resolved.agentId;
       if (msg.providerSwitch) assertCanSwitchProvider(msg);
       // An empty id names nothing, the same as no id.
       const messageId = msg.messageId || undefined;
 
-      const { prompt, uploadedImages, clientUploadedImages, attachments } =
-        await resolveAgentPrompt({
-          paseoHome: this.paseoHome,
-          text: msg.text,
-          images: msg.images,
-          attachments: msg.attachments,
-          logger: this.sessionLogger,
-        });
+      await assertUploadedFilesExist(msg.attachments);
+      const { prompt, uploadedImages, attachments, attachmentRefs } = await resolveAgentPrompt({
+        paseoHome: this.paseoHome,
+        text: msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+        attachmentRefs: msg.attachmentRefs,
+        logger: this.sessionLogger,
+      });
       this.sessionLogger.trace(
         {
           agentId,
@@ -11644,33 +13753,52 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
+      letOthersPass();
       const requested = msg.activeTurnBehavior;
+      const agentSource = await this.agentSourceOf(msg);
+      // A script's message ends no pause, takes no run results and cuts no turn: like an
+      // agent's, it goes through the queue.
+      const notOwner = Boolean(agentSource) || SCRIPT_MESSAGE.test(msg.text);
+      // The caller's input, not the resolved prompt: saving pasted images names each copy
+      // by a counter, so a retry's prompt differs from the first one's.
       const request = {
-        prompt,
-        ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
+        text: msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+        attachmentRefs: msg.attachmentRefs,
         sourceAgentId: msg.sourceAgentId,
         sourceAgentServerId: msg.sourceAgentServerId,
+        ...(agentSource?.kind === "owner-relay" ? { ownerRelay: true } : {}),
         sessionMode: msg.sessionMode,
-        activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
+        activeTurnBehavior: msg.activeTurnBehavior ?? (notOwner ? "steer" : "interrupt"),
         ...(msg.providerSwitch ? { providerSwitch: msg.providerSwitch } : {}),
       };
       const fingerprint = messageId ? fingerprintRequest(request) : undefined;
       // An agent's message never reads as a person's, and no client names its own author.
-      const author = msg.sourceAgentId ? undefined : this.accessSession?.promptAuthor();
+      const author = notOwner ? undefined : this.accessSession?.promptAuthor();
       const identity = this.promptIdentity(author, msg.sourceAgentId);
       let messageReceipt: AgentMessageReceipt | undefined;
+      const prepareOwnerMessage = async () => {
+        if (notOwner) return;
+        await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
+        await this.resumePausedForOwner(agentId);
+        carriedRunResults = await this.takeRunResultsForMessage(agentId, msg);
+      };
       const enqueue = async () => {
         messageReceipt = await this.enqueueAgentMessage({
           agentId,
           messageId,
           fingerprint,
           text: msg.text,
+          takeText: async () => {
+            await prepareOwnerMessage();
+            return withRunResults(msg.text, carriedRunResults);
+          },
           attachments,
+          attachmentRefs,
           identity,
-          ...(msg.sourceAgentId
-            ? { sender: { agentId: msg.sourceAgentId, serverId: msg.sourceAgentServerId } }
-            : {}),
-          activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
+          source: agentSource,
+          activeTurnBehavior: notOwner ? this.agentSenderBehavior(requested) : "queue",
           sessionMode: msg.sessionMode,
           providerSwitch: msg.providerSwitch,
         });
@@ -11679,18 +13807,21 @@ export class Session {
         await this.enforceAgentMessagePolicy({
           agentId,
           text: msg.text,
-          source: msg.sourceAgentId ? "agent" : "user",
+          source: agentSource ? "agent" : "user",
           activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
           messageId,
           caller: identity?.caller,
         });
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
+        await prepareOwnerMessage();
         const result = await sendPromptToAgent({
           agentMessages: this.agentMessages,
           agentManager: this.agentManager,
           agentStorage: this.agentStorage,
           agentId,
-          prompt,
+          prompt: promptWithRunResults(prompt, carriedRunResults),
+          text: withRunResults(msg.text, carriedRunResults),
+          attachments,
+          attachmentRefs,
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
           identity,
           messageId,
@@ -11699,6 +13830,7 @@ export class Session {
           sessionMode: msg.sessionMode,
           clearPendingPermissions: true,
           beforeDispatch,
+          keptBy: "sender",
           logger: this.sessionLogger,
         });
         if (result.disposition === "queued") {
@@ -11723,7 +13855,7 @@ export class Session {
           );
         }
       };
-      if (msg.sourceAgentId || requested === "queue") {
+      if (notOwner || requested === "queue") {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (messageId)
           await this.messageReceipts.accept({
@@ -11739,6 +13871,7 @@ export class Session {
       } else {
         await send(async () => {});
       }
+      this.noteOwnerWords(agentId, msg.text, notOwner);
 
       this.emit({
         type: "send_agent_message_response",
@@ -11751,6 +13884,7 @@ export class Session {
         },
       });
     } catch (error) {
+      await this.giveBackRunResults(resolved.agentId, carriedRunResults);
       if (this.delivery.requestSignal.aborted) return;
       this.handleAgentRunError(resolved.agentId, error, "Failed to send agent message");
       this.emit({
@@ -11795,6 +13929,8 @@ export class Session {
           abortController.abort("timeout");
         }, timeoutMs)
       : null;
+    // Fork (docs/hidden-chats.md): hiding the chat ends an agent socket's wait as "not found".
+    const releaseHiddenWait = this.hiddenChatWaits.track(agentId, abortController);
 
     try {
       const waitSignal = AbortSignal.any([abortController.signal, sourceSignal]);
@@ -11805,16 +13941,7 @@ export class Session {
       if (!live) {
         const settled = await this.readSettledAgent(agentId);
         if (!settled) {
-          this.emit({
-            type: "wait_for_finish_response",
-            payload: {
-              requestId,
-              status: "error",
-              final: null,
-              error: `Agent not found: ${agentId}`,
-              lastMessage: null,
-            },
-          });
+          this.emitWaitForFinishNotFound(requestId, agentId);
           return;
         }
         const { record, lastMessage } = settled;
@@ -11860,6 +13987,10 @@ export class Session {
       });
     } catch (error) {
       if (sourceSignal.aborted) return;
+      if (abortController.signal.reason === HIDDEN_FROM_AGENTS) {
+        this.emitWaitForFinishNotFound(requestId, agentId);
+        return;
+      }
       const isAbort =
         error instanceof Error &&
         (error.name === "AbortError" || error.message.toLowerCase().includes("aborted"));
@@ -11889,10 +14020,43 @@ export class Session {
         payload: { requestId, status: "timeout", final, error: null, lastMessage: null },
       });
     } finally {
+      releaseHiddenWait();
       if (timeoutHandle) {
         clearTimeout(timeoutHandle);
       }
     }
+  }
+
+  private emitWaitForFinishNotFound(requestId: string, agentId: string): void {
+    this.emit({
+      type: "wait_for_finish_response",
+      payload: {
+        requestId,
+        status: "error",
+        final: null,
+        error: `Agent not found: ${agentId}`,
+        lastMessage: null,
+      },
+    });
+  }
+
+  /**
+   * Fork (docs/hidden-chats.md): an agent socket loses a chat the owner just hid. Its waits on it
+   * answer "not found", its agent updates drop it, as they drop an archived chat, and its follow of
+   * the chat's queue ends.
+   */
+  announceHiddenToAgents(agentId: string): void {
+    if (!this.agentFacingView.isAgentFacing()) return;
+    this.hiddenChatWaits.hide(agentId);
+    void this.agentUpdates.removeAgent(agentId);
+    void this.delivery
+      .releaseDisallowed({ family: AgentQueueCollection.prefix })
+      .catch((error) =>
+        this.sessionLogger.warn(
+          { err: error, agentId },
+          "Failed to end a hidden chat's queue follow",
+        ),
+      );
   }
 
   /**
@@ -12159,6 +14323,8 @@ export class Session {
     message: SessionOutboundMessage,
     source?: object,
   ): SessionOutboundMessage {
+    // Fork (docs/hidden-chats.md): agent-facing sockets get lists without hidden chats.
+    const visible = this.agentFacingView.visible(message);
     const supportsWaiting = source
       ? this.supportsForSource(CLIENT_CAPS.workspaceWaitingStatus, source)
       : this.supports(CLIENT_CAPS.workspaceWaitingStatus);
@@ -12167,7 +14333,7 @@ export class Session {
       : this.supports(CLIENT_CAPS.projectlessWorkspaces);
     return workspaceProjectlessForClient(
       workspaceStatusForClient(
-        this.workspaceSetupMessageForClient(message, source),
+        this.workspaceSetupMessageForClient(visible, source),
         supportsWaiting,
       ),
       supportsProjectless,
@@ -12265,6 +14431,7 @@ export class Session {
     }
     this.unsubscribeProjectMutations?.();
     this.unsubscribeProjectMutations = null;
+    this.unsubscribeSnapshotChanges();
     this.unsubscribePluginChanges?.();
     this.unsubscribePluginChanges = null;
     this.unsubscribeUsageReports?.();
@@ -12398,6 +14565,9 @@ function sessionEventCategory(message: SessionOutboundMessage): SessionEventSubs
     case "activity_log":
     case "hub.execution.agent.update":
     case "hub.execution.agent.stream":
+    case "notes.fired":
+    case "files.sent":
+    case "client.screen.check.request":
       return message.type;
     case "status":
       return statusEventCategory(message.payload.status);
@@ -12476,6 +14646,7 @@ function createAccessSession(options: SessionOptions, session: Session): AccessS
       ...options.getAccessCallerContext?.(),
       permissions: session.getPermissions(),
     }),
+    knowsServiceAccounts: () => session.supports(CLIENT_CAPS.accessServiceAccounts),
     logger: options.logger,
     onPolicyApplied: options.onAccessPolicyApplied,
     beforePolicyChange: options.beforeAccessPolicyChange,

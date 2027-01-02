@@ -1,0 +1,5 @@
+{
+  "pr": 588,
+  "title": "fix(app): a jump to a message keeps its place while rows get their height",
+  "tests": ["packages/app/src/agent-stream/strategy-native.browser.test.tsx"]
+}

@@ -5,6 +5,7 @@ import Animated, { type AnimatedStyle } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { SidebarHostPicker } from "@/components/sidebar/sidebar-host-picker";
 import { useOpenNewWorkspace } from "@/components/sidebar/sidebar-nav-rows";
+import { useOpenBoard } from "@/control-board/open";
 import type { SidebarListBottomInsets } from "@/components/sidebar/sidebar-list-scroll";
 import { useSidebarSurface } from "@/components/sidebar-surface";
 import {
@@ -21,8 +22,7 @@ import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import {
   builtinSidebarNavIcon,
   builtinSidebarNavLabelKey,
-  type PluginSidebarNavItem,
-  type SidebarPlace,
+  type SidebarArrangement,
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import type { FloatingPillDirection } from "./floating-pill-geometry";
@@ -123,11 +123,27 @@ export function PhoneSettingsButton({ onPress }: { onPress: () => void }) {
   );
 }
 
+export function PhoneBoardButton({ closeSidebar }: { closeSidebar: () => void }) {
+  const { t } = useTranslation();
+  const openBoard = useOpenBoard(closeSidebar);
+  return (
+    <ToolbarButton
+      size="floating"
+      compact
+      label={t("board.title")}
+      onPress={openBoard}
+      testID="sidebar-board"
+    >
+      <Icon name="board" />
+    </ToolbarButton>
+  );
+}
+
 export function PhoneMoreButton({
   place,
   actions,
 }: {
-  place: SidebarPlace<PluginSidebarNavItem<"footer">>;
+  place: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
 }) {
   const capsuleButtonStyle = useIconButtonChromeStyle({ size: "floating", compact: true });
@@ -162,8 +178,8 @@ export function PhoneNewWorkspaceLauncher({
 }
 
 /**
- * Search, Settings and More in a capsule on the left, New workspace as a plus button on the right, floating
- * over the list. Rows scroll behind all of it.
+ * Search, Settings, More and Board in a capsule on the left, New workspace as a plus button on the
+ * right, floating over the list. Rows scroll behind all of it.
  */
 export const PhoneFloatingControls = memo(function PhoneFloatingControls({
   more,
@@ -172,7 +188,7 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
   scrimOverhang,
 }: {
   /** The More sheet's place. */
-  more: SidebarPlace<PluginSidebarNavItem<"footer">>;
+  more: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
   bottomSafeArea: number;
   /** How far the bottom scrim overhangs above the controls; defaults to `FloatingBar`'s overhang. */
@@ -194,6 +210,7 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
               <PhoneSearchButton />
               <PhoneSettingsButton onPress={actions.onSettings} />
               <PhoneMoreButton place={more} actions={actions} />
+              <PhoneBoardButton closeSidebar={actions.closeSidebar} />
             </FloatingCapsule>
           </Animated.View>
           <View style={styles.spacer} pointerEvents="none" />

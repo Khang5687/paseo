@@ -1,0 +1,8 @@
+{
+  "pr": 804,
+  "title": "perf(server): the daemon's thread no longer waits for a busy disk to restart the WAL or count taps",
+  "tests": [
+    "packages/server/src/server/database/daemon-database.test.ts",
+    "packages/server/src/server/usage-store/tap-writer.test.ts"
+  ]
+}

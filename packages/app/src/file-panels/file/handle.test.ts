@@ -67,9 +67,20 @@ describe("FileHandle", () => {
     session.remove("notes.md");
 
     await expect(file.writeText("mine\n")).rejects.toBeInstanceOf(PluginFileDeletedError);
-    await expect(file.writeText("mine\n", { force: true })).rejects.toBeInstanceOf(
-      PluginFileDeletedError,
-    );
+    expect(session.text("notes.md")).toBeNull();
+  });
+
+  it("makes a deleted file again when the write is forced", async () => {
+    const { session, file } = await openFile();
+    await file.readText();
+    session.remove("notes.md");
+    await settle();
+
+    await file.writeText("mine\n", { force: true });
+    expect(session.text("notes.md")).toBe("mine\n");
+
+    await file.writeText("mine again\n");
+    expect(session.text("notes.md")).toBe("mine again\n");
   });
 
   it("forces over a change it has not observed yet", async () => {

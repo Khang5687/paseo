@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewParent
+import android.widget.EditText
 import android.widget.TextView
 import com.swmansion.enriched.markdown.spans.CodeBlockSpan
 import com.swmansion.enriched.markdown.spans.ImageSpan
@@ -40,6 +41,9 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
   private var isTouchWithinTextBounds: Boolean = true
   private var disallowsParentIntercept = false
   private var hadSelectionOnDown = false
+  private var clearsSelection = false
+  private var movedPastSlop = false
+  private var textPressRunnable: Runnable? = null
 
   override fun onTouchEvent(
     widget: TextView,
@@ -51,6 +55,9 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
         startX = event.x
         startY = event.y
         hadSelectionOnDown = widget.hasSelection()
+        clearsSelection = hadSelectionOnDown || otherTextHasSelection(widget)
+        movedPastSlop = false
+        cancelTextPress()
 
         pressedLink = findLinkSpan(widget, buffer, event)
         pressedImage =
@@ -84,6 +91,7 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
         if (abs(event.x - startX) > config.scaledTouchSlop ||
           abs(event.y - startY) > config.scaledTouchSlop
         ) {
+          movedPastSlop = true
           cancelLongPress()
           isLinkTouchActive = false
           pressedLink = null
@@ -131,6 +139,8 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
           codeBlockPressHost(widget)?.emitOnCodeBlockPress(tappedCodeBlock.code, tappedCodeBlock.language)
           return true
         }
+
+        if (tappedLink == null && tappedImage == null && tappedCodeBlock == null) scheduleTextPress(widget, event)
       }
 
       MotionEvent.ACTION_CANCEL -> {
@@ -175,6 +185,39 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
       }
   }
 
+  /**
+   * Reports a tap on plain text. The second tap of a double tap selects a word, so the
+   * press waits until none can come. A tap that clears a selection is no press.
+   */
+  private fun scheduleTextPress(
+    widget: TextView,
+    event: MotionEvent,
+  ) {
+    val isHeld = event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
+    if (movedPastSlop || clearsSelection || isHeld) return
+    val host = textPressHost(widget)?.takeIf { it.textPressEnabled } ?: return
+    // The room beside a short line counts as the line.
+    val offset = lineAt(widget, event)?.let(widget.layout::getLineStart) ?: return
+    textPressRunnable =
+      Runnable {
+        textPressRunnable = null
+        if (!widget.hasSelection()) host.emitOnTextPress(widget, offset)
+      }.also {
+        handler.postDelayed(it, ViewConfiguration.getDoubleTapTimeout().toLong())
+      }
+  }
+
+  /** A tap also puts away what is selected in another text, but not in a field he types in. */
+  private fun otherTextHasSelection(widget: TextView): Boolean {
+    val focused = widget.rootView.findFocus()
+    return focused is TextView && focused !is EditText && focused.hasSelection()
+  }
+
+  private fun cancelTextPress() {
+    textPressRunnable?.let(handler::removeCallbacks)
+    textPressRunnable = null
+  }
+
   private fun cancelLongPress() {
     longPressRunnable?.let(handler::removeCallbacks)
     longPressRunnable = null
@@ -188,13 +231,12 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
     widget.parent?.requestDisallowInterceptTouchEvent(false)
   }
 
-  private fun charOffsetAt(
+  private fun lineAt(
     widget: TextView,
     event: MotionEvent,
   ): Int? {
-    val x = event.x - widget.totalPaddingLeft + widget.scrollX
-    val y = event.y - widget.totalPaddingTop + widget.scrollY
     val layout = widget.layout ?: return null
+    val y = event.y - widget.totalPaddingTop + widget.scrollY
 
     // getLineForVertical clamps to the first/last line for out-of-range
     // values, so taps in vertical padding would silently map to a real
@@ -202,8 +244,16 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
     if (y < 0f || y > layout.height) {
       return null
     }
+    return layout.getLineForVertical(y.toInt())
+  }
 
-    val line = layout.getLineForVertical(y.toInt())
+  private fun charOffsetAt(
+    widget: TextView,
+    event: MotionEvent,
+  ): Int? {
+    val line = lineAt(widget, event) ?: return null
+    val layout = widget.layout
+    val x = event.x - widget.totalPaddingLeft + widget.scrollX
 
     // getOffsetForHorizontal snaps to the nearest character even when the
     // tap is outside the actual text content (e.g. empty space after the
@@ -243,6 +293,15 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
     return parent as? ImagePressHost
   }
 
+  private fun textPressHost(widget: View): TextPressHost? {
+    if (widget is TextPressHost) return widget
+    var parent: ViewParent? = widget.parent
+    while (parent != null && parent !is TextPressHost) {
+      parent = parent.parent
+    }
+    return parent as? TextPressHost
+  }
+
   // A code block is a whole-line box, so this matches a tap anywhere on the line
   // (ignoring x), unlike charOffsetAt which needs an exact glyph.
   private fun findCodeBlockSpan(
@@ -250,10 +309,8 @@ class LinkLongPressMovementMethod : ArrowKeyMovementMethod() {
     buffer: Spannable,
     event: MotionEvent,
   ): CodeBlockSpan? {
-    val layout = widget.layout ?: return null
-    val y = event.y - widget.totalPaddingTop + widget.scrollY
-    if (y < 0f || y > layout.height) return null
-    val line = layout.getLineForVertical(y.toInt())
+    val line = lineAt(widget, event) ?: return null
+    val layout = widget.layout
     val lineStart = layout.getLineStart(line)
     val lineEnd = layout.getLineEnd(line)
     return buffer.getSpans(lineStart, lineEnd, CodeBlockSpan::class.java).firstOrNull()

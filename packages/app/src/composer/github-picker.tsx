@@ -170,6 +170,8 @@ function GithubCombobox({
       onOpenChange={onOpenChange}
       onSearchQueryChange={onSearchQueryChange}
       desktopPlacement="top-start"
+      // The button it opens from is only an icon wide.
+      desktopMinWidth={360}
       anchorRef={anchorRef}
       emptyText={emptyText}
       renderOption={renderOption}

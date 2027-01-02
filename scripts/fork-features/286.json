@@ -1,0 +1,9 @@
+{
+  "pr": 286,
+  "title": "feat(server): name the chat and reason in error alerts, skip untouched chats",
+  "tests": [
+    "packages/protocol/src/agent-error-reason.test.ts",
+    "packages/protocol/src/agent-attention-notification.test.ts",
+    "packages/server/src/server/websocket-server.notifications.test.ts"
+  ]
+}

@@ -70,6 +70,7 @@ export function MenuSubTrigger({
         onSelect={open}
         leading={leading}
         trailing={trailing}
+        trailingYields={value !== undefined}
         testID={testID}
       >
         {children}
@@ -173,6 +174,9 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[1.5],
+    // Lets the value ellipsize inside the row's yielding trailing slot.
+    maxWidth: "100%",
+    minWidth: 0,
   },
   valueText: {
     fontSize: theme.fontSize.base,

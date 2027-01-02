@@ -1,0 +1,10 @@
+{
+  "pr": 233,
+  "title": "feat(voice): say \"attach a photo\" to pick photos and videos for the next spoken message",
+  "tests": [
+    "packages/server/src/server/session/voice/voice-attach-media.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/session/voice/index.test.ts",
+    "packages/app/src/voice/voice-attach-media-upload.test.ts"
+  ]
+}

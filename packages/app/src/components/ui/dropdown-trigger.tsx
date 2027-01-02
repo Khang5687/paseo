@@ -24,6 +24,8 @@ interface DropdownTriggerProps extends Omit<DropdownMenuTriggerProps, "children"
   /** Icon or swatch before the label. */
   leading?: ReactNode;
   size?: ControlSize;
+  /** As wide as its label. Without it iOS and Android fill a row that has room left. */
+  hug?: boolean;
 }
 
 export interface DropdownTriggerViewProps {
@@ -40,14 +42,19 @@ export interface DropdownTriggerViewProps {
 function useDropdownTriggerPresentation({
   size: sizeProp,
   disabled,
+  hug = false,
 }: {
   size?: ControlSize;
   disabled?: boolean | null;
+  hug?: boolean;
 }) {
   const containedSize = useContainedControlSize();
   const size = sizeProp ?? containedSize ?? "md";
   const sizeStyle = size === "sm" ? styles.sm : styles.md;
-  const labelStyle = useMemo(() => [styles.label, size === "sm" && styles.labelSm], [size]);
+  const labelStyle = useMemo(
+    () => [styles.label, size === "sm" && styles.labelSm, hug && styles.labelHugged],
+    [hug, size],
+  );
   const resolveStyle = useCallback(
     (pressed: boolean) => [
       styles.base,
@@ -121,11 +128,13 @@ export function DropdownTrigger({
   leading,
   size: sizeProp,
   disabled,
+  hug,
   ...props
 }: DropdownTriggerProps): ReactElement {
   const { size, labelStyle, resolveStyle } = useDropdownTriggerPresentation({
     size: sizeProp,
     disabled,
+    hug,
   });
   const triggerStyle = useCallback(
     ({ pressed }: { pressed: boolean }) => resolveStyle(pressed),
@@ -168,6 +177,7 @@ const styles = StyleSheet.create((theme) => {
       ...geometry.buttonTextMd,
     },
     labelSm: geometry.buttonTextSm,
+    labelHugged: { flexGrow: 0 },
     chevron: {
       transform: [{ translateY: 1 }],
     },

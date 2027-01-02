@@ -2,6 +2,7 @@ import type { CreateObservationBackend } from "./internal/contracts.js";
 import { createLinuxBackends } from "./internal/linux.js";
 import { createNativeChangesBackend } from "./internal/native-changes.js";
 import { createNativeRecursiveBackend } from "./internal/native-recursive.js";
+import { FileObserverThread } from "./internal/observer-thread.js";
 import { createObserverPaths } from "./internal/paths.js";
 import { FileObserverService } from "./internal/service.js";
 
@@ -71,8 +72,24 @@ export interface FileObserver {
 
 export type SubscribeToFileChanges = FileObserver["subscribe"];
 
-export function createFileObserver(): FileObserver {
+export interface CreateFileObserverOptions {
+  /**
+   * For whole checkouts. Linux watches every directory by itself, so there the observer gets a
+   * thread of its own; the other platforms watch a tree with one handle and stay on this one.
+   */
+  largeTrees?: boolean;
+  /** The thread crashed or hung. Every watch gets the error too; the next one starts a new thread. */
+  onThreadLost?: (error: Error) => void;
+}
+
+export function createFileObserver({
+  largeTrees = false,
+  onThreadLost,
+}: CreateFileObserverOptions = {}): FileObserver {
   const platform = process.platform;
+  if (largeTrees && platform !== "darwin" && platform !== "win32") {
+    return new FileObserverThread({ onLost: onThreadLost });
+  }
   const paths = createObserverPaths(platform);
   const createBackend: CreateObservationBackend =
     platform === "darwin" || platform === "win32"

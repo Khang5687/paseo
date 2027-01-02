@@ -2,7 +2,30 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, AttachmentStore } from "@/attachments/types";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
-import { requestWorkspaceDraftAgent } from "./create-agent-request";
+import { getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
+import { agentMessageText } from "@/composer/spoken-text";
+import { requestDraftTabAgent, requestWorkspaceDraftAgent } from "./create-agent-request";
+
+/** What the device keeps; an app that is killed and opened again reads the same. */
+const device = vi.hoisted(() => new Map<string, string>());
+const storage = vi.hoisted(() => ({ isFull: false, isUnreadable: false }));
+
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: {
+    getItem: async (key: string) => {
+      if (storage.isUnreadable && key.includes("draft")) throw new Error("SQLITE_IOERR");
+      return device.get(key) ?? null;
+    },
+    setItem: async (key: string, value: string) => {
+      if (storage.isFull) throw new Error("QuotaExceededError");
+      device.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      if (storage.isFull) throw new Error("QuotaExceededError");
+      device.delete(key);
+    },
+  },
+}));
 
 function createFakeStore(
   bytesById: Record<string, Uint8Array>,
@@ -10,6 +33,9 @@ function createFakeStore(
 ): AttachmentStore {
   return {
     storageType: "web-indexeddb",
+    async openWriter() {
+      throw new Error("not used");
+    },
     async save() {
       throw new Error("not used");
     },
@@ -33,6 +59,152 @@ function createFakeStore(
     async garbageCollect() {},
   };
 }
+
+/** Takes uploads under new names, and makes one chat per creation key, as the host does. */
+function createHost() {
+  const chats = new Map<string, { id: string; request: string }>();
+  const uploads: string[] = [];
+  const link = { isLost: false };
+  const client = {
+    getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
+    uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+      const id = `upload_${uploads.push(input.fileName)}`;
+      return {
+        requestId: id,
+        file: {
+          type: "uploaded_file" as const,
+          id,
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+          size: input.bytes.byteLength,
+          path: `/uploads/${id}`,
+        },
+        error: null,
+      };
+    },
+    createAgent: async ({ idempotencyKey, ...intent }: { idempotencyKey: string }) => {
+      const request = JSON.stringify(intent);
+      const chat = chats.get(idempotencyKey) ?? { id: `chat_${chats.size + 1}`, request };
+      if (chat.request !== request) throw new Error("agent_request_key_conflict");
+      chats.set(idempotencyKey, chat);
+      // The chat is made, and the app is gone before it hears so.
+      if (link.isLost) throw new Error("closed");
+      return { id: chat.id };
+    },
+  } as unknown as DaemonClient;
+  return { client, chats, uploads, link };
+}
+
+describe("requestDraftTabAgent", () => {
+  afterEach(() => {
+    __setAttachmentStoreForTests(null);
+    device.clear();
+    storage.isFull = false;
+    storage.isUnreadable = false;
+  });
+
+  const photo = (id: string): AttachmentMetadata => ({
+    id,
+    mimeType: "image/jpeg",
+    storageType: "web-indexeddb",
+    storageKey: id,
+    fileName: `${id}.jpg`,
+    byteSize: 1,
+    createdAt: 1,
+  });
+  const send = (
+    client: DaemonClient,
+    { prompt = "Look at these two photos", images = [photo("img1"), photo("img2")] } = {},
+  ) =>
+    requestDraftTabAgent(client, {
+      draftId: "draft",
+      request: {
+        config: { provider: "claude", cwd: "/repo" },
+        workspaceId: "ws-1",
+        initialPrompt: prompt,
+        clientMessageId: "draft:initial-message",
+      },
+      images,
+      attachments: [],
+    });
+
+  it("lands in the first chat when the app is closed before the host's answer and sends again", async () => {
+    __setAttachmentStoreForTests(
+      createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
+    );
+    const host = createHost();
+
+    host.link.isLost = true;
+    await expect(send(host.client)).rejects.toThrow("closed");
+    host.link.isLost = false;
+
+    await expect(send(host.client)).resolves.toEqual({ id: "chat_1" });
+    expect(host.chats.size).toBe(1);
+    expect(host.uploads).toEqual(["img1.jpg", "img2.jpg"]);
+    // Nothing is left on the device once the chat is made.
+    expect([...device.keys()].filter((key) => key.includes("draft"))).toEqual([]);
+  });
+
+  it("lands in the first chat when dictated words are sent again from the box", async () => {
+    const host = createHost();
+    const words = "Fix the login page";
+
+    host.link.isLost = true;
+    await expect(
+      send(host.client, { prompt: agentMessageText(words, true), images: [] }),
+    ).rejects.toThrow("closed");
+    host.link.isLost = false;
+
+    // The app that opens again does not know the words were dictated.
+    await expect(send(host.client, { prompt: words, images: [] })).resolves.toEqual({
+      id: "chat_1",
+    });
+    expect(host.chats.size).toBe(1);
+  });
+
+  it("still sends a draft when what the device saved for it is damaged", async () => {
+    __setAttachmentStoreForTests(
+      createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
+    );
+    const host = createHost();
+    host.link.isLost = true;
+    await expect(send(host.client)).rejects.toThrow("closed");
+    host.link.isLost = false;
+    for (const key of device.keys()) if (key.includes("draft")) device.set(key, '[["img1"');
+
+    await expect(send(host.client)).resolves.toEqual({ id: "chat_2" });
+  });
+
+  it("makes the chat on a device whose storage takes nothing more", async () => {
+    __setAttachmentStoreForTests(
+      createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
+    );
+    const host = createHost();
+    // An app in use has its settings saved already.
+    await getFileUploadLimitBytes();
+    storage.isFull = true;
+
+    await expect(send(host.client)).resolves.toEqual({ id: "chat_1" });
+  });
+
+  it("makes the chat on a device whose storage cannot be read", async () => {
+    __setAttachmentStoreForTests(
+      createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
+    );
+    const host = createHost();
+    storage.isUnreadable = true;
+
+    await expect(send(host.client)).resolves.toEqual({ id: "chat_1" });
+  });
+
+  it("saves nothing for typed words without pictures", async () => {
+    const host = createHost();
+    host.link.isLost = true;
+
+    await expect(send(host.client, { images: [] })).rejects.toThrow("closed");
+    expect([...device.keys()].filter((key) => key.includes("draft"))).toEqual([]);
+  });
+});
 
 describe("requestWorkspaceDraftAgent", () => {
   afterEach(() => {

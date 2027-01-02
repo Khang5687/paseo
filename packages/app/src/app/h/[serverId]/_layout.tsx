@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Redirect, Stack, useLocalSearchParams } from "expo-router";
 import { useHostRuntimeBootstrapState } from "@/app/_layout";
+import { DeadLinkView } from "@/navigation/dead-link-view";
 import { HostRouteProvider } from "@/navigation/host-route-context";
 import { resolveStartupRoute } from "@/navigation/host-runtime-bootstrap";
 import { ThemedStack } from "@/navigation/themed-stack";
@@ -24,12 +26,23 @@ function KnownHostRoute() {
   const hostRegistryStatus = useHostRegistryStatus();
   const bootstrapState = useHostRuntimeBootstrapState();
   const routeServerId = typeof params.serverId === "string" ? params.serverId : null;
+  const [shownServerId, setShownServerId] = useState<string | null>(null);
   const startupRoute = resolveStartupRoute({
     route: { kind: "host", serverId: routeServerId },
+    hostWasKnown: shownServerId !== null && shownServerId === routeServerId,
     startupBlocker: bootstrapState.startupBlocker,
     hostRegistryStatus,
     hosts,
+    isWaitingForHost: bootstrapState.isWaitingForHost,
   });
+
+  if (shownServerId !== routeServerId && hosts.some((host) => host.serverId === routeServerId)) {
+    setShownServerId(routeServerId);
+  }
+
+  if (startupRoute.kind === "unknownHost") {
+    return <DeadLinkView reason="unknownHost" />;
+  }
 
   if (startupRoute.kind === "redirect") {
     return <Redirect href={startupRoute.href} />;

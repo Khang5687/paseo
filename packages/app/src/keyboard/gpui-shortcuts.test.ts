@@ -151,7 +151,7 @@ describe("GPUI keyboard shortcuts", () => {
 
     expect(shortcuts.ranIds()).toEqual([
       "paseo/command-center.toggle",
-      "paseo/workspace.navigate.index",
+      "paseo/sidebar.project.navigate.index",
     ]);
     shortcuts.dispose();
   });
@@ -242,7 +242,7 @@ describe("GPUI keyboard shortcuts", () => {
     expect(shortcuts.ranIds()).toEqual(["paseo/command-center.toggle"]);
   });
 
-  it("stops claiming the silent terminal Backquote aliases when New terminal is overridden", () => {
+  it("stops claiming Ctrl+Shift+Backquote when New terminal is overridden", () => {
     const releaseTerminal = focusSurfaces.declare("terminal");
     onTestFinished(releaseTerminal);
     const shortcuts = attachGpuiShortcuts(false);
@@ -255,8 +255,9 @@ describe("GPUI keyboard shortcuts", () => {
     );
 
     shortcuts.rebind({ "workspace-terminal-new-ctrl-shift-t-non-mac": "Ctrl+Alt+Y" });
-    expect(view.names()).not.toContain("Ctrl+Backquote");
     expect(view.names()).not.toContain("Ctrl+Shift+Backquote");
+    // The chat terminal drawer's.
+    expect(view.names()).toContain("Ctrl+Backquote");
   });
 
   it("claims a scoped shortcut for a subscribed view only while its scope is visible", () => {

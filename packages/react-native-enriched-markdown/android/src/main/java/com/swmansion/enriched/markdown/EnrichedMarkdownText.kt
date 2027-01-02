@@ -13,6 +13,7 @@ import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
 import android.view.View.MeasureSpec
+import android.widget.TextView
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.uimanager.BackgroundStyleApplicator
 import com.facebook.react.uimanager.PixelUtil
@@ -39,6 +40,7 @@ import com.swmansion.enriched.markdown.utils.text.view.CodeBlockPressHost
 import com.swmansion.enriched.markdown.utils.text.view.ImagePressHost
 import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
 import com.swmansion.enriched.markdown.utils.text.view.SelectionMenuConfig
+import com.swmansion.enriched.markdown.utils.text.view.TextPressHost
 import com.swmansion.enriched.markdown.utils.text.view.applySelectableState
 import com.swmansion.enriched.markdown.utils.text.view.applySelectionColors
 import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForCheckboxTap
@@ -47,7 +49,9 @@ import com.swmansion.enriched.markdown.utils.text.view.createSelectionActionMode
 import com.swmansion.enriched.markdown.utils.text.view.emitImagePressEvent
 import com.swmansion.enriched.markdown.utils.text.view.emitLinkLongPressEvent
 import com.swmansion.enriched.markdown.utils.text.view.emitLinkPressEvent
+import com.swmansion.enriched.markdown.utils.text.view.emitTextPressEvent
 import com.swmansion.enriched.markdown.utils.text.view.setupAsMarkdownTextView
+import com.swmansion.enriched.markdown.utils.text.view.throughLineAt
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -65,6 +69,7 @@ class EnrichedMarkdownText
   ) : AccessibleMarkdownTextView(context, attrs, defStyleAttr),
     SpoilerCapable,
     ImagePressHost,
+    TextPressHost,
     CodeBlockPressHost {
     private val parser = Parser.shared
     private val renderer = Renderer()
@@ -474,6 +479,15 @@ class EnrichedMarkdownText
 
     fun setEnableImagePress(enabled: Boolean) {
       imagePressEnabled = enabled
+    }
+
+    override var textPressEnabled: Boolean = false
+
+    override fun emitOnTextPress(
+      textView: TextView,
+      offset: Int,
+    ) {
+      emitTextPressEvent(text.throughLineAt(offset))
     }
 
     override var codeBlockPressEnabled: Boolean = false

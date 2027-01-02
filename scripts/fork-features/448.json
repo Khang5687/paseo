@@ -1,0 +1,13 @@
+{
+  "pr": 448,
+  "title": "perf(app): show each changed file as soon as it arrives",
+  "tests": [
+    "packages/app/src/data/push-router.test.ts",
+    "packages/app/src/git/diff-document/model.test.ts",
+    "packages/app/src/git/diff-order.test.ts",
+    "packages/app/src/git/diff-pane.browser.test.tsx",
+    "packages/app/src/git/diff-sharing.test.ts",
+    "packages/client/src/diff/stream.test.ts",
+    "packages/server/src/server/diff/subscriptions.test.ts"
+  ]
+}

@@ -5,22 +5,26 @@ import {
   FlatList as NativeFlatList,
   ScrollView as NativeScrollView,
   type FlatListProps,
-  type ScrollViewProps,
 } from "react-native";
-import { useIsInsideBottomSheet, useSheetScrollMetricsProps } from "./bottom-sheet-scope";
+import {
+  useIsInsideBottomSheet,
+  useSheetScrollMetricsProps,
+  type SheetScrollViewProps,
+} from "./bottom-sheet-scope";
 
-export const ScrollView = forwardRef<NativeScrollView, ScrollViewProps>(
-  function ScrollView(props, ref) {
-    const inSheet = useIsInsideBottomSheet();
-    const metricsProps = useSheetScrollMetricsProps(
-      inSheet && !props.horizontal,
-      props.onLayout,
-      props.onContentSizeChange,
-      props.style,
-    );
-    return <NativeScrollView {...props} {...metricsProps} ref={ref} />;
-  },
-);
+export const ScrollView = forwardRef<NativeScrollView, SheetScrollViewProps>(function ScrollView(
+  { opensAnywhere: _opensAnywhere, ...props },
+  ref,
+) {
+  const inSheet = useIsInsideBottomSheet();
+  const metricsProps = useSheetScrollMetricsProps(
+    inSheet && !props.horizontal,
+    props.onLayout,
+    props.onContentSizeChange,
+    props.style,
+  );
+  return <NativeScrollView {...props} {...metricsProps} ref={ref} />;
+});
 
 function WebFlatList<Item>(props: FlatListProps<Item>, ref: Ref<NativeFlatList<Item>>) {
   const inSheet = useIsInsideBottomSheet();

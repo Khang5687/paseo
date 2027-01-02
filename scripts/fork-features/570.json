@@ -1,0 +1,5 @@
+{
+  "pr": 570,
+  "title": "fix(tests): a browser test run no longer dies when a file's mocks are cleared",
+  "tests": ["packages/app/src/test-utils/mock-interception.browser.test.ts"]
+}

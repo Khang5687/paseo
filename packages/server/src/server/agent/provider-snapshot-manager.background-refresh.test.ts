@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import type {
   AgentClient,
+  AgentMode,
   AgentModelDefinition,
   AgentProvider,
   ProviderSnapshotEntry,
@@ -79,6 +80,12 @@ interface TestProvider {
   shutdowns: number;
   /** `force` of each catalogue request, in order. */
   forces: boolean[];
+  /** Where each catalogue was asked for, in order: a directory, or `home`. */
+  asked: string[];
+  /** Models one directory has of its own. */
+  modelsIn: Map<string, AgentModelDefinition[]>;
+  /** Modes every directory but home has. */
+  workspaceModes?: AgentMode[];
   /** Holds the next probe open until the test releases it. */
   hold?: Promise<void>;
 }
@@ -93,6 +100,8 @@ function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProv
       models: [model(provider, `${provider}-1`)],
       available: true,
       forces: [],
+      asked: [],
+      modelsIn: new Map(),
       shutdowns: 0,
     };
     providers.set(provider, state);
@@ -124,6 +133,7 @@ function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProv
     providerOverrides,
     extraClients,
     backgroundRefresh: { intervalMs: INTERVAL_MS, timers },
+    statWorkspaceDirectory: async () => ({}),
   });
   const changes: ProviderSnapshotEntry[][] = [];
   manager.on("change", ({ current }) => changes.push(current.records.map(({ entry }) => entry)));
@@ -134,6 +144,7 @@ function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProv
     probes,
     changes,
     provider: (provider: AgentProvider) => providers.get(provider)!,
+    client: (provider: AgentProvider) => extraClients[provider]!,
     globalEntry: (provider: AgentProvider) =>
       manager.getSnapshot().records.find(({ entry }) => entry.provider === provider)!.entry,
   };
@@ -178,13 +189,15 @@ function createClient(
     async fetchCatalog(options) {
       onProbe();
       state.forces.push(options.force === true);
+      const place = options.scope === "global" ? "home" : options.cwd;
+      state.asked.push(place);
       const hold = state.hold;
       state.hold = undefined;
       await hold;
       if (state.failure) throw state.failure;
-      return state.incomplete
-        ? { models: state.models, modes: [], incomplete: true }
-        : { models: state.models, modes: [] };
+      const models = state.modelsIn.get(place) ?? state.models;
+      const modes = (place !== "home" && state.workspaceModes) || [];
+      return state.incomplete ? { models, modes, incomplete: true } : { models, modes };
     },
   };
 }
@@ -463,6 +476,8 @@ describe("ProviderSnapshotManager background refresh", () => {
         models: [model(provider, `${provider}-1`)],
         available: true,
         forces: [],
+        asked: [],
+        modelsIn: new Map(),
         shutdowns: 0,
       };
       return {
@@ -491,6 +506,230 @@ describe("ProviderSnapshotManager background refresh", () => {
     } finally {
       manager.destroy();
     }
+  });
+
+  describe("workspaces", () => {
+    const WORKSPACE = "/work/app";
+
+    async function openWorkspace() {
+      const harness = createHarness({ enabled: ["codex"] });
+      const codex = harness.provider("codex");
+      const readIds = async () => {
+        const [entry] = await harness.manager.listProviders({
+          cwd: WORKSPACE,
+          providers: ["codex"],
+          wait: true,
+        });
+        return entry!.models!.map(({ id }) => id);
+      };
+      codex.models = [model("codex", "a"), model("codex", "b"), model("codex", "c")];
+      await readIds();
+      // The first pass asks everywhere, so later ones have a home list to compare with.
+      await harness.timers.advanceMinutes(30);
+      expect(codex.asked).toEqual([WORKSPACE, "home", WORKSPACE]);
+      codex.asked.length = 0;
+      return { harness, codex, readIds };
+    }
+
+    test("are asked every fourth pass while home offers the same", async () => {
+      const { harness, codex } = await openWorkspace();
+      try {
+        codex.models = [model("codex", "a"), model("codex", "c"), model("codex", "b")];
+        await harness.timers.advanceMinutes(90);
+        expect(codex.asked).toEqual(["home", "home", "home"]);
+        await harness.timers.advanceMinutes(30);
+        expect(codex.asked).toEqual(["home", "home", "home", "home", WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test.each([
+      ["a new model", [model("codex", "a"), model("codex", "b"), model("codex", "d")]],
+      ["another default", [model("codex", "b"), model("codex", "a"), model("codex", "c")]],
+      [
+        "another thinking option",
+        [
+          { ...model("codex", "a"), thinkingOptions: [{ id: "max", label: "Max" }] },
+          model("codex", "b"),
+          model("codex", "c"),
+        ],
+      ],
+    ])("are asked at once when home has %s", async (_name, models) => {
+      const { harness, codex } = await openWorkspace();
+      try {
+        codex.models = models;
+        await harness.timers.advanceMinutes(30);
+        expect(codex.asked).toEqual(["home", WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("are asked when home changed through a refresh of home alone", async () => {
+      const { harness, codex } = await openWorkspace();
+      try {
+        codex.models = [model("codex", "d")];
+        await harness.manager.getProviderDiagnostic("codex");
+        codex.asked.length = 0;
+        await harness.timers.advanceMinutes(30);
+        expect(codex.asked).toEqual(["home", WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("are asked when home gives no answer", async () => {
+      const { harness, codex } = await openWorkspace();
+      try {
+        codex.failure = new Error("offline");
+        await harness.timers.advanceMinutes(30);
+        expect(codex.asked).toEqual(["home", WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("a manual refresh asks all of them at once", async () => {
+      const { harness, codex } = await openWorkspace();
+      try {
+        await harness.manager.refreshSettingsSnapshot({ providers: ["codex"] });
+        expect(codex.asked).toEqual(["home", WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("one left alone shows its kept list at once and is asked behind the read", async () => {
+      const { harness, codex, readIds } = await openWorkspace();
+      try {
+        codex.modelsIn.set(WORKSPACE, [model("codex", "own")]);
+        await harness.timers.advanceMinutes(30);
+        expect(codex.asked).toEqual(["home"]);
+        const held = deferred();
+        codex.hold = held.promise;
+
+        expect(await readIds()).toEqual(["a", "b", "c"]);
+        expect(await readIds()).toEqual(["a", "b", "c"]);
+        await settle();
+        expect(codex.asked).toEqual(["home", WORKSPACE]);
+        held.resolve();
+        await settle();
+        expect(await readIds()).toEqual(["own"]);
+        expect(harness.changes.at(-1)).toContainEqual(
+          expect.objectContaining({ provider: "codex", models: [model("codex", "own")] }),
+        );
+        expect(codex.asked).toEqual(["home", WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("a check that can turn an agent away waits for the answer behind the read", async () => {
+      const { harness, codex } = await openWorkspace();
+      try {
+        codex.modelsIn.set(WORKSPACE, [model("codex", "own")]);
+        await harness.timers.advanceMinutes(30);
+        expect(
+          await harness.manager.validateAgentConfiguration({
+            provider: "codex",
+            cwd: WORKSPACE,
+            model: "own",
+          }),
+        ).toEqual([]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("reads at the same moment each wait by their own rule", async () => {
+      const { harness, codex, readIds } = await openWorkspace();
+      try {
+        codex.modelsIn.set(WORKSPACE, [model("codex", "own")]);
+        await harness.timers.advanceMinutes(30);
+        const held = deferred();
+        codex.hold = held.promise;
+
+        const check = harness.manager.validateAgentConfiguration({
+          provider: "codex",
+          cwd: WORKSPACE,
+          model: "own",
+        });
+        expect(await readIds()).toEqual(["a", "b", "c"]);
+        const kept = harness.manager.readKeptModels("codex", WORKSPACE);
+        const lateCheck = harness.manager.getProvider({
+          provider: "codex",
+          cwd: WORKSPACE,
+          wait: true,
+          acceptKept: false,
+        });
+        expect(await kept).toHaveLength(3);
+        held.resolve();
+        expect(await check).toEqual([]);
+        expect((await lateCheck).models).toMatchObject([{ id: "own" }]);
+        expect(codex.asked).toEqual(["home", WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("a mode added since is not refused from the kept list", async () => {
+      const harness = createHarness({ enabled: ["opencode"] });
+      const opencode = harness.provider("opencode");
+      const create = () =>
+        harness.manager.resolveCreateConfig({
+          provider: "opencode",
+          cwd: WORKSPACE,
+          requestedMode: "mine",
+          providerOptions: undefined,
+          parent: null,
+          unattended: false,
+        });
+      try {
+        opencode.workspaceModes = [{ id: "build", label: "Build" }];
+        await harness.manager.listProviders({ cwd: WORKSPACE, wait: true });
+        await harness.timers.advanceMinutes(60);
+        await expect(create()).rejects.toThrow("Invalid mode 'mine'");
+        await settle();
+        await harness.timers.advanceMinutes(30);
+        opencode.workspaceModes = [...opencode.workspaceModes, { id: "mine", label: "Mine" }];
+        expect(await create()).toMatchObject({ modeId: "mine" });
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("with a fingerprint are asked on every pass, since their next read would wait", async () => {
+      const { harness, codex } = await openWorkspace();
+      try {
+        harness.client("codex").getCatalogBinaryFingerprint = async () => undefined;
+        await harness.timers.advanceMinutes(30);
+        expect(codex.asked).toEqual(["home", WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
+
+    test("the kept models join a first load and never add a directory", async () => {
+      const harness = createHarness({ enabled: ["codex"] });
+      const codex = harness.provider("codex");
+      try {
+        expect(await harness.manager.readKeptModels("codex", WORKSPACE)).toBeUndefined();
+        await settle();
+        expect(codex.asked).toEqual([]);
+
+        const held = deferred();
+        codex.hold = held.promise;
+        harness.manager.getSnapshot(WORKSPACE);
+        const kept = harness.manager.readKeptModels("codex", WORKSPACE);
+        await settle();
+        held.resolve();
+        expect(await kept).toMatchObject([{ id: "codex-1" }]);
+        expect(codex.asked).toEqual([WORKSPACE]);
+      } finally {
+        harness.manager.destroy();
+      }
+    });
   });
 
   test("destroy and shutdown cancel the scheduled refresh", async () => {

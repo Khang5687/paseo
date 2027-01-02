@@ -90,6 +90,7 @@ function renderComposer(options: {
                   getAttachmentMenuItems={getEmptyMenuItems}
                   client={null}
                   defaultSendBehavior="interrupt"
+                  alternateSendBehavior="queue"
                   sendShortcut={options.sendShortcut ?? "enter"}
                   dictationTarget={DICTATION_TARGET}
                   muteAudioWhileDictating={false}
@@ -215,6 +216,7 @@ describe("MessageInput Enter-to-send across compact and desktop/touch capabiliti
                   getAttachmentMenuItems={getItems}
                   client={connectedClient}
                   defaultSendBehavior="interrupt"
+                  alternateSendBehavior="queue"
                   sendShortcut="enter"
                   dictationTarget={DICTATION_TARGET}
                   muteAudioWhileDictating={false}

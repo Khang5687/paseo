@@ -1,3 +1,4 @@
+import { compareTreePaths } from "@getpaseo/protocol/changed-files-order";
 import { describe, expect, it } from "vitest";
 import { orderCheckoutDiffFiles } from "./diff-order";
 
@@ -51,6 +52,19 @@ describe("checkout diff ordering", () => {
   it("orders a directory ahead of a file sharing its name", () => {
     // Converting an extensionless file into a directory puts both in one diff.
     expect(order(["bin/stack", "bin/stack/run"])).toEqual(["bin/stack/run", "bin/stack"]);
+  });
+
+  it("shows files in the order the host sends them", () => {
+    const paths = [
+      "bin/stack",
+      "README.md",
+      "src/a/z.ts",
+      "bin/stack/run",
+      "src/a.ts",
+      ".gitlab-ci.yml",
+      "src/B.ts",
+    ];
+    expect(order(paths)).toEqual(paths.toSorted(compareTreePaths));
   });
 
   it("returns lists too short to reorder untouched", () => {

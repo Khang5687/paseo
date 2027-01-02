@@ -43,7 +43,7 @@ export function SettingsLeaveGuard({ children }: { children: ReactNode }): React
     createLeaveModel((question) =>
       confirmDialog({
         ...question,
-        cancelLabel: i18n.t("common.actions.cancel"),
+        cancelLabel: question.cancelLabel ?? i18n.t("common.actions.cancel"),
         destructive: true,
       }),
     ),
@@ -94,10 +94,22 @@ export function useLeaveAfterOwnAction(): SettingsPage["leaveAfterOwnAction"] {
 
 /** An item page declares its unsaved edits to the Settings screen around it. */
 export function useSettingsUnsavedChanges(changes: SettingsUnsavedChanges): void {
-  const { declare } = useLeaveModel();
-  const { isDirty, title, message, confirmLabel } = changes;
+  useDeclareChanges(useLeaveModel(), changes);
+}
+
+/**
+ * The same for one editor, whose edits outlive it. It may also open outside Settings, where only
+ * the editor itself asks.
+ */
+export function useEditorUnsavedChanges(changes: SettingsUnsavedChanges): void {
+  useDeclareChanges(useContext(LeaveModelContext), changes);
+}
+
+function useDeclareChanges(model: LeaveModel | null, changes: SettingsUnsavedChanges): void {
+  const declare = model?.declare;
+  const { isDirty, title, message, confirmLabel, cancelLabel, onDiscard } = changes;
   useLayoutEffect(() => {
-    declare({ isDirty, title, message, confirmLabel });
-  }, [confirmLabel, declare, isDirty, message, title]);
-  useLayoutEffect(() => () => declare(null), [declare]);
+    declare?.({ isDirty, title, message, confirmLabel, cancelLabel, onDiscard });
+  }, [cancelLabel, confirmLabel, declare, isDirty, message, onDiscard, title]);
+  useLayoutEffect(() => () => declare?.(null), [declare]);
 }

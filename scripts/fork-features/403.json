@@ -1,0 +1,6 @@
+{
+  "pr": 403,
+  "title": "feat(app): keep Needs you open beside the chat on big windows",
+  "tests": ["packages/app/src/needs-you/watch-column/model.test.ts"],
+  "e2e": ["packages/app/e2e/browser/watch-column.spec.ts"]
+}

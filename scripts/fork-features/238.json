@@ -1,0 +1,5 @@
+{
+  "pr": 238,
+  "title": "OMP turn ends when only a background job is left, so the chat goes idle and queued messages send",
+  "tests": ["packages/server/src/server/agent/providers/omp/agent.test.ts"]
+}

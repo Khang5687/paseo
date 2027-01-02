@@ -5,6 +5,10 @@ export interface PendingMessageSubmission {
 export type MessageSubmissionRecord = PendingMessageSubmission & {
   providerAcknowledged: boolean;
   rpcSettled: boolean;
+  /** When the host last took a message, on its clock, as known when this send began. */
+  hostPromptedAt: number | null;
+  /** It waits on this device for its host, so it started nothing there yet. */
+  waitsForHost?: boolean;
 };
 
 const EMPTY_MESSAGE_SUBMISSIONS: readonly MessageSubmissionRecord[] = [];
@@ -25,6 +29,42 @@ export function hasActiveMessageSubmission(
   );
 }
 
+/** Sends that left this device and that the host's messages do not show yet. */
+export function hasSubmissionOnItsWay(
+  submissions: readonly MessageSubmissionRecord[] | null | undefined,
+): boolean {
+  return (submissions ?? EMPTY_MESSAGE_SUBMISSIONS).some(
+    (submission) => !submission.providerAcknowledged && !submission.waitsForHost,
+  );
+}
+
+/**
+ * Sends that may still start a turn. A host whose last message is newer than the one known when
+ * the send began has taken it, so from then on the agent's own status speaks for that send. On a
+ * slow link that status arrives long before the canonical row that acknowledges the send.
+ */
+export function hasSubmissionAwaitingHost(
+  submissions: readonly MessageSubmissionRecord[] | null | undefined,
+  hostPromptedAt: number | null,
+): boolean {
+  return (submissions ?? EMPTY_MESSAGE_SUBMISSIONS).some(
+    (submission) =>
+      !submission.providerAcknowledged &&
+      !submission.waitsForHost &&
+      (hostPromptedAt === null ||
+        (submission.hostPromptedAt !== null && hostPromptedAt <= submission.hostPromptedAt)),
+  );
+}
+
+/** Sends the host accepted whose canonical row this client has not seen yet. */
+export function getHostConfirmedClientMessageIds(
+  submissions: readonly MessageSubmissionRecord[] | null | undefined,
+): string[] {
+  return (submissions ?? [])
+    .filter((submission) => submission.rpcSettled && !submission.providerAcknowledged)
+    .map((submission) => submission.clientMessageId);
+}
+
 export function getSendingClientMessageIds(
   submissions: readonly MessageSubmissionRecord[] | null | undefined,
 ): string[] {
@@ -42,12 +82,16 @@ export interface MessageSubmissionRejectionResult {
 
 export function beginMessageSubmission(
   submissions: readonly MessageSubmissionRecord[],
-  input: PendingMessageSubmission,
+  input: PendingMessageSubmission & { waitsForHost?: boolean },
+  hostPromptedAt: number | null = null,
 ): MessageSubmissionRecord[] {
   if (submissions.some((submission) => submission.clientMessageId === input.clientMessageId)) {
     throw new Error(`Message submission already exists: ${input.clientMessageId}`);
   }
-  return [...submissions, { ...input, providerAcknowledged: false, rpcSettled: false }];
+  return [
+    ...submissions,
+    { ...input, providerAcknowledged: false, rpcSettled: false, hostPromptedAt },
+  ];
 }
 
 export function acceptMessageSubmission(
@@ -66,6 +110,17 @@ export function acceptMessageSubmission(
   return submissions.map((item, submissionIndex) =>
     submissionIndex === index ? { ...item, rpcSettled: true } : item,
   );
+}
+
+export function setMessageSubmissionWaiting(
+  submissions: readonly MessageSubmissionRecord[],
+  clientMessageId: string,
+  waitsForHost: boolean,
+): MessageSubmissionRecord[] {
+  const changes = (item: MessageSubmissionRecord) =>
+    item.clientMessageId === clientMessageId && (item.waitsForHost ?? false) !== waitsForHost;
+  if (!submissions.some(changes)) return submissions as MessageSubmissionRecord[];
+  return submissions.map((item) => (changes(item) ? { ...item, waitsForHost } : item));
 }
 
 export function observeMessageSubmissionCanonical(

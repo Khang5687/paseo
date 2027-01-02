@@ -24,6 +24,7 @@ nav: 插件 API
 - 在 daemon 旁运行、经过 schema 校验的 RPC 处理函数和事件流；
 - 修改或观察工作区、worktree 和 Agent 操作的[钩子](#hooks)；
 - [Agent Provider](/docs/plugins/providers)、[用量来源](#usage-sources)和 [worktree 管理器](#worktree-managers)；
+- 固定在 Agent 标签页消息输入框上方的[卡片](#composer-cards)；
 - 通过 TypeScript SDK 执行的普通 Paseo 操作。
 
 插件代码是受信任的，没有沙盒。客户端界面在 Paseo 应用中运行。后端贡献在一个子进程中运行，可以访问 daemon 所在的机器，包括它的文件、进程、凭据和网络。
@@ -360,6 +361,31 @@ openBrowser({ url, workspaceId: remoteWorkspaceId, serverId: remoteServerId });
 | 目标主机/工作区未知，或其工作区列表尚未加载         | 在创建标签页之前抛出 `Workspace is unavailable on the requested host.` |
 
 跨客户端的、带类型的主机范围持久化请使用[设置 API](#settings-screens)。打开你自己注册的贡献请使用 `openSettings` 和 `openScreen`，打开面板请使用[工作区布局](#workspace-layout)句柄。
+
+### 聊天草稿 {#chat-drafts}
+
+`navigation.openAgentDraft({ workspaceId, serverId?, text?, labels? }): void` 在工作区中打开一个新的聊天标签页，并把 `text` 放进它的 Composer，与用户点击新建 Agent 得到的草稿相同。用户按下发送之前不会有任何 Agent。发送时创建的 Agent 会带上 `labels`，所以你的插件之后可以用 Agent 标签过滤器找到这个聊天。用户可以修改文字、选择 Provider，或关闭标签页；关闭不会创建任何内容。
+
+```tsx
+const openAgentDraft = navigation?.openAgentDraft;
+if (!openAgentDraft) return null; // An app older than this API: hide the action.
+
+<Pressable
+  accessibilityRole="button"
+  onPress={() => openAgentDraft({ workspaceId, text: task.title, labels: { task: task.key } })}
+>
+  <Text>Work on this with an agent</Text>
+</Pressable>;
+```
+
+| 选项                             | 必填 | 行为 / 默认值                          |
+| -------------------------------- | ---- | -------------------------------------- |
+| `workspaceId: string`            | 是   | 目标主机的应用工作区列表中已有的工作区 |
+| `serverId: string`               | 否   | 默认为该界面或面板所选的主机           |
+| `text: string`                   | 否   | Composer 中的文字；默认为空            |
+| `labels: Record<string, string>` | 否   | 所创建 Agent 的标签；键不能为空        |
+
+工作区未知时会抛出 `Workspace is unavailable on the requested host.`，标签无效时会抛出 `Labels must have non-empty keys and string values.`，两者都发生在打开任何内容之前。应用重新加载后，草稿仍保留它的标签。
 
 ### 服务端运行时 {#server-runtime}
 
@@ -2144,13 +2170,14 @@ export default function contribute(client: PluginClientContext) {
 
 `Component` 接收 `PluginSidebarItemProps`：
 
-| 字段                      | 含义                                                                                          |
-| ------------------------- | --------------------------------------------------------------------------------------------- |
-| `theme`, `host`, `layout` | 与 `PluginScreenProps` 中相同。                                                               |
-| `navigation`              | 与 `PluginScreenProps` 中相同。打开目标会关闭该项的弹出框和紧凑布局的侧边栏。旧版应用不传入。 |
-| `currentScreen`           | 在该项所属主机上打开的、此插件的界面的 `{ screenId, params }`，没有时为 `null`。              |
-| `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知的界面 ID 会抛出错误。                     |
-| `openPopover(Content)`    | 在宽布局中把 `Content` 锚定在被按下的行旁边打开，在紧凑布局中以底部面板打开。                 |
+| 字段                      | 含义                                                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`, `host`, `layout` | 与 `PluginScreenProps` 中相同。                                                                                                  |
+| `navigation`              | 与 `PluginScreenProps` 中相同。打开目标会关闭该项的弹出框和紧凑布局的侧边栏。旧版应用不传入。                                    |
+| `currentScreen`           | 在该项所属主机上打开的、此插件的界面的 `{ screenId, params }`，没有时为 `null`。                                                 |
+| `active`                  | `{ workspace, agent }`：应用中当前打开的聊天的引用，可在任意主机上。没有打开时字段为 `null`；聊天标签页获得焦点时 `agent` 有值。 |
+| `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知的界面 ID 会抛出错误。                                                        |
+| `openPopover(Content)`    | 在宽布局中把 `Content` 锚定在被按下的行旁边打开，在紧凑布局中以底部面板打开。                                                    |
 
 `Content` 接收 `theme`、`host`、`layout`、`navigation`、`close()` 和 `openScreen(input)`。打开界面、agent、工作区或浏览器都会关闭弹出框。
 
@@ -2158,11 +2185,11 @@ export default function contribute(client: PluginClientContext) {
 
 用 `@getpaseo/plugin/client/ui` 中的侧边栏组件渲染该项：
 
-| 组件                | 属性与行为                                                                                                                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SidebarRow`        | 必填 `onPress`；可选 `icon`（任意一种[图标](#icons)形式）、`label`、`active`、`trailing`、`id`。占满整行宽度。`trailing` 渲染在行的可按区域旁边，因此其中的按钮可以单独按下；按下其中其他位置则相当于按下该行。`id` 用于在测试 ID 中区分同一项的多行。 |
-| `SidebarFooterIcon` | 必填 `icon`（任意一种[图标](#icons)形式）和 `onPress`；可选 `label`、`active`、`badge: { text, tone?, accessibilityLabel? }`。在底部图标行中渲染图标按钮，在溢出或手机“更多”面板中渲染为菜单项。                                                       |
-| `SidebarSeparator`  | 没有属性。侧边栏的分隔线，放在各组行之间。                                                                                                                                                                                                             |
+| 组件                | 属性与行为                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SidebarRow`        | 必填 `onPress`；可选 `icon`（任意一种[图标](#icons)形式）、`label`、`active`、`trailing`、`badge`、`id`。占满整行宽度。`trailing` 渲染在行的可按区域旁边，因此其中的按钮可以单独按下；按下其中其他位置则相当于按下该行。`badge` 为 `{ count?, tone: "attention" \| "warning" }`：红色或琥珀色的数字，省略 `count` 时为圆点。它显示在标签之后；手机把顶部行画成圆形按钮时，它显示在按钮角上，而 `trailing` 在那里没有位置。`id` 用于在测试 ID 中区分同一项的多行。 |
+| `SidebarFooterIcon` | 必填 `icon`（任意一种[图标](#icons)形式）和 `onPress`；可选 `label`、`active`、`badge: { text, tone?, accessibilityLabel? }`。在底部图标行中渲染图标按钮，在溢出或手机“更多”面板中渲染为菜单项。                                                                                                                                                                                                                                                                  |
+| `SidebarSeparator`  | 没有属性。侧边栏的分隔线，放在各组行之间。                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 弹出框锚定在被按下的那一行，无论按下的是行本身还是它的 `trailing` 内容，因此每行的“More”按钮会在它自己的行旁边打开弹出框。
 
@@ -2319,6 +2346,90 @@ client.addWorkspaceRowBadgeItem({
 早于此 API 的应用没有 `addWorkspaceRowBadgeItem`；调用前请先检查它是否存在。
 
 参见[工作区行徽章示例](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges)。
+
+### 等你处理项 {#needs-you-items}
+
+`addNeedsYouItem({ id, title, icon, useCount, Component })` 把等待用户处理的事项加入 **等你处理**，也就是项目栏中位于 **全部** 上方的按钮，它列出所有正在等待用户的聊天。按钮上的数字是等待中的聊天数加上每一项的计数。
+
+`useCount` 是一个 React hook。应用在运行期间会一直用 `PluginHostProps`（`theme`、`host`、`layout`）调用它，所以请只使用一个共享查询。返回当前有多少事项在等待；`0` 会隐藏该项。安装在多台主机上的插件只计一次，以第一台主机上的副本为准。如果每台主机的副本都有自己的事项，例如等待在那台机器上处理的审批，请设置 `everyHost: true`：该项会按主机分别计数和显示。早于此选项的应用会忽略它。
+
+计数大于 `0` 时，`Component` 会在 等你处理 页面上绘制该项的行。它接收 `PluginNeedsYouItemProps`：宿主属性、`count`、用于打开插件自身界面的 `openScreen`，以及 `navigation`，可用 `navigation?.openAgent({ agentId })` 打开聊天。在较旧的应用中 `navigation` 为 undefined。
+
+```tsx
+import type { PluginNeedsYouItemProps } from "@getpaseo/plugin/client";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
+
+function useLateCount() {
+  const { data } = useLateTasks(); // one shared React Query query
+  return data?.length ?? 0;
+}
+
+function LateTasks({ count, openScreen }: PluginNeedsYouItemProps) {
+  return (
+    <SidebarRow
+      icon="ListChecks"
+      label={`${count} late tasks`}
+      onPress={() => openScreen({ screenId: "tasks" })}
+    />
+  );
+}
+
+client.addNeedsYouItem({
+  id: "late-tasks",
+  title: "Late tasks",
+  icon: "ListChecks",
+  useCount: useLateCount,
+  Component: LateTasks,
+});
+```
+
+早于此 API 的应用没有 `addNeedsYouItem`；调用前请先检查。
+
+#### 打开你的界面的一行 {#a-row-that-opens-your-screen}
+
+`addNeedsYouLink({ id, title, icon, screenId, everyHost?, useNote? })` 在 等你处理 页面顶部放置一行，点按后打开你用 `addScreen` 添加的某个界面。这一行始终显示，没有任何事项等待时也一样，并且从不计入按钮上的数字。等待用户处理的事项请使用 `addNeedsYouItem`。
+
+`useNote` 是一个 React hook，返回显示在标题后面的几个字；返回 `null` 则只显示标题。应用只在该页面打开时用 `PluginHostProps` 调用它。安装在多台主机上的插件只有一行，对应你的界面上次显示的主机，没有则为第一台主机。设置 `everyHost: true` 后，每台主机各有一行，并标出主机名称。点按某一行会在该行对应的主机上打开界面。
+
+```tsx
+client.addNeedsYouLink?.({
+  id: "sends",
+  title: "Sends",
+  icon: "Send",
+  screenId: "sends",
+  everyHost: true,
+  useNote: () => {
+    const count = useScheduledCount();
+    return count > 0 ? `${count} scheduled` : null;
+  },
+});
+```
+
+插件没有该 id 的界面时，这一行不会显示。早于此 API 的应用没有 `addNeedsYouLink`，因此要写 `?.`。
+
+### 项目栏按钮 {#project-rail-items}
+
+`addProjectRailItem({ id, title, icon, screen, useBadge? })` 在桌面端项目栏的项目下方添加一个按钮。它打开插件的 `screen`（某个 `addScreen` 的 id），该界面打开时按钮显示为选中。收起的项目栏只显示图标，`title` 作为提示；展开的项目栏在图标旁写出 `title`。项目栏只在宽布局且有两个或以上项目时显示，因此手机上从不显示这些按钮：请为该界面另设入口，例如侧边栏项。
+
+`useBadge` 是按钮渲染时在插件运行时中调用的 React hook，因此可以使用插件的查询。返回 `{ count?, tone: "attention" | "warning" }` 会在按钮角上显示红色或琥珀色数字（省略 `count` 时为圆点），返回 `null` 则不显示。hook 抛出错误时按钮照常显示，只是没有徽章。插件装在多台主机上时，项目栏只显示一个按钮，在插件界面上次使用的主机上打开界面。
+
+```tsx
+function useAccountsBadge(): PluginBadge | null {
+  const low = useLowAccounts();
+  return low.length > 0 ? { count: low.length, tone: "warning" } : null;
+}
+
+client.addScreen({ id: "accounts", title: "Accounts", Component: AccountsScreen });
+client.addProjectRailItem?.({
+  id: "accounts",
+  title: "Accounts",
+  icon: "Gauge",
+  screen: "accounts",
+  useBadge: useAccountsBadge,
+});
+```
+
+早于此 API 的应用没有 `addProjectRailItem`；调用前请先检查它是否存在。
 
 ## 宿主 UI {#host-ui}
 
@@ -2761,6 +2872,62 @@ export default function contribute(client: PluginClientContext) {
 }
 ```
 
+## Composer 卡片 {#composer-cards}
+
+`client.addComposerCard({ id, Component })` 会在插件所在主机上每个 Agent 标签页的消息输入框上方固定一张卡片，并返回一个清理函数。对话滚动时卡片始终可见。适用于在该对话中等待用户处理的内容；可以随对话滚走的卡片请使用[聊天底部栏项](#chat-footer-items)。
+
+`Component` 接收 `PluginComposerCardProps`：
+
+| 字段                      | 含义                                                                    |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `theme`、`host`、`layout` | 同 `PluginScreenProps`。                                                |
+| `workspaceId`、`agentId`  | 该标签页的工作区 ID 和 Agent ID。                                       |
+| `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知界面 ID 会抛出错误。 |
+
+无论来自哪个插件，同一时间只打开一张卡片。只在 `isOpen` 为 `true` 时完整绘制卡片，其他时候返回 `null` 或使用 [Composer 胶囊](#declarative-composer-pills)：
+
+| 字段               | 含义                                                                       |
+| ------------------ | -------------------------------------------------------------------------- |
+| `isOpen`           | 你的卡片占有该位置。                                                       |
+| `open()`           | 占用该位置，即使另一张卡片正打开。仅在用户自己点按时调用。                 |
+| `wantsOpen(wants)` | 请求该位置，或撤回请求。位置空出时，最先请求的卡片会打开。它从不关闭卡片。 |
+| `fold()`           | 用户点按折叠卡片时调用。让该位置空着并撤回请求；其他请求保留。             |
+| `close()`          | 卡片处理完毕时调用。让出该位置并撤回请求。下一张请求过的卡片随后打开。     |
+
+应用运行期间，Paseo 按 Agent 记住打开的卡片和各个请求。请在 effect 中调用 `wantsOpen`；用户折叠过的卡片请传 `false`，否则下次绘制该标签页时它会再次请求。重复调用 `wantsOpen(true)` 不起作用；有新内容需要重新请求时，请先传 `false` 再传 `true`。下一张卡片会立即在同一位置打开，因此请让按钮在卡片打开后的片刻内忽略点按。在手机上，如果插件同时有一个带 `asksUser: true` 的胶囊，那么用户在消息框中输入时卡片会等待：`isOpen` 保持为 `false`，直到键盘收起，或你因用户点按胶囊而调用 `open()`。抛出错误的卡片会让出该位置，这一行中会有一个胶囊说明它已出错。更早的应用没有这五项，请先检查 `typeof wantsOpen === "function"`，没有时按原来的方式绘制卡片。
+
+所有固定卡片合计最多占用标题栏与底部边缘之间空间的 60%；键盘打开时按键盘上方的空间计算。超出的内容会被裁掉，因此请为根元素设置 `flexShrink: 1, minHeight: 0`，把长内容放进 `style={{ flexGrow: 0, flexShrink: 1 }}` 的 `ScrollView`，并把按钮放在它外面。宿主不添加间距：请自行设置下边距，并在无需显示时返回 `null`。Composer 全屏时，以及在 `<AgentChat />` 嵌入视图、草稿和已归档的对话中，不显示卡片。
+
+```tsx
+import type { PluginClientContext, PluginComposerCardProps } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
+
+function ReviewCard({ agentId, theme, openScreen }: PluginComposerCardProps) {
+  const text = { color: theme.colors.foreground };
+  return (
+    <View style={{ flexShrink: 1, minHeight: 0, marginBottom: 12, gap: 8 }}>
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+        <Text style={text}>A long plan that waits for a yes.</Text>
+      </ScrollView>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => openScreen({ screenId: "plan", params: { agentId } })}
+      >
+        <Text style={text}>Open the plan</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  if (!client.addComposerCard) return () => {};
+  return client.addComposerCard({ id: "review", Component: ReviewCard });
+}
+```
+
+早于此 API 的应用没有 `addComposerCard`，调用前请先检查。
+
 ## 时间线条目 {#timeline-items}
 
 插件可以用自己的数据和 React Native 渲染器替换 Agent 时间线中的条目。两项注册都是客户端贡献。Paseo 在构建渲染模型时应用转换器，包括每一次实时的流式更新。
@@ -3043,6 +3210,50 @@ export default function contribute(client: PluginClientContext) {
 同一时间只有一个贡献的主题处于启用状态。选择一个主题会保存这项选择；如果之后插件被停用或移除，Paseo 会退回到默认主题，而不会让应用失去配色。
 
 主题需要一个支持它们的宿主。在 `addTheme` 之前发布的客户端无法执行该客户端入口，并会报告 `client.addTheme is not a function`。请更新客户端。
+
+## 贡献皮肤 {#contribute-a-skin}
+
+`addSkin` 会在 设置 → 外观 → 背景 中添加一张背景图片。Paseo 把它画在整个应用的后面，并限制它的显示强度，让文字保持对比度。皮肤由一张图片和少量元数据组成：
+
+```ts
+import type { PluginClientContext } from "@getpaseo/plugin/client";
+
+export default function contribute(client: PluginClientContext) {
+  if (typeof client.addSkin !== "function") return () => {};
+  return client.addSkin({
+    id: "aurora",
+    name: "Aurora",
+    version: "1",
+    appearance: "dark",
+    focal: { x: 0.7, y: 0.3 },
+    loadThumbnail: () => client.rpc(thumbnailRpc, {}),
+    loadImage: () => client.rpc(imageRpc, {}),
+  });
+}
+```
+
+| 字段            | 含义                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------- |
+| `id`            | 小写字母、数字和连字符。在插件内唯一。应用将其列为 `<pluginId>/skin/<id>`。                       |
+| `name`          | 显示名称，1–60 个字符。                                                                           |
+| `version`       | 缓存键，1–64 个字符。图片变化时请修改它，设备才会获取新内容。                                     |
+| `appearance`    | `"light"` 或 `"dark"`：图片整体偏亮还是偏暗。用于筛选以及每个主题的默认选择。                     |
+| `focal`         | `{ x, y }`，取值均为 0–1。裁剪图片时保持可见的点。默认为中心。                                    |
+| `intensity`     | `{ home, workspace, utility }`，取值均为 0–1。图片在各区域的显示强度。Paseo 仍会保证对比度。      |
+| `luminance`     | `{ low, high }`，取值均为 0–1：最暗和最亮的 1% 像素的 WCAG 相对亮度。填写后可以显示更多图片细节。 |
+| `attribution`   | `{ author, license, sourceUrl }`，每项最多 200 个字符；`sourceUrl` 必须是 `https`。               |
+| `loadThumbnail` | 可选。返回图库使用的 `{ base64, mimeType }`，建议约 512×288。                                     |
+| `loadImage`     | 返回完整图片的 `{ base64, mimeType }`。                                                           |
+
+图片格式为 PNG、JPEG 或 WebP，最大 16 MiB，每边最多 16384 px，最多 5000 万像素。Paseo 会在缓存前按设备缩小图片（长边 2560 px，另加一张 640 px 的缩略图），所以请按你想要的质量提供图片，由应用来缩小。
+
+用户第一次选择皮肤时，Paseo 会把图片缓存在设备上。离线时以及插件被禁用后，缓存的副本仍然可用；只有 `version` 变化时才会重新获取。对比度由 Paseo 保证：选择明亮的图片不会让文字无法阅读，省略 `luminance` 只会让 Paseo 按最坏情况处理。
+
+`client.applySkin(id)` 会把本插件注册的某个皮肤设为这台设备当前的背景。图片缓存并应用后它会 resolve；如果插件没有注册该 id，则以 `Unknown skin: <id>` reject；图片加载失败时以加载函数的错误 reject。请在用户操作中调用它，不要在初始化时调用。
+
+早于皮肤功能的客户端会报告 `client.addSkin is not a function`。用 `typeof client.addSkin === "function"` 检测该功能，就能让同一个插件在新旧客户端上都可用。参见 `plugin-examples/skins`。
+
+用于浏览和安装皮肤的设置界面可以向 `addSettingsScreen` 传入 `skinCatalog: true`。这样 设置 → 外观 → 背景 会用一个 **浏览** 按钮链接到它，用户在选择背景的地方就能找到你的目录。
 
 ## 设置界面 {#settings-screens}
 
@@ -4241,6 +4452,8 @@ Composer 上方的轨道与 Tasks、Subagents 并列显示胶囊，无论是否�
 ### 声明式 Composer 胶囊 {#declarative-composer-pills}
 
 `client.addComposerPillItem({ id, title, Component })` 会为插件所在主机上每个可见的 Agent 标签页挂载 `Component`，并返回一个清理函数。当胶囊由响应式插件状态或按 Agent 查询驱动时使用此方法，无需预先为每个 Agent 注册。
+
+当胶囊可能包含等待用户处理的内容（例如审批或失败）时，请传入 `asksUser: true`。它会与待答问题相邻，排在用户自己排队的消息之后，并且无论内容如何都保持该位置。其他胶囊排在正在运行的工作之后。如果插件的工作先等待用户处理、随后自行运行，请添加两个胶囊：一个带 `asksUser: true`，用于等待用户的内容；另一个不带，用于正在进行的内容。没有内容时，各自渲染 `null`。旧版应用会忽略此字段。
 
 `Component` 接收 `PluginComposerPillItemProps`：
 

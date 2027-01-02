@@ -42,6 +42,11 @@ function skill(start: number, source: string): PromptToken {
   return { kind: "skill", start, end: start + source.length, label: source, title: source };
 }
 
+function attachment(start: number, label: string): PromptToken {
+  const end = start + label.length + 2;
+  return { kind: "attachment", start, end, label, title: label };
+}
+
 export const PROMPT_CORPUS: readonly PromptCorpusCase[] = [
   {
     name: "a file mention shows its basename and keeps the path",
@@ -190,6 +195,18 @@ export const PROMPT_CORPUS: readonly PromptCorpusCase[] = [
     source: '/compact /review @"a.ts" /review',
     commands: EMPTY_COMMANDS,
     editing: [file(17, '@"a.ts"', "a.ts", "a.ts")],
+  },
+  {
+    name: "attachment references are pills only while typing",
+    source: "[File #1] /compact and [Image #2] here",
+    commands: EMPTY_COMMANDS,
+    editing: [attachment(0, "File #1"), attachment(23, "Image #2")],
+    sent: [],
+  },
+  {
+    name: "an attachment reference inside a quoted path belongs to the path",
+    source: 'see @"shots/[Image #1].png" now',
+    editing: [file(4, '@"shots/[Image #1].png"', "[Image #1].png", "shots/[Image #1].png")],
   },
   { name: "empty text", source: "", editing: [] },
 ];

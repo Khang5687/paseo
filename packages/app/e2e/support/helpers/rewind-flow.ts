@@ -87,7 +87,10 @@ async function openAgent(
 export async function rewindConversationAt(message: Locator, hoverTarget: Locator): Promise<void> {
   await hoverTarget.hover();
   await message.getByRole("button", { name: "Rewind to this message", exact: true }).click();
-  await message.page().getByRole("menuitem", { name: "Rewind conversation", exact: true }).click();
+  await message
+    .page()
+    .getByRole("menuitem", { name: "Remove the messages from here on", exact: true })
+    .click();
 }
 
 function visibleChatMessages(page: Page) {

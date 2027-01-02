@@ -15,6 +15,7 @@ export type {
 
 interface NativePaseoTerminalInputViewProps extends ViewProps {
   ref?: Ref<PaseoTerminalInputViewHandle>;
+  secure?: boolean;
   onTerminalInput?: (event: { nativeEvent: { data: string } }) => void;
   onTerminalKey?: (event: { nativeEvent: PaseoTerminalInputKeyEvent }) => void;
   onFocusChange?: (event: { nativeEvent: { focused: boolean } }) => void;

@@ -74,6 +74,7 @@ import {
   validateAgentConfigurationAgainstProvider,
 } from "./agent-configuration-validator.js";
 import { PluginAgentClientRegistry, type HostedProviderRegistration } from "./plugin-provider.js";
+import { partitionDisabledModels } from "./provider-disabled-models.js";
 import { convertLegacyClaudeUltracode, resolveAdapter } from "./option-controls.js";
 import {
   removeSavedInstance,
@@ -82,6 +83,7 @@ import {
 } from "./provider-instances/index.js";
 import { FirstStatusHold } from "./first-status-hold.js";
 import { LatestReading } from "./latest-reading.js";
+import { visibleCatalog } from "./visible-catalog.js";
 import { ProviderInstallations } from "./provider-installation/provider-installations.js";
 import {
   ProviderRefreshSchedule,
@@ -96,6 +98,11 @@ interface TargetUsageScopeCacheEntry {
 }
 
 const DEFAULT_REFRESH_TIMEOUT_MS = 120_000;
+/**
+ * One background pass in this many asks every workspace, changed home catalogue or not. With a pass
+ * every 30 minutes that is every 2 hours.
+ */
+const PASSES_PER_WORKSPACE_REFRESH = 4;
 const MAX_REFRESH_TIMEOUT_MS = 2_147_483_647;
 const DEFAULT_DIAGNOSTIC_TIMEOUT_MS = 120_000;
 const USAGE_PROVIDER_ACTIVITY_TIMEOUT_MS = 5_000;
@@ -218,6 +225,11 @@ interface ProviderSnapshotReadOptions {
   providers?: AgentProvider[];
   wait?: boolean;
   /**
+   * A waiting read takes a ready catalogue as it is while a background refresh checks it. Pass
+   * false to wait for that too, before turning anything away for not being listed.
+   */
+  acceptKept?: boolean;
+  /**
    * `registration` leaves out the configured order and duplicate placement. For a caller that
    * takes the first provider that fits, so arranging the list never moves its choice.
    */
@@ -238,6 +250,7 @@ interface ProviderSnapshotProviderOptions {
   cwd?: string | null;
   provider: AgentProvider;
   wait?: boolean;
+  acceptKept?: boolean;
 }
 
 export interface ResolveProviderCreateConfigOptions {
@@ -265,13 +278,15 @@ export interface ProviderDiagnosticResult {
   diagnostic: string;
 }
 
+export interface AgentManagerProviderDefinition extends Pick<
+  ProviderDefinition,
+  "enabled" | "derivedFromProviderId" | "nativeSessionStoreKey" | "mcpServers"
+> {
+  disabledModels?: readonly string[];
+}
+
 export interface AgentManagerProviderState {
-  providerDefinitions: Partial<
-    Record<
-      AgentProvider,
-      Pick<ProviderDefinition, "enabled" | "derivedFromProviderId" | "nativeSessionStoreKey">
-    >
-  >;
+  providerDefinitions: Partial<Record<AgentProvider, AgentManagerProviderDefinition>>;
   clients: Partial<Record<AgentProvider, AgentClient>>;
   retiredProviders?: readonly AgentProvider[];
 }
@@ -290,6 +305,8 @@ interface ProviderLoadOptions {
   catalogScope: ProviderCatalogScope;
   refresh?: RefreshReason;
   retryError?: boolean;
+  /** Settle without waiting for a background refresh of a ready catalogue. */
+  acceptKept?: boolean;
 }
 interface CatalogBinding {
   key?: string;
@@ -297,7 +314,8 @@ interface CatalogBinding {
   /** Refresh intent survives reads that supersede an unfinished key lookup. */
   refresh?: RefreshReason;
   retryError?: boolean;
-  promise: Promise<void>;
+  /** Settles once the target is bound and any load it needs has started, not when that ends. */
+  bound: Promise<void>;
 }
 
 interface ProviderCatalog {
@@ -306,6 +324,15 @@ interface ProviderCatalog {
   binaryFingerprint?: string;
   stale?: RefreshReason;
   load?: Promise<void>;
+  /** The load checks a good catalogue again; what is kept can be used meanwhile. */
+  loadBehind?: boolean;
+  /** What became of the last probe's result; unset while a probe runs and when none settled. */
+  outcome?: PublishOutcome;
+}
+
+interface DisabledModelsRecord {
+  disabledModelIds: readonly string[];
+  record: ProviderSnapshotRecord;
 }
 
 /** What a probe learned about its result, beyond the snapshot entry. */
@@ -357,6 +384,10 @@ interface ProviderSnapshotTarget {
 export class ProviderSnapshotManager {
   private readonly catalogs = new Map<string, Map<AgentProvider, ProviderCatalog>>();
   private readonly targets = new Map<string, Target>();
+  private readonly disabledModelsRecords = new WeakMap<
+    ProviderSnapshotRecord,
+    DisabledModelsRecord
+  >();
   private readonly statWorkspaceDirectory: (cwd: string) => Promise<unknown>;
   /** One directory check per cwd at a time, so a stalled mount can't pile up blocked stats. */
   private readonly directoryChecks = new Map<string, Promise<boolean>>();
@@ -405,6 +436,11 @@ export class ProviderSnapshotManager {
   private pluginProvidersSettled = false;
   private readonly catalogCache: ProviderCatalogCache | null;
   private readonly refreshSchedule: ProviderRefreshSchedule | null;
+  /** Home as it was when a background pass last asked every workspace, and the passes since. */
+  private readonly workspacePasses = new Map<
+    AgentProvider,
+    { home: string | undefined; waited: number }
+  >();
 
   constructor(options: ProviderSnapshotManagerOptions) {
     this.logger = options.logger;
@@ -575,16 +611,93 @@ export class ProviderSnapshotManager {
         if (!catalog || (reason === "background" && catalog.load)) continue;
         catalogs.set(provider, {
           result: catalog.result,
+          outcome: catalog.outcome,
           stale: strongerRefresh(catalog.stale, reason),
         });
       }
     }
+    const waiting = new Set(
+      reason === "background"
+        ? providers.filter((provider) => this.workspacesCanWait(provider))
+        : [],
+    );
     // Refresh each known workspace target: provider keys hit the freshly populated global
-    // catalogue above, while target-scoped providers discover again in their own context.
+    // catalogue above, while target-scoped providers discover again in their own context, now or,
+    // for the ones that can wait, when the target is next read.
     const cwds = await this.pruneMissingWorkspaceTargets();
     await Promise.all(
-      cwds.map((cwd) => this.warmUp(createWorkspaceSnapshotTarget(cwd), providers)),
+      cwds.map((cwd) =>
+        this.warmUp(
+          createWorkspaceSnapshotTarget(cwd),
+          providers.filter(
+            (provider) => !(waiting.has(provider) && this.hasOwnConfirmedCatalog(cwd, provider)),
+          ),
+        ),
+      ),
     );
+  }
+
+  /**
+   * Whether this background pass can leave a provider's workspace catalogues stale. Every workspace
+   * asked costs a process start. What changes for all of them (a login, a model, a plugin, an
+   * update) changes the home catalogue too, and then none waits; nor when home gave no answer. A
+   * change in one workspace's own settings is found when the workspace is next read, since its
+   * catalogue stays marked stale. A screen that stays open never reads again, so every few passes
+   * ask all of them.
+   */
+  private workspacesCanWait(provider: AgentProvider): boolean {
+    const home = this.confirmedHomeCatalog(provider);
+    const last = this.workspacePasses.get(provider);
+    if (
+      home !== undefined &&
+      last?.home === home &&
+      last.waited < PASSES_PER_WORKSPACE_REFRESH - 1
+    ) {
+      last.waited++;
+      return true;
+    }
+    this.workspacePasses.set(provider, { home, waited: 0 });
+    return false;
+  }
+
+  /** What the home catalogue offers, or undefined when its last probe did not confirm it. */
+  private confirmedHomeCatalog(provider: AgentProvider): string | undefined {
+    const key = this.targets.get(GLOBAL_PROVIDER_SNAPSHOT_KEY)?.bindings.get(provider)?.key;
+    const home = key === undefined ? undefined : this.catalogs.get(key)?.get(provider);
+    if (!home || !isConfirmed(home)) return undefined;
+    return visibleCatalog(home.result.entry);
+  }
+
+  /**
+   * A good catalogue no other target shares, so leaving it alone concerns this workspace only. With
+   * a fingerprint the next read would have to wait for the refresh, so that one is not left.
+   */
+  private hasOwnConfirmedCatalog(cwd: string, provider: AgentProvider): boolean {
+    const key = targetCatalogKey(cwd);
+    if (this.targets.get(cwd)?.bindings.get(provider)?.key !== key) return false;
+    if (this.providerClients[provider]?.getCatalogBinaryFingerprint) return false;
+    const catalog = this.catalogs.get(key)?.get(provider);
+    return catalog !== undefined && isConfirmed(catalog);
+  }
+
+  /**
+   * A provider's models in a workspace whose catalogue is already kept, disabled ones included.
+   * Joins a first load. Undefined for any other directory: asking here would add it to the ones
+   * the background refresh keeps.
+   */
+  async readKeptModels(
+    provider: AgentProvider,
+    cwd: string,
+  ): Promise<AgentModelDefinition[] | undefined> {
+    const snapshotCwd = resolveSnapshotCwd(cwd);
+    if (!this.targets.get(snapshotCwd)?.bindings.has(provider)) return undefined;
+    const [entry] = await this.readProviders({
+      cwd: snapshotCwd,
+      providers: [provider],
+      wait: true,
+    });
+    if (entry?.status !== "ready") return undefined;
+    return [...(entry.models ?? []), ...(entry.disabledModels ?? [])];
   }
 
   /**
@@ -782,6 +895,7 @@ export class ProviderSnapshotManager {
   private createAgentManagerState(
     { definitions, order }: Pick<RegistryGeneration, "definitions" | "order">,
     providerClients: Record<AgentProvider, AgentClient>,
+    overrides = this.providerOverrides,
   ): AgentManagerProviderState {
     const providerDefinitions: AgentManagerProviderState["providerDefinitions"] = {};
     const clients: AgentManagerProviderState["clients"] = {};
@@ -791,6 +905,8 @@ export class ProviderSnapshotManager {
         enabled: definition.enabled,
         derivedFromProviderId: definition.derivedFromProviderId,
         nativeSessionStoreKey: definition.nativeSessionStoreKey,
+        disabledModels: overrides?.[provider]?.disabledModels,
+        mcpServers: definition.mcpServers,
       };
       if (definition.enabled) {
         clients[provider] = this.ensureClient(provider, definition, providerClients);
@@ -1068,6 +1184,7 @@ export class ProviderSnapshotManager {
         const providers = this.resolveRefreshProviders(input.providers);
         await this.warmUp(target, providers, {
           retryError: retryError && target.catalogScope.scope === "workspace",
+          acceptKept: input.acceptKept ?? true,
         });
       } finally {
         waited.readers--;
@@ -1098,10 +1215,12 @@ export class ProviderSnapshotManager {
       ];
     }
 
+    // It can turn an agent away, which a catalogue known to be old must not do.
     const provider = await this.getProvider({
       provider: input.provider,
       cwd: input.cwd,
       wait: true,
+      acceptKept: false,
     });
     if (!provider.enabled) {
       return [{ path: ["provider"], message: `Provider '${input.provider}' is disabled` }];
@@ -1236,21 +1355,26 @@ export class ProviderSnapshotManager {
   async resolveCreateConfig(
     input: ResolveProviderCreateConfigOptions,
   ): Promise<ResolvedProviderCreateConfig> {
-    const entry = await this.getReadyProvider({
-      cwd: input.cwd,
-      provider: input.provider,
-      wait: true,
-    });
-    const definition = this.requireProvider(input.provider);
-    const parent = input.parent ? this.resolveParent(input.parent) : null;
-    return definition.resolveCreateConfig({
-      provider: input.provider,
-      requestedMode: input.requestedMode,
-      providerOptions: input.providerOptions,
-      parent,
-      unattended: input.unattended || parent?.isUnattended === true,
-      availableModes: entry.modes ?? [],
-    });
+    const read = { cwd: input.cwd, provider: input.provider, wait: true };
+    const resolveWith = async (entry: ProviderSnapshotEntry) => {
+      const definition = this.requireProvider(input.provider);
+      const parent = input.parent ? this.resolveParent(input.parent) : null;
+      return definition.resolveCreateConfig({
+        provider: input.provider,
+        requestedMode: input.requestedMode,
+        providerOptions: input.providerOptions,
+        parent,
+        unattended: input.unattended || parent?.isUnattended === true,
+        availableModes: entry.modes ?? [],
+      });
+    };
+    const kept = await this.getReadyProvider(read);
+    try {
+      return await resolveWith(kept);
+    } catch {
+      // The kept catalogue may miss a mode added since. Once checked, the refusal stands.
+      return resolveWith(await this.getReadyProvider({ ...read, acceptKept: false }));
+    }
   }
 
   async getProviderDiagnostic(provider: AgentProvider): Promise<ProviderDiagnosticResult> {
@@ -1326,7 +1450,7 @@ export class ProviderSnapshotManager {
     }
     Object.assign(clients, this.extraClients);
     const generation = this.createGeneration(definitions, providerOverrides);
-    const agentManagerState = this.createAgentManagerState(generation, clients);
+    const agentManagerState = this.createAgentManagerState(generation, clients, providerOverrides);
     // A port the new generation keeps serving is not retired, even if its ID was named.
     const deleted = [...retired].flatMap((provider) => {
       const port = this.generation.definitions[provider]?.instancePort;
@@ -1734,7 +1858,7 @@ export class ProviderSnapshotManager {
   private async warmUp(
     target: ProviderSnapshotTarget,
     providers?: AgentProvider[],
-    options: { retryError?: boolean } = {},
+    options: { retryError?: boolean; acceptKept?: boolean } = {},
   ): Promise<void> {
     const providersToRefresh = providers ?? this.getProviderIds();
 
@@ -1742,7 +1866,7 @@ export class ProviderSnapshotManager {
       snapshotCwd: target.snapshotCwd,
       catalogScope: target.catalogScope,
       providers: providersToRefresh,
-      retryError: options.retryError,
+      ...options,
     });
     // Whoever awaited this load can rely on subscribers knowing what it settled.
     const loaded = this.targets.get(target.snapshotCwd);
@@ -1786,7 +1910,7 @@ export class ProviderSnapshotManager {
       failure: previous?.failure,
       refresh: strongerRefresh(options.refresh, previous?.refresh),
       retryError: options.retryError || previous?.retryError,
-      promise: Promise.resolve(),
+      bound: Promise.resolve(),
     };
     bindings.set(options.provider, binding);
     // Beside the catalogue, not ahead of it: a slow hook never holds up discovery.
@@ -1798,10 +1922,17 @@ export class ProviderSnapshotManager {
       { ...options, refresh: binding.refresh, retryError: binding.retryError },
       binding,
     );
-    binding.promise = Promise.all([signIn, resolved]).then(() => undefined);
-    return binding.promise;
+    binding.bound = resolved;
+    // Each caller waits by its own rule, also when a later one took over the binding.
+    const loaded = resolved.then(() => {
+      const key = this.targets.get(options.snapshotCwd)?.bindings.get(options.provider)?.key;
+      const catalog = key === undefined ? undefined : this.catalogs.get(key)?.get(options.provider);
+      return options.acceptKept && catalog?.loadBehind ? undefined : catalog?.load;
+    });
+    return Promise.all([signIn, loaded]).then(() => undefined);
   }
 
+  /** Binds the target to its catalogue and starts the load it needs, without waiting for that. */
   private async resolveCatalog(
     options: ProviderLoadOptions & { provider: AgentProvider },
     binding: CatalogBinding,
@@ -1822,7 +1953,7 @@ export class ProviderSnapshotManager {
     try {
       key = await this.resolveCatalogKey(client, catalogOptions, snapshotCwd);
     } catch (error) {
-      if (currentBinding() !== binding) return currentBinding()?.promise;
+      if (currentBinding() !== binding) return currentBinding()?.bound;
       binding.refresh = undefined;
       binding.retryError = undefined;
       binding.key = undefined;
@@ -1835,27 +1966,28 @@ export class ProviderSnapshotManager {
       return;
     }
     // Only the latest key resolution for this target may bind it to a catalogue.
-    if (currentBinding() !== binding) return currentBinding()?.promise;
+    if (currentBinding() !== binding) return currentBinding()?.bound;
     binding.refresh = undefined;
     binding.retryError = undefined;
     binding.key = key;
     binding.failure = undefined;
     const catalog = this.getOrCreateCatalog(key, provider);
     this.publishTargets([snapshotCwd]);
-    if (refresh !== "manual" && catalog.load) return catalog.load;
+    if (refresh !== "manual" && catalog.load) return;
     const retryError = options.retryError && catalog.result?.entry.status === "error";
     let effectiveRefresh = strongerRefresh(refresh, catalog.stale);
     if (!refresh && catalog.result && !catalog.stale && !retryError) {
       if (!client.getCatalogBinaryFingerprint) return;
       const outdated = await this.isOutdated(catalog, client, catalogOptions);
       // Another read may have superseded this one or started the refresh meanwhile.
-      if (currentBinding() !== binding) return currentBinding()?.promise;
-      if (catalog.load) return catalog.load;
-      if (!outdated) return;
+      if (currentBinding() !== binding) return currentBinding()?.bound;
+      if (catalog.load || !outdated) return;
       effectiveRefresh = "background";
     }
     const background = effectiveRefresh === "background";
+    catalog.loadBehind = canLoadBehind(effectiveRefresh, catalog, client);
     catalog.stale = undefined;
+    catalog.outcome = undefined;
 
     const current = catalog;
     const isCurrent = (): boolean =>
@@ -1890,6 +2022,7 @@ export class ProviderSnapshotManager {
                 next: result,
                 incomplete,
               });
+              current.outcome = outcome;
               // The provider adopts every accepted result, before observers hear of it.
               if (outcome !== "discarded") onPublished?.();
               if (outcome !== "published") {
@@ -1934,7 +2067,8 @@ export class ProviderSnapshotManager {
         if (current.load === load) current.load = undefined;
       });
     current.load = load;
-    return load;
+    // A reader that does not wait leaves nobody to hear of a refresh dropped from the queue.
+    void load.catch(() => undefined);
   }
 
   private async resolveCatalogKey(
@@ -2225,7 +2359,9 @@ export class ProviderSnapshotManager {
           ? this.catalogs.get(binding.key)?.get(provider)?.result
           : undefined;
         return this.publishedRecord(
-          binding?.failure ?? result ?? this.generation.providerStates.get(provider)!.initial,
+          this.withDisabledModels(
+            binding?.failure ?? result ?? this.generation.providerStates.get(provider)!.initial,
+          ),
         );
       });
       if (!invalidatedProviders?.length && sameSnapshotRecords(target.snapshot.records, records))
@@ -2273,6 +2409,18 @@ export class ProviderSnapshotManager {
         }
       }
     }
+  }
+
+  /** Catalogues stay unfiltered so toggling a model republishes without a provider refetch. */
+  private withDisabledModels(record: ProviderSnapshotRecord): ProviderSnapshotRecord {
+    const disabledModelIds = this.providerOverrides?.[record.entry.provider]?.disabledModels;
+    if (!disabledModelIds || disabledModelIds.length === 0 || !record.entry.models) return record;
+    const cached = this.disabledModelsRecords.get(record);
+    if (cached?.disabledModelIds === disabledModelIds) return cached.record;
+    const entry = partitionDisabledModels(record.entry, disabledModelIds);
+    const partitioned = entry === record.entry ? record : identifyEntry(entry);
+    this.disabledModelsRecords.set(record, { disabledModelIds, record: partitioned });
+    return partitioned;
   }
 
   private getOrCreateTarget(cwd: string): Target {
@@ -2409,6 +2557,32 @@ function decidePublication(input: {
  */
 function isFingerprintOutdated(recorded: string | undefined, current: string | undefined): boolean {
   return current !== undefined && current !== recorded;
+}
+
+/**
+ * Whether what is kept can be used while this load runs. Not where files read again on every use
+ * say that it is wrong.
+ */
+function canLoadBehind(
+  refresh: RefreshReason | undefined,
+  catalog: ProviderCatalog,
+  client: AgentClient,
+): boolean {
+  return (
+    refresh === "background" &&
+    catalog.result?.entry.status === "ready" &&
+    !client.getCatalogBinaryFingerprint
+  );
+}
+
+/** The last probe answered, and its answer is the ready catalogue kept here. */
+function isConfirmed(
+  catalog: ProviderCatalog,
+): catalog is ProviderCatalog & { result: ProviderSnapshotRecord } {
+  return (
+    catalog.result?.entry.status === "ready" &&
+    (catalog.outcome === "published" || catalog.outcome === "unchanged")
+  );
 }
 
 /** A provider that cannot read its fingerprint keeps the catalogue until the next refresh. */

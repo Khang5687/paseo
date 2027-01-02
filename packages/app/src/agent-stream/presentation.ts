@@ -11,6 +11,8 @@ import {
 } from "@/tool-calls/detail-level/projection";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import { legacyAgentNotificationToolCall } from "@getpaseo/protocol/paseo-tool-presentation/index";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   finalizeActiveThoughts,
   getIncomingAgentMessage,
@@ -30,7 +32,10 @@ interface PresentationInput {
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
   expandedTurnHostIds: ReadonlySet<string>;
-  /** Call IDs from turns that ended with a tool call or group open and stay as they ran. */
+  /**
+   * Segment keys and call IDs of turns that are over but stay as they ran; see
+   * turn-collapse/disclosure.ts.
+   */
   unfoldedCallIds?: ReadonlySet<string>;
   isTurnActive: boolean;
   activeTurnId?: string | null;
@@ -110,13 +115,9 @@ export function createStreamPresentation() {
     const cached = userMessageCache.get(item);
     if (cached) return cached;
 
-    // Recognize the complete voice envelope, including older messages without the
-    // instruction suffix. Leave quoted examples and unrelated XML untouched.
-    const spokenInput =
-      /^\s*<spoken-input>([\s\S]*?)<\/spoken-input>(?:\s*<instruction>This message was spoken by the user\.[\s\S]*?<\/instruction>)?\s*$/.exec(
-        item.text,
-      );
-    const projected = spokenInput ? { ...item, text: spokenInput[1].trim() } : item;
+    // Show only the words of a spoken message (Voice mode or the message box mic) or a script's.
+    const words = unwrapSpokenInput(item.text) ?? unwrapScriptMessage(item.text);
+    const projected = words === null ? item : { ...item, text: words };
     userMessageCache.set(item, projected);
     return projected;
   }
@@ -163,6 +164,7 @@ export function createStreamPresentation() {
             timestamp: item.timestamp,
             text: message.text,
             sender: message.sender,
+            ...(message.ownerRelay ? { ownerRelay: message.ownerRelay } : {}),
           },
         ];
       }

@@ -11,6 +11,7 @@ import {
   useHoverCardOpen,
 } from "@/components/ui/hover-card";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { MESSAGE_ACTION_SLOP, useTouchSlop } from "@/components/ui/touch-slop";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
@@ -45,6 +46,7 @@ function TurnMetricsSheetButton({ metrics }: { metrics: AgentMetric[] }) {
   const [open, setOpen] = useState(false);
   const openSheet = useCallback(() => setOpen(true), []);
   const closeSheet = useCallback(() => setOpen(false), []);
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
   return (
     <>
       <PressHighlight
@@ -52,9 +54,15 @@ function TurnMetricsSheetButton({ metrics }: { metrics: AgentMetric[] }) {
         accessibilityRole="button"
         accessibilityLabel={t("message.actions.turnStats")}
         onPress={openSheet}
+        hitSlop={touchSlop.hitSlop}
         testID="turn-metrics-trigger"
       >
-        {({ hovered }) => <TurnMetricsIcon active={open || Boolean(hovered)} />}
+        {({ hovered }) => (
+          <>
+            <TurnMetricsIcon active={open || Boolean(hovered)} />
+            {touchSlop.area}
+          </>
+        )}
       </PressHighlight>
       <DetailsSheet open={open} onClose={closeSheet} title={t("message.actions.turnStats")}>
         <MetricsList metrics={metrics} />
@@ -66,6 +74,7 @@ function TurnMetricsSheetButton({ metrics }: { metrics: AgentMetric[] }) {
 function TurnMetricsTooltipButton({ metrics }: { metrics: AgentMetric[] }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
   return (
     <Tooltip open={open} onOpenChange={setOpen} delayDuration={0} enabledOnDesktop enabledOnMobile>
       <TooltipTrigger asChild triggerRefProp="ref">
@@ -73,9 +82,15 @@ function TurnMetricsTooltipButton({ metrics }: { metrics: AgentMetric[] }) {
           style={styles.trigger}
           accessibilityRole="button"
           accessibilityLabel={t("message.actions.turnStats")}
+          hitSlop={touchSlop.hitSlop}
           testID="turn-metrics-trigger"
         >
-          {({ hovered }) => <TurnMetricsIcon active={open || Boolean(hovered)} />}
+          {({ hovered }) => (
+            <>
+              <TurnMetricsIcon active={open || Boolean(hovered)} />
+              {touchSlop.area}
+            </>
+          )}
         </PressHighlight>
       </TooltipTrigger>
       <TooltipContent side="top" align="start" offset={8} style={styles.popover}>

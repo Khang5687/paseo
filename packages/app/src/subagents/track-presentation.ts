@@ -31,6 +31,14 @@ export function deriveSubagentStatusBucket(
   return deriveAgentStateBucket({ status, ...waiting });
 }
 
+/**
+ * A name such as "↳ Release: check the notes" starts with the chat that started the subagent. In
+ * that chat's own list every row would start the same, and a phone would show nothing else.
+ */
+export function withoutParentName(label: string): string {
+  return label.replace(/^↳\s*[^:]+:\s+(?=\S)/, "").replace(/^↳\s*(?=\S)/, "");
+}
+
 export interface SubagentRowPresentationData {
   key: string;
   kind: "agent";
@@ -110,6 +118,27 @@ export function buildSubagentPillPresentation(
     // Marks separate the segments on screen; a screen reader needs the pause spelled out.
     accessibilityLabel: labels.join(", "),
   };
+}
+
+/**
+ * What a row says about the subagents its own subagent has: "3 subagents, 2 working". It counts
+ * with the pill's rule, so the row and the pill one tap deeper cannot disagree. The states follow
+ * the total, because a waiting or failed child behind a bare "3 subagents" would read as done.
+ */
+export function buildChildCountLabel(t: TFunction, rows: readonly SubagentRow[]): string | null {
+  const total = rows.length;
+  if (total === 0) return null;
+  const counts = summarizeSubagentStatus(rows);
+  const [first] = counts;
+  if (first?.count === total) {
+    if (first.bucket === "running") return t("subagents.childCountWorking", { count: total });
+    if (first.bucket === "waiting") return t("subagents.childCountWaiting", { count: total });
+    if (first.bucket === "failed") return t("subagents.childCountFailed", { count: total });
+  }
+  return [
+    t("subagents.childCount", { count: total }),
+    ...counts.map(({ bucket, count }) => statusLabel(t, bucket, count)),
+  ].join(", ");
 }
 
 /** Wording comes from the sidebar's status groups — one name per state across the whole app. */

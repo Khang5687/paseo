@@ -222,6 +222,7 @@ export class SimulatedApp {
         prepareAgent: (agentId) => directory.prepareAgentRoute(agentId),
       }),
       replaceDemandedAgentIds: (agentIds) => directory.setAgentRouteDemand(agentIds),
+      liveScope: this.launch.device === "phone" ? "visible" : "opened",
       applyTurnLiveness: (agentId, transitions) =>
         directory.applyAgentTurnLiveness(agentId, transitions),
       ports: {

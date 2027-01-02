@@ -1,17 +1,19 @@
 import { PluginClientStateProvider } from "@getpaseo/plugin/client/host";
 import { createPluginClientStateSource } from "@/plugins/client-state/source";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
-import { usePanelTab } from "@/panels/panel-instance-attributes";
+import { usePanelTab, type SavePendingChanges } from "@/panels/panel-instance-attributes";
 import { useHosts } from "@/runtime/host-runtime";
 import { usePluginHostNavigation } from "@/plugins/host-navigation";
 import { resolvePluginPlatform } from "@/plugins/platform";
 import { toPluginTheme } from "@/plugins/theme";
 import type { Theme } from "@/styles/theme";
+import type { FileMedia } from "./file/handle";
+import type { MediaMoment } from "./media-player/types";
 import type { BuiltinFilePanelProps, FilePanel } from "./panels";
 import type { RenderingFilePanel, SourceFilePanel } from "./catalog";
 import { BuiltinFilePanelView } from "./builtin";
@@ -19,6 +21,8 @@ import { PluginFilePanelHost } from "./plugin-host";
 
 type Props = Pick<PluginFilePanelProps, "file" | "params" | "revision"> & {
   panel: FilePanel;
+  media: FileMedia;
+  mediaMoment: MediaMoment;
   suspendPendingSave?: () => () => void;
 };
 
@@ -26,16 +30,23 @@ function BuiltinFilePanelHost({
   panel,
   suspendPendingSave,
   ...props
-}: Omit<BuiltinFilePanelProps, "tab"> & {
+}: Omit<BuiltinFilePanelProps, "tab" | "onSaveReady"> & {
   panel: RenderingFilePanel | SourceFilePanel;
   suspendPendingSave?: () => () => void;
 }) {
-  const tab = usePanelTab({ suspendPendingSave });
-  return <BuiltinFilePanelView {...props} tab={tab} panel={panel} />;
+  const [savePendingChanges, setSavePendingChanges] = useState<SavePendingChanges>();
+  const handleSaveReady = useCallback(
+    (save: SavePendingChanges | undefined) => setSavePendingChanges(() => save),
+    [],
+  );
+  const tab = usePanelTab({ suspendPendingSave, savePendingChanges });
+  return <BuiltinFilePanelView {...props} tab={tab} onSaveReady={handleSaveReady} panel={panel} />;
 }
 
 function FilePanelHost({
   panel,
+  media,
+  mediaMoment,
   suspendPendingSave,
   theme,
   ...input
@@ -49,7 +60,7 @@ function FilePanelHost({
   const layout = useMemo(() => ({ compact, platform: resolvePluginPlatform() }), [compact]);
   const stateSource = useMemo(() => createPluginClientStateSource(serverId), [serverId]);
   const navigation = usePluginHostNavigation(serverId);
-  const props: Omit<BuiltinFilePanelProps, "tab"> = {
+  const props: Omit<BuiltinFilePanelProps, "tab" | "onSaveReady" | "media" | "mediaMoment"> = {
     ...input,
     workspaceId,
     theme,
@@ -60,7 +71,13 @@ function FilePanelHost({
   if (panel.builtin)
     return (
       <PluginClientStateProvider source={stateSource}>
-        <BuiltinFilePanelHost {...props} panel={panel} suspendPendingSave={suspendPendingSave} />
+        <BuiltinFilePanelHost
+          {...props}
+          panel={panel}
+          media={media}
+          mediaMoment={mediaMoment}
+          suspendPendingSave={suspendPendingSave}
+        />
       </PluginClientStateProvider>
     );
   return <PluginFilePanelHost {...props} panel={panel} suspendPendingSave={suspendPendingSave} />;

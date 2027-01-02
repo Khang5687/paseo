@@ -1,0 +1,6 @@
+{
+  "pr": 620,
+  "title": "test(app): the rewind test no longer fails when another test attached the same file name",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/rewind.spec.ts"]
+}

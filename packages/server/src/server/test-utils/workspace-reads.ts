@@ -38,11 +38,19 @@ async function queryListed<T>(
  * replacing `listAll` changes what every read sees. Spread it into the fake.
  */
 export const workspaceReadsFromListAll = {
+  /** Asks the fake's own `get`, which tests replace too. */
+  async getMany(this: Pick<WorkspaceRegistry, "get">, workspaceIds: readonly string[]) {
+    const records = await Promise.all(workspaceIds.map((id) => this.get(id)));
+    return new Map(records.flatMap((record) => (record ? [[record.workspaceId, record]] : [])));
+  },
   async countAll(this: ListingRegistry) {
     return (await this.listAll()).length;
   },
   async listArchived(this: ListingRegistry, query: ArchivedWorkspaceQuery) {
     return queryListed(this, (table) => table.readArchived(query));
+  },
+  async listProjectIds(this: ListingRegistry, workspaceIds: readonly string[]) {
+    return queryListed(this, (table) => table.readProjectIds(workspaceIds));
   },
   async listUntrusted(this: ListingRegistry) {
     return queryListed(this, (table) => table.readUntrusted());

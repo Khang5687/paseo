@@ -48,7 +48,7 @@ Alternative: run `adb reverse tcp:8081 tcp:8081` and `adb reverse tcp:$PASEO_SER
 
 - **Scroll view (`modules/paseo-scroll`):** See [chat-timeline.md](chat-timeline.md) for the timeline corrections. Register the module before React Native core through its Expo config plugin because prebuilt `react-android` ignores Java patches inside `node_modules`.
 - **View preallocation (`src/view-preallocation`):** Prevents [react-native#60018](https://github.com/facebook/react-native/issues/60018) by keeping plain `View`s out of the queue. Three things bypass it: view transitions (flag off), `useTraitHiddenOnAndroid`/`enableViewCulling` (both off), and toggling `display: "contents"` on a non-plain component. On React Native upgrades, break on `PreAllocateViewMountItem.execute` and verify `fabricComponentName` is never `RCTView`. Delete once upgraded past [react-native#60019](https://github.com/facebook/react-native/pull/60019).
-- **React version lockstep:** Keep `react` and `react-dom` pinned to the exact React version embedded by `react-native-renderer` in the installed `react-native` release. A newer patch can build cleanly and crash on Android startup with `Incompatible React versions`.
+- **React version lockstep:** Keep `react` and `react-dom` pinned to the exact React version embedded by `react-native-renderer` in the installed `react-native` release. A newer patch can build cleanly and crash on Android startup with `Incompatible React versions`. We patch React's context walk: after a version change run `node scripts/compare-react-dom.mjs`.
 
 ## F-Droid source-only builds
 
@@ -76,3 +76,45 @@ F-Droid reads `fastlane/metadata/android/<locale>/` at the repo root (`en` becom
 `npm run fdroid:changelogs` (wired into the npm `version` lifecycle) writes four ABI-coded entries per stable release and aborts if `CHANGELOG.md` lacks the version heading. It must run before tagging because fdroidserver reads metadata from the tag commit. Beta releases are a no-op.
 
 See [release.md](release.md) for EAS store submissions and [release.md#nightly](release.md#nightly) for Android Nightly.
+
+## In the fork
+
+### The fork's own APK
+
+The fork's own APK ("Paseo Debug" from fork `main`) comes from `node scripts/fork-android-apk.mjs`, which
+skips Gradle when only JavaScript changed. See
+[JavaScript-only builds](fork-updates.md#javascript-only-builds).
+
+### Terminal input and start links
+
+While a program reads with echo off, the terminal input asks for a password keyboard (`TYPE_TEXT_VARIATION_PASSWORD`, see [Hidden input](terminal.md#hidden-input)); the `:paseo-terminal:connectedDebugAndroidTest` tests check it turns on and off.
+
+`plugins/with-android-start-link.js` keeps `getInitialURL` true after Android shut the app. Android
+starts the activity again with the intent it was first opened with, so without the plugin the icon
+opens an old link again, and a link tapped now is lost.
+
+### Finding a launch freeze
+
+A JS thread that hangs at launch looks like a network fault: the app shows "Connecting", ignores
+taps, and the daemon logs `relay_data_connected` followed 15 s later by
+`relay_e2ee_handshake_timeout_terminating`, because the app never sends its hello. Check the app
+before the relay.
+
+1. Reproduce on an x86_64 emulator with an x86_64 build. An arm64 APK does not start there
+   (`couldn't find DSO to load: libreactnative.so`). From `packages/app/android`:
+   `APP_VARIANT=development ./gradlew assembleRelease -PreactNativeArchitectures=x86_64`.
+2. Freezes often need the phone's saved state: several hosts, two or more projects (the sidebar
+   chip row shows), one host offline. Set that up through the app, then snapshot the data on a
+   `google_apis` image: `adb root`, then
+   `adb shell "cd /data/data && tar czf /data/local/tmp/app.tgz sh.paseo.debug"`. Restoring that
+   file (`chown` to the app user, `restorecon -R`) replays the launch in seconds, and deleting rows
+   from `databases/RKStorage` or `files/SQLite/paseo-replica-row-store.db` bisects the trigger.
+3. `adb logcat -d | grep -E "lowmemorykiller|Abort message"` tells a memory runaway from a plain
+   hang. A tombstone stack in `mqt_v_js` names the native call but not the JS caller.
+4. For the JS caller, start Hermes' sampling profiler from `MainApplication.onCreate` in a
+   throwaway build: on a background thread, call
+   `HermesSamplingProfiler.enable()` and then `dumpSampledTraceToFile("$filesDir/trace-N.cpuprofile")`
+   every few seconds. The newest file's samples hold function names. Do not commit it.
+
+The chip row freeze found this way is under Integration rules in
+[mobile-panels.md](mobile-panels.md#integration-rules).

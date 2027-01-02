@@ -143,7 +143,7 @@ async function launchSingletonExplorerPanel(page: Page, name: string): Promise<v
 
 async function closeExplorerFilesFromContextMenu(page: Page): Promise<void> {
   const explorer = explorerSidebar(page);
-  const files = explorer.getByRole("button", { name: "Browse workspace files", exact: true });
+  const files = explorer.getByRole("tab", { name: "Browse workspace files", exact: true });
   await files.hover();
   await expect(explorer.getByTestId("workspace-files-close")).toHaveCount(0);
   await explorer.getByTestId("workspace-tab-changes_tree").hover();
@@ -168,7 +168,7 @@ async function expectWorkspaceCloseOnHover(page: Page): Promise<void> {
 }
 
 async function closeOtherExplorerTabs(page: Page): Promise<void> {
-  const files = explorerSidebar(page).getByRole("button", {
+  const files = explorerSidebar(page).getByRole("tab", {
     name: "Browse workspace files",
     exact: true,
   });
@@ -280,17 +280,17 @@ async function runExplorerPanelPluginJourney(
     ).toBeVisible();
     await launchExplorerPanel(page, "Review summary");
     const tabs = explorerTabRow(page);
-    await expect(tabs.getByRole("button", { name: "Review", exact: true })).toBeVisible();
-    await expect(tabs.getByRole("button", { name: "Other review", exact: true })).toBeVisible();
-    await expect(tabs.getByRole("button", { name: "Review summary", exact: true })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "Review", exact: true })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "Other review", exact: true })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "Review summary", exact: true })).toBeVisible();
     await tabs
-      .getByRole("button", { name: "Review", exact: true })
+      .getByRole("tab", { name: "Review", exact: true })
       .click({ button: "right", position: { x: 12, y: 13 } });
     await page.getByRole("menuitem", { name: "Close", exact: true }).click();
-    await expect(tabs.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
-    await expect(tabs.getByRole("button", { name: "Other review", exact: true })).toBeVisible();
-    await expect(tabs.getByRole("button", { name: "Review summary", exact: true })).toBeVisible();
-    const files = tabs.getByRole("button", { name: "Browse workspace files", exact: true });
+    await expect(tabs.getByRole("tab", { name: "Review", exact: true })).toHaveCount(0);
+    await expect(tabs.getByRole("tab", { name: "Other review", exact: true })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "Review summary", exact: true })).toBeVisible();
+    const files = tabs.getByRole("tab", { name: "Browse workspace files", exact: true });
     await expect(files).toHaveCount(1);
     const menu = await openExplorerMenu(page);
     await expect(menu.getByRole("menuitem", { name: /^Files/ })).toHaveCount(0);
@@ -451,7 +451,7 @@ test.describe("Explorer sidebar", () => {
 
         await openFilesPanel(page);
         await expect(
-          explorer.getByRole("button", { name: "Browse workspace files", exact: true }),
+          explorer.getByRole("tab", { name: "Browse workspace files", exact: true }),
         ).toHaveAttribute("aria-selected", "true");
         await expect(explorer.getByTestId("file-explorer-tree-scroll")).toBeVisible();
 
@@ -490,7 +490,7 @@ test.describe("Explorer sidebar", () => {
         await closeExplorerFilesFromContextMenu(page);
         await launchSingletonExplorerPanel(page, "Files");
         await expect(
-          explorer.getByRole("button", { name: "Browse workspace files", exact: true }),
+          explorer.getByRole("tab", { name: "Browse workspace files", exact: true }),
         ).toBeVisible();
         await expect(explorer.getByTestId("file-explorer-tree-scroll")).toBeVisible();
       });
@@ -542,7 +542,7 @@ test.describe("Explorer sidebar", () => {
       await waitForWorkspaceTabsVisible(page);
       await ensureExplorerSidebar(page);
       await expect(
-        explorerSidebar(page).getByRole("button", { name: "Browse workspace files", exact: true }),
+        explorerSidebar(page).getByRole("tab", { name: "Browse workspace files", exact: true }),
       ).toBeVisible();
       await openExplorerAgentDraft(page);
       await resizeToLayout(page, "compact");
@@ -586,7 +586,7 @@ test.describe("Explorer sidebar", () => {
       await openFilesPanel(page);
       await reorderCompactExplorerTabs(page);
       await expect(
-        explorerSidebar(page).getByRole("button", { name: "Browse workspace files", exact: true }),
+        explorerSidebar(page).getByRole("tab", { name: "Browse workspace files", exact: true }),
       ).toHaveAttribute("aria-selected", "true");
     } finally {
       await workspace.cleanup();
@@ -1034,6 +1034,43 @@ test("switching workspaces changes the chat and the Explorer in the same frame",
 // sidebar had no close button because the window controls own that corner.
 // The explorer is now one surface per layout, so a persisted `desktop.fileExplorerOpen`
 // flag must not resurrect it.
+test("exposes each tab row as a tab list and selects a tab with Enter", async ({ page }) => {
+  const workspace = await seedWorkspace({ repoPrefix: "explorer-sidebar-tablist-" });
+
+  try {
+    await gotoWorkspace(page, workspace.workspaceId);
+    await waitForWorkspaceTabsVisible(page);
+    const mainTabs = page.getByTestId("workspace-pane-main").getByRole("tablist");
+    await expect(mainTabs).toHaveCount(1);
+    await expect(mainTabs.getByRole("tab", { selected: true })).toHaveCount(1);
+    // The close control sits beside its tab, never inside it, and stays a button.
+    await expect(mainTabs.getByRole("tab").getByRole("button")).toHaveCount(0);
+    await expect(mainTabs.getByRole("button", { name: "Close", exact: true })).not.toHaveCount(0);
+
+    const explorer = await ensureExplorerSidebar(page);
+    const explorerTabs = explorer.getByRole("tablist");
+    await expect(explorerTabs).toMatchAriaSnapshot(`
+      - tablist:
+        - tab "Browse workspace files"
+        - tab "Working tree diff"
+    `);
+    await explorerTabs.getByRole("tab", { name: "Working tree diff" }).click();
+    await expect(explorerTabs.getByRole("tab", { selected: true })).toHaveAccessibleName(
+      "Working tree diff",
+    );
+
+    await explorerTabs.getByRole("tab", { name: "Browse workspace files" }).focus();
+    // Space picks the tab up to move it.
+    await page.keyboard.press("Enter");
+    await expect(explorerTabs.getByRole("tab", { selected: true })).toHaveAccessibleName(
+      "Browse workspace files",
+    );
+    await expect(explorer.getByTestId("file-explorer-tree-scroll")).toBeVisible();
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
 test.describe("explorer surface after upgrading from the docked sidebar", () => {
   test("a persisted fileExplorerOpen flag no longer renders a second explorer", async ({
     page,

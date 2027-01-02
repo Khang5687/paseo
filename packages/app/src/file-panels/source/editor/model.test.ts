@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { describe, expect, test } from "vitest";
 import { FileHandle } from "../../file/handle";
 import { InMemoryFileSession } from "../../file/testing";
@@ -42,6 +43,95 @@ async function openEditor(content: string | Uint8Array = "first\n") {
   await settle();
   return { session, handle, clock, model, disk: () => session.text("source.ts") };
 }
+
+test("rule: Keep mine replaces only a version he was shown", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(constantFrom("type", "agent writes", "autosave", "look", "keep mine"), {
+        maxLength: 24,
+        size: "max",
+      }),
+      async (steps) => {
+        const { session, model, clock, disk } = await openEditor("start\n");
+        const known = new Set(["start\n"]);
+        for (const [index, step] of steps.entries()) {
+          if (step === "type") model.edit(`mine ${index}\n`);
+          else if (step === "agent writes") session.put("source.ts", `agent ${index}\n`);
+          else if (step === "look") await settle();
+          else {
+            const before = disk()!;
+            const shown = model.getSnapshot();
+            if (step === "autosave") clock.fire();
+            else void model.overwrite();
+            await settle();
+            const after = disk()!;
+            if (after !== before) {
+              expect([...known, shown.disk, shown.modified ? null : shown.content]).toContain(
+                before,
+              );
+            }
+            known.add(after.startsWith("mine") ? after : "start\n");
+          }
+          const snapshot = model.getSnapshot();
+          if (snapshot.status === "conflict" && step === "look") expect(snapshot.disk).toBe(disk());
+          if (snapshot.status === "clean") known.add(snapshot.content);
+        }
+        model.dispose({ flush: false });
+      },
+    ),
+    { numRuns: 300 },
+  );
+});
+
+test("rule: closing keeps every word he typed, or says that some are not saved", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(constantFrom("type", "autosave", "agent writes", "disk full", "delete", "wait"), {
+        maxLength: 10,
+        size: "max",
+      }),
+      async (steps) => {
+        const { session, model, clock, disk } = await openEditor("start\n");
+        for (const [index, step] of steps.entries()) {
+          if (step === "type") model.edit(`mine ${index}\n`);
+          else if (step === "autosave") clock.fire();
+          else if (step === "agent writes") session.put("source.ts", `agent ${index}\n`);
+          else if (step === "disk full") session.failNextWrite("disk full");
+          else if (step === "delete") session.remove("source.ts");
+          else await settle();
+        }
+        const { content, modified } = model.getSnapshot();
+        const saved = await model.saveAll();
+        if (saved && modified) expect(disk()).toBe(content);
+        if (!saved) expect(model.getSnapshot()).toMatchObject({ modified: true, content });
+      },
+    ),
+  );
+});
+
+test("rule: a file deleted while open can always be saved again with his words in it", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(constantFrom("type", "delete", "save again", "wait"), { maxLength: 10, size: "max" }),
+      async (steps) => {
+        const { session, model, disk } = await openEditor("start\n");
+        for (const [index, step] of steps.entries()) {
+          if (step === "type") model.edit(`mine ${index}\n`);
+          else if (step === "delete") session.remove("source.ts");
+          else if (step === "save again") await model.overwrite();
+          await settle();
+        }
+        const deleted = getFileConflictCallout(model.getSnapshot())?.kind === "deleted";
+        if (!deleted) return;
+        const { content } = model.getSnapshot();
+        await model.overwrite();
+        await settle();
+        expect(disk()).toBe(content);
+        expect(model.getSnapshot()).toMatchObject({ status: "clean", content, modified: false });
+      },
+    ),
+  );
+});
 
 describe("FileEditorModel", () => {
   test("loads the file clean", async () => {
@@ -137,6 +227,47 @@ describe("FileEditorModel", () => {
     await model.overwrite();
     expect(disk()).toBe("local\n");
     expect(model.getSnapshot()).toMatchObject({ status: "clean", conflict: null });
+  });
+
+  test("shows the agent's text before he picks, and again when the agent wrote once more", async () => {
+    const { session, handle, model, disk } = await openEditor();
+
+    model.edit("local\n");
+    session.put("source.ts", "external\n");
+    await settle();
+    expect(model.getSnapshot().disk).toBe("external\n");
+
+    handle.setObserving(false);
+    session.put("source.ts", "external again\n");
+    await model.overwrite();
+    await settle();
+    expect(disk()).toBe("external again\n");
+    expect(model.getSnapshot()).toMatchObject({ status: "conflict", disk: "external again\n" });
+
+    await model.overwrite();
+    expect(disk()).toBe("local\n");
+  });
+
+  test("saves a deleted file again", async () => {
+    const { session, model, disk } = await openEditor();
+
+    model.edit("local\n");
+    session.remove("source.ts");
+    await settle();
+    await model.overwrite();
+    await settle();
+
+    expect(disk()).toBe("local\n");
+    expect(model.getSnapshot()).toMatchObject({ status: "clean", conflict: null });
+  });
+
+  test("saves what he just typed without waiting for the autosave", async () => {
+    const { model, disk } = await openEditor();
+
+    model.edit("just typed\n");
+
+    await expect(model.saveAll()).resolves.toBe(true);
+    expect(disk()).toBe("just typed\n");
   });
 
   test("reload discards a conflicted buffer for the disk", async () => {

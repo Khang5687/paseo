@@ -47,10 +47,13 @@ import {
   createPullRequest,
   discardChanges,
   forgeAuthStateFromError,
+  getCommitChanges,
   isForgeAuthError,
   mergeFromBase,
   mergeToBase,
   pullCurrentBranch,
+  requireNoOpenGitOperation,
+  requireStashKeepsIgnoredFiles,
   pushCurrentBranch,
   listCheckoutCommits,
 } from "../../../utils/checkout-git.js";
@@ -273,6 +276,8 @@ export class CheckoutSession {
         ? await this.workspaceGitService.getGitSnapshot(resolvedCwd)
         : await this.workspaceGitService.getGitSnapshot(resolvedCwd, {
             force: true,
+            // The watch that starts with this request reads again when something changed since.
+            joinRunning: true,
             reason: "checkout-status-catchup",
           });
       this.host.emit({
@@ -770,6 +775,8 @@ export class CheckoutSession {
       const message = branchLabel
         ? `${CheckoutSession.PASEO_STASH_PREFIX} ${branchLabel}`
         : `${CheckoutSession.PASEO_STASH_PREFIX} unnamed`;
+      // A stash keeps the files of an open merge, not the merge.
+      await requireNoOpenGitOperation(cwd, { runGitCommand: this.runGitWithCeiling });
       await this.runGitWithCeiling(["stash", "push", "--include-untracked", "-m", message], {
         cwd,
         timeout: 120_000,
@@ -794,6 +801,9 @@ export class CheckoutSession {
     const { cwd, stashIndex, requestId } = msg;
     try {
       await this.ensureCheckoutGitRepository(cwd);
+      await requireStashKeepsIgnoredFiles(cwd, `stash@{${stashIndex}}`, {
+        runGitCommand: this.runGitWithCeiling,
+      });
       await this.runGitWithCeiling(["stash", "pop", `stash@{${stashIndex}}`], {
         cwd,
         timeout: 120_000,
@@ -818,7 +828,12 @@ export class CheckoutSession {
     const { cwd, requestId } = msg;
     const paseoOnly = msg.paseoOnly !== false;
     try {
-      const entries = await this.workspaceGitService.listStashes(cwd, { paseoOnly });
+      // The client pops by index, and every stash made or restored since moves the indexes.
+      const entries = await this.workspaceGitService.listStashes(
+        cwd,
+        { paseoOnly },
+        { force: true, reason: "stash-list-request" },
+      );
 
       this.host.emit({
         type: "stash_list_response",
@@ -832,6 +847,31 @@ export class CheckoutSession {
     }
   }
 
+  async handleCommitChangesRequest(
+    msg: Extract<SessionInboundMessage, { type: "checkout.commit.get_changes.request" }>,
+  ): Promise<void> {
+    const { cwd, requestId } = msg;
+    try {
+      await this.ensureCheckoutGitRepository(cwd);
+      const changes = await getCommitChanges(cwd, await this.checkoutContextForCwd(cwd));
+      this.host.emit({
+        type: "checkout.commit.get_changes.response",
+        payload: { cwd, ...changes, error: null, requestId },
+      });
+    } catch (error) {
+      this.host.emit({
+        type: "checkout.commit.get_changes.response",
+        payload: {
+          cwd,
+          changedFileCount: 0,
+          newFolders: [],
+          error: toCheckoutError(error),
+          requestId,
+        },
+      });
+    }
+  }
+
   async handleCheckoutCommitRequest(
     msg: Extract<SessionInboundMessage, { type: "checkout_commit_request" }>,
   ): Promise<void> {
@@ -841,7 +881,7 @@ export class CheckoutSession {
       await this.ensureCheckoutGitRepository(cwd);
       let message = msg.message?.trim() ?? "";
       if (!message) {
-        message = await this.gitMetadataGenerator.generateCommitMessage(cwd);
+        message = await this.gitMetadataGenerator.generateCommitMessage(cwd, msg.newFiles);
       }
       if (!message) {
         throw new Error("Commit message is required");
@@ -851,6 +891,7 @@ export class CheckoutSession {
       const commitOptions = {
         message,
         addAll: msg.addAll ?? true,
+        ...(msg.newFiles ? { newFiles: msg.newFiles } : {}),
       };
       if (context) {
         await commitChanges(cwd, commitOptions, context);

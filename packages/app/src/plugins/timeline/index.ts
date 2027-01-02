@@ -13,3 +13,12 @@ export function useInstalledTimelineTransform(serverId: string): TimelineItemTra
   );
   return useMemo(() => (input) => transformTimelineItem({ ...input, plugins }), [plugins]);
 }
+
+/** Whether a plugin here draws replies of its own from their text. */
+export function useIsReplyTransformed(serverId: string): boolean {
+  return useInstalledPlugins().some(
+    (plugin) =>
+      plugin.serverId === serverId &&
+      plugin.timelineTransformers.some(({ query }) => query.itemType === "assistant_message"),
+  );
+}

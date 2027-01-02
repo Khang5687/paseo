@@ -50,6 +50,8 @@ import {
   createLocalGithubPrFixture,
   cloneGithubRepoDefaultBranchOnly,
   createTempGithubRepo,
+  GITHUB_REPOS_NOT_ASKED,
+  mayCreateGithubRepos,
   resolveGithubDaemonAuthEnv,
   type LocalGhPrFixture,
 } from "../support/helpers/github-fixtures";
@@ -1165,7 +1167,7 @@ test.describe("New workspace flow", () => {
 const githubAuthEnv = resolveGithubDaemonAuthEnv();
 
 githubWorkspaceTest.describe("New workspace GitHub PR flow", () => {
-  githubWorkspaceTest.skip(!githubAuthEnv, "Requires GitHub authentication (gh auth login)");
+  githubWorkspaceTest.skip(!githubAuthEnv || !mayCreateGithubRepos(), GITHUB_REPOS_NOT_ASKED);
   githubWorkspaceTest.describe.configure({ timeout: 240_000 });
   githubWorkspaceTest.use({ e2eIsolatedHostEnvironment: githubAuthEnv ?? {} });
 

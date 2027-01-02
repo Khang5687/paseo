@@ -1,0 +1,27 @@
+{
+  "pr": 773,
+  "title": "feat: the Run box can tell the agent when a command ends",
+  "tests": [
+    "packages/app/src/code-run/card.browser.test.tsx",
+    "packages/app/src/code-run/command.test.ts",
+    "packages/app/src/code-run/host-runs.test.ts",
+    "packages/app/src/code-run/run-tells.test.ts",
+    "packages/app/src/code-run/runner.test.ts",
+    "packages/app/src/code-run/shell.test.ts",
+    "packages/app/src/code-run/target.test.ts",
+    "packages/app/src/components/tool-call-sheet.test.tsx",
+    "packages/app/src/composer/queue/view.test.ts",
+    "packages/app/src/needs-you/todo-runs.test.ts",
+    "packages/app/src/runtime/replica-cache/index.test.ts",
+    "packages/protocol/tests/validation/fork-fields.test.ts",
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts",
+    "packages/server/src/server/agent/agent-messages/durability.test.ts",
+    "packages/server/src/server/agent/agent-messages/envelope.test.ts",
+    "packages/server/src/server/agent/run-tells/index.test.ts",
+    "packages/server/src/server/agent/run-tells/message.test.ts",
+    "packages/server/src/server/daemon-e2e/run-tells.e2e.test.ts",
+    "packages/server/src/server/hidden-chats/session-view.test.ts",
+    "packages/server/src/terminal/run-ends.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/run-tells.spec.ts"]
+}

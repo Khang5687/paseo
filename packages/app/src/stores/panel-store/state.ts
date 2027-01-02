@@ -26,6 +26,7 @@ export const MIN_TREE_RAIL_WIDTH = 180;
 export const MAX_TREE_RAIL_WIDTH = 600;
 
 export interface PanelLayoutInput {
+  /** The list slides over the content (`useAgentListOverlays`), so it follows the panel target. */
   isCompact: boolean;
 }
 

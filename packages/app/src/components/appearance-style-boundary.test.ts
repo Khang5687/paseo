@@ -15,6 +15,12 @@ describe("appearanceStyleBoundaryKey", () => {
       appearanceStyleBoundaryKey(darkTheme),
     );
   });
+
+  it("changes when only the line space of chat text changes", () => {
+    expect(appearanceStyleBoundaryKey({ ...darkTheme, contentLineRatio: 1.6 })).not.toBe(
+      appearanceStyleBoundaryKey(darkTheme),
+    );
+  });
 });
 
 // This is a placement contract against the production JSX, not a simulated native mount.

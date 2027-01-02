@@ -6,13 +6,15 @@ interface DiffStatProps {
   additions: number;
   deletions: number;
   testID?: string;
+  /** Both numbers in the text colour, where green and red are too weak to read. */
+  isPlain?: boolean;
 }
 
-export function DiffStat({ additions, deletions, testID }: DiffStatProps) {
+export function DiffStat({ additions, deletions, testID, isPlain = false }: DiffStatProps) {
   return (
     <View style={styles.row} testID={testID}>
-      <Text style={styles.additions}>+{formatDiffCount(additions)}</Text>
-      <Text style={styles.deletions}>-{formatDiffCount(deletions)}</Text>
+      <Text style={[styles.additions, isPlain && styles.plain]}>+{formatDiffCount(additions)}</Text>
+      <Text style={[styles.deletions, isPlain && styles.plain]}>-{formatDiffCount(deletions)}</Text>
     </View>
   );
 }
@@ -35,4 +37,5 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.normal,
     color: theme.colors.statusDanger,
   },
+  plain: { color: theme.colors.foreground },
 }));
