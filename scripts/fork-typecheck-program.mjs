@@ -555,7 +555,9 @@ export class TypeProgram {
       options: { outDir: "./types", rootDir: posix(path.relative(this.dir, this.root)) },
     });
     const result = await this.runTsgo(["-p", file], { isWhole: true });
-    const { errors, rest } = parseErrors(result.output);
+    const { errors, rest: others } = parseErrors(result.output);
+    // `heavy` says on the same output that it waits for a turn.
+    const rest = others.filter((line) => !line.startsWith("heavy: "));
     // It crashed, or it is about the config: nothing to build on.
     if (rest.length > 0 || (!result.ok && errors.length === 0) || !existsSync(buildInfo))
       return result;

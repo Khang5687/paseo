@@ -1,0 +1,5 @@
+{
+  "pr": 827,
+  "title": "fix(scripts): a type check that waits for its turn is not a failed one",
+  "tests": ["scripts/fork-typecheck.test.mjs"]
+}
